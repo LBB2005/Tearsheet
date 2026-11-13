@@ -50,7 +50,7 @@ describe('what needs a look', () => {
   test('the strip puts unseen alerts first, each company once', () => {
     const rows = [MU, AMD, AMD]
     expect(attention(rows).map((a) => a.row.ticker)).toEqual(['AMD', 'MU'])
-    expect(attention(rows)[0].reason?.text).toBe('Up 23.1% since the Nov 7 report.')
+    expect(attention(rows)[0].reason?.text).toBe("Up 23.1% in the 4 days since the 7 Nov 2026 report, 19.8 points ahead of the S&P 500. It's rated Hold.")
   })
   test('the first reason shown is the most urgent kind', () => {
     const row = { ...TSLA, reasons: [{ kind: 'stale' as const, text: 'Old price.' }, { kind: 'outside' as const, text: 'Below its low.' }] }

@@ -115,6 +115,12 @@ describe('moving between pages', () => {
 })
 
 describe('the report page', () => {
+  test('a line above the report says how far the price has moved since it', async () => {
+    const { user } = await renderApp()
+    await openReport(user)
+    await waitFor(() => expect(document.querySelector('.rmove')).toHaveTextContent('Up 1.2% in the day since this report, 0.4 points ahead of the S&P 500. The move is in line with its Buy rating.'))
+  })
+
   test('shows the report’s top bar, and the date opens the company’s other reports', async () => {
     const { user } = await renderApp()
     await openReport(user)

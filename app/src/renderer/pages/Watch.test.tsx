@@ -43,7 +43,7 @@ describe('opening it', () => {
     expect(listRows()).toEqual(['AMD', 'MU', 'MU', 'LULU'])
     const strip = within(screen.getByRole('region', { name: 'Needs a look' }))
     expect(strip.getByText(/2 need a look/)).toBeInTheDocument()
-    expect(strip.getAllByRole('button').map((b) => b.textContent)).toEqual(['AMD Up 23.1% since the Nov 7 report.', 'MU Up 17.6% since the Nov 8 report.'])
+    expect(strip.getAllByRole('button').map((b) => b.textContent)).toEqual(["AMD Up 23.1% in the 4 days since the Nov 7 report, 19.8 points ahead of the S&P 500. It's rated Hold.", 'MU Up 17.6% since the Nov 8 report.'])
   })
 })
 
@@ -56,6 +56,21 @@ describe('a company', () => {
     expect(detail()).toHaveTextContent('InCore×')
     await waitFor(() => expect(bridge.markWatchSeen).toHaveBeenCalledWith([2488]))
     expect(await within(detail()).findByText(/more than 10% above/)).toBeInTheDocument()
+  })
+
+  test('its move since the report shows as a sentence with a small line, once, and not without a move', async () => {
+    const { user } = await openWatch_()
+    await user.click(screen.getAllByRole('button', { name: /^AMD/ })[0])
+    await waitFor(() => expect(detail()).toHaveTextContent('Advanced Micro Devices'))
+    const move = detail().querySelector('.wmove') as HTMLElement
+    expect(move).toHaveClass('big')
+    expect(move).toHaveTextContent("Up 23.1% in the 4 days since the Nov 7 report, 19.8 points ahead of the S&P 500. It's rated Hold.")
+    expect(move.querySelector('svg.wspark.up path')).not.toBeNull()
+    expect(detail().querySelector('.reasons')).toBeNull()
+    await user.click(screen.getAllByRole('button', { name: /^MU/ })[0])
+    await waitFor(() => expect(detail()).toHaveTextContent('Micron'))
+    expect(detail().querySelector('.wmove')).toBeNull()
+    expect(detail().querySelector('.reasons li.moved')).toHaveTextContent('Up 17.6% since the Nov 8 report.')
   })
 
   test('a note is saved as it is typed', async () => {

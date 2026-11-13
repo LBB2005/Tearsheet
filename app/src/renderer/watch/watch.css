@@ -108,6 +108,16 @@
 .watchv .wpop > button.danger { color: var(--bad-text3); }
 .watchv .wpop .inl { padding: 2px 4px 4px; }
 .watchv .wpop .inl .textfield { width: 150px; }
+.watchv .wmove { display: flex; align-items: center; gap: 10px; margin: 0; font-size: var(--fs-sm); color: var(--text2); }
+.watchv .wmove span { min-width: 0; }
+.watchv .wmove.big span { color: var(--text); }
+.watchv .wspark { flex: none; }
+.watchv .wspark path { fill: none; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.watchv .wspark .zero { stroke: var(--edge); stroke-width: 1; stroke-dasharray: 2 3; }
+.watchv .wspark.up path { stroke: var(--up); }
+.watchv .wspark.up circle { fill: var(--up); }
+.watchv .wspark.down path { stroke: var(--down); }
+.watchv .wspark.down circle { fill: var(--down); }
 .watchv .reasons { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: var(--fs-sm); color: var(--text2); }
 .watchv .reasons li { padding-left: 14px; position: relative; }
 .watchv .reasons li::before { content: ""; position: absolute; left: 2px; top: .55em; width: 6px; height: 6px; border-radius: 50%; background: var(--edge); }

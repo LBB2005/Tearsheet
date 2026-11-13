@@ -347,6 +347,10 @@ class ReportBar(Strict):
     # The score's percentile in the peer group, and how many peers that group has.
     percentile: int | None
     peers: int | None
+    # The move since this report in a sentence, for the line above the report (move_note.py):
+    # "Up 23.1% in the 4 days since this report, …". None without both closes, or when the last
+    # close is the one the report was priced at.
+    move_note: str | None = None
 
 
 class KeyRow(Strict):
@@ -421,6 +425,8 @@ class CompanyRow(Strict):
     # The move from the close the report was priced at to `price` (0.05 is 5% up), splits
     # taken out; None without both closes.
     since_report: float | None
+    # That move in a sentence, for the row's hover (move_note.py); None without both closes.
+    move_note: str | None
     rating: str | None
     # The report is an official prediction's (predictions.py).
     official: bool
@@ -981,6 +987,11 @@ class WatchRow(Strict):
     levels: WatchLevels | None
     # 0.05 is 5% up from the close the report was priced at, splits taken out.
     since_report: float | None
+    # The move in a sentence (move_note.py): "Up 23.1% in the 4 days since the 7 Nov 2026
+    # report, 19.8 points ahead of the S&P 500. The move is in line with its Buy rating."
+    move_note: str | None
+    # The move since the report at each close from it, 0 first: at most 40 points.
+    since_path: list[float]
     # base / price - 1.
     to_base: float | None
     # (price - bear) / (bull - bear): below 0 or above 1 is outside the range.

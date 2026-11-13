@@ -25,7 +25,9 @@ describe('a row', () => {
     expect(aapl.querySelector('.tag4.buy')).toHaveTextContent('Buy')
     expect(within(rowOf('MSFT')).queryByRole('img')).toBeNull()
     expect(rowOf('MSFT').querySelector('.tag4.hold')).toHaveTextContent('Hold')
-    expect(aapl).toHaveAttribute('title', 'Apple Inc.')
+    // Pointing at a row says how far it has moved since its report; a row with no move says its name.
+    expect(aapl.getAttribute('title')).toMatch(/^Apple Inc\.\nUp 1\.2% in the day since the Nov 5 report, 0\.4 points ahead of the S&P 500\. The move is in line with its Buy rating\.$/)
+    expect(rowOf('MSFT')).toHaveAttribute('title', 'Microsoft Corp')
   })
 })
 

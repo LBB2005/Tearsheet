@@ -15,6 +15,7 @@ from datetime import UTC, date, datetime
 from statistics import median
 from typing import Any
 
+from tearsheet import move_note
 from tearsheet.data.prices import (
     PriceStore,
     last_completed_session,
@@ -391,6 +392,31 @@ def _bar(conn: sqlite3.Connection, numbers: dict, run_id: str, cik: int) -> dict
     peers = conn.execute(
         "SELECT COUNT(*) FROM peer_groups WHERE run_id = ? AND peer_cik != ?", (run_id, cik)
     ).fetchone()[0]
+    note = None
+    started = conn.execute("SELECT started_at FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    made = str(started[0])[:10] if started else None
+    then = (
+        conn.execute(
+            "SELECT date, close_unadjusted FROM prices_daily WHERE cik = ? AND share_class = ''"
+            " AND date <= ? ORDER BY date DESC LIMIT 1",
+            (cik, priced.isoformat()),
+        ).fetchone()
+        if priced is not None and last_day is not None and made is not None
+        else None
+    )
+    if then is not None and last_day is not None and made and float(then[1]) > 0:
+        start = date.fromisoformat(then[0])
+        if start < last_day:
+            factor = split_factor_after(splits, start, up_to=last_day)
+            since = round(float(recent[0][1]) * factor / float(then[1]) - 1, 4)
+            note = move_note.sentence(
+                since,
+                end=last_day,
+                report_date=made,
+                this=True,
+                spy=move_note.Spy(conn).move(start, last_day),
+                rating=rating.get("call"),
+            )
     return {
         "close": float(recent[0][1]) if recent else None,
         "close_date": last_day.isoformat() if last_day else None,
@@ -404,6 +430,7 @@ def _bar(conn: sqlite3.Connection, numbers: dict, run_id: str, cik: int) -> dict
         "range": price_range or None,
         "percentile": score.get("percentile"),
         "peers": int(peers) or None,
+        "move_note": note,
     }
 
 

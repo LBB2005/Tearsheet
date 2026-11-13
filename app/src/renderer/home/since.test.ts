@@ -17,6 +17,7 @@ const company = (ticker: string, name: string, cik: number, priceDate: string | 
   created_at: '2026-11-05T14:00:00Z',
   report_ids: [`rep-${ticker}`],
   since_report: null,
+  move_note: null,
   rating: null,
   official: false,
   sector: null,

@@ -288,7 +288,9 @@ def test_the_page_works_out_every_number_in_todays_shares(database):
     assert row["reasons"][0]["text"] == (
         "Closed at $75.00, above the bull case of $46.67 and 104.5% above the base case of $36.67."
     )
-    assert row["reasons"][1]["text"] == "Up 125.0% since the 4 Nov 2026 report."
+    note = "Up 125.0% in the 5 days since the 4 Nov 2026 report. It's rated Hold."
+    assert row["reasons"][1]["text"] == note and row["move_note"] == note
+    assert row["since_path"][0] == 0.0 and row["since_path"][-1] == 1.25
     assert row["reasons"][2]["text"] == "A new report now would be an official prediction."
     assert page["as_of"] is None and page["prices_note"] is None
     assert page["counts"] == {"watched": 1, "needs_look": 0, "no_report": 0}
@@ -389,7 +391,11 @@ def test_an_official_prediction_with_no_report_on_show_gives_the_levels(database
     assert row["since_report"] == 0.1
     assert row["official_from"] == "2026-12-04T01:00:00+00:00" and row["slot_open"] is False
     assert row["reasons"] == [
-        {"kind": "moved", "text": "Up 10.0% since the 4 Nov 2026 prediction."}
+        {
+            "kind": "moved",
+            "text": "Up 10.0% in the 5 days since the 4 Nov 2026 prediction. The move is in line"
+            " with its Buy rating.",
+        }
     ]
 
 

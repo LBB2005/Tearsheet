@@ -41,6 +41,8 @@ const row = (over: Partial<WatchRow>): WatchRow => ({
   stale: false,
   levels: null,
   since_report: null,
+  move_note: null,
+  since_path: [],
   to_base: null,
   range_position: null,
   outside: null,
@@ -67,10 +69,12 @@ export const WATCH_ROWS: Record<string, WatchRow> = {
     previous_close: 515.21,
     levels: levels({ report_id: 'rep-amd', report_price: 449.04, bear: 176.03, base: 394.02, bull: 881.94, sell_trigger: 297.54, sell_reachable: true, buy_reachable: false, score_percentile: 28, uncertainty: 'very_high' }),
     since_report: 0.2313,
+    move_note: "Up 23.1% in the 4 days since the 7 Nov 2026 report, 19.8 points ahead of the S&P 500. It's rated Hold.",
+    since_path: [0, 0.05, 0.12, 0.2313],
     to_base: -0.2874,
     range_position: 0.53,
     unseen: 1,
-    reasons: [{ kind: 'moved', text: 'Up 23.1% since the Nov 7 report.' }]
+    reasons: [{ kind: 'moved', text: "Up 23.1% in the 4 days since the 7 Nov 2026 report, 19.8 points ahead of the S&P 500. It's rated Hold." }]
   }),
   MU: row({
     cik: 723125,
@@ -85,7 +89,7 @@ export const WATCH_ROWS: Record<string, WatchRow> = {
     reasons: [{ kind: 'moved', text: 'Up 17.6% since the Nov 8 report.' }]
   }),
   LULU: row({ cik: 1397187, ticker: 'LULU', name: 'Lululemon Athletica', sector: 'Consumer Discretionary', price: 107.45, previous_close: 105, official_from: null, slot_open: true, report_age_days: null, queued: 'waiting', reasons: [{ kind: 'no_report', text: 'No report yet.' }] }),
-  TSLA: row({ cik: 1318605, ticker: 'TSLA', name: 'Tesla', price: 390.84, levels: levels({ report_id: 'rep-tsla', rating: 'Sell', report_price: 358.22, bear: 177.4, base: 297.35, bull: 498.3 }), since_report: 0.091, to_base: -0.239 })
+  TSLA: row({ cik: 1318605, ticker: 'TSLA', name: 'Tesla', price: 390.84, levels: levels({ report_id: 'rep-tsla', rating: 'Sell', report_price: 358.22, bear: 177.4, base: 297.35, bull: 498.3 }), since_report: 0.091, move_note: 'Up 9.1% in the 3 days since the 8 Nov 2026 report, 7.5 points ahead of the S&P 500. The move goes against its Sell rating.', since_path: [0, 0.04, 0.091], to_base: -0.239 })
 }
 
 export const WATCH_EVENTS: WatchEvent[] = [

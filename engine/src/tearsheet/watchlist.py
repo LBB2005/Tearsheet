@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from tearsheet import move_note
 from tearsheet.data import membership
 from tearsheet.data.prices import last_completed_session, previous_session, split_factor_after
 from tearsheet.predictions import WINDOW
@@ -604,6 +605,18 @@ def _closes_after(conn: sqlite3.Connection, cik: int, day: str) -> list[tuple[da
     return [(date.fromisoformat(r[0]), float(r[1])) for r in reversed(rows)]
 
 
+def _closes_since(conn: sqlite3.Connection, cik: int, day: date) -> list[tuple[date, float]]:
+    """Every close stored after `day`, oldest first, for the sparkline."""
+    return [
+        (date.fromisoformat(r[0]), float(r[1]))
+        for r in conn.execute(
+            "SELECT date, close_unadjusted FROM prices_daily WHERE cik = ? AND share_class = ''"
+            " AND date > ? ORDER BY date",
+            (cik, day.isoformat()),
+        )
+    ]
+
+
 @dataclass
 class _Company:
     """One watched company as stored: its lists, settings, report and prediction."""
@@ -809,6 +822,7 @@ def _reasons(
     price: tuple[date, float] | None,
     at: dict[str, float | None] | None,
     since: float | None,
+    note: str | None,
     slot_open: bool,
     in_index: bool,
     stale: bool,
@@ -853,13 +867,10 @@ def _reasons(
                 )
         if near is not None:
             out["near_trigger"] = near
-    if since is not None and levels is not None:
+    if since is not None and levels is not None and note is not None:
         threshold = company.move_alert or DEFAULT_MOVE
         if abs(since) >= threshold:
-            way = "Up" if since > 0 else "Down"
-            out["moved"] = (
-                f"{way} {_pct(since)} since the {_day(levels.report_date)} {levels.what}."
-            )
+            out["moved"] = note
     if slot_open and (levels is not None or company.row["any_report"]):
         out["slot_open"] = "A new report now would be an official prediction."
     if company.row["report_id"] is None and company.prediction is None:
@@ -937,6 +948,7 @@ def page(
     splits = _splits(conn)
     stored = _stored_tickers(conn)
     queued = queued or {}
+    spy = move_note.Spy(conn)
     rows = []
     for company in _companies(conn):
         cik, row, levels = company.cik, company.row, company.levels
@@ -950,6 +962,20 @@ def page(
             )
         at = _at(levels, mine, price[0]) if levels is not None and price is not None else None
         since = _move(company, mine, price[0], price[1]) if price is not None else None
+        note = None
+        since_path: list[float] = []
+        if since is not None and levels is not None and company.then is not None and price:
+            note = move_note.sentence(
+                since,
+                end=price[0],
+                report_date=levels.report_date,
+                what=levels.what,
+                spy=spy.move(company.then[0], price[0]),
+                rating=levels.rating,
+            )
+            since_path = move_note.path(
+                company.then, _closes_since(conn, cik, company.then[0]), mine
+            )
         prediction = company.prediction
         official_from = _when(prediction["run_at"]) + WINDOW if prediction is not None else None
         slot_open = official_from is None or now >= official_from
@@ -960,6 +986,7 @@ def page(
             price=price,
             at=at,
             since=since,
+            note=note,
             slot_open=slot_open,
             in_index=in_index,
             stale=stale,
@@ -991,6 +1018,8 @@ def page(
                 "stale": stale,
                 "levels": _levels_out(levels, at) if levels is not None else None,
                 "since_report": since,
+                "move_note": note,
+                "since_path": since_path,
                 "to_base": to_base,
                 "range_position": range_position,
                 "outside": outside,

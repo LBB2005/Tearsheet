@@ -19,6 +19,7 @@ const row = (ticker: string, over: Partial<CompanyRow> = {}): CompanyRow => ({
   price: 100,
   price_date: '2026-11-06',
   since_report: 0,
+  move_note: null,
   rating: 'Hold',
   official: false,
   sector: 'Information Technology',

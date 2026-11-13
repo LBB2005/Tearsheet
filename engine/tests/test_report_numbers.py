@@ -363,6 +363,7 @@ def test_the_bar_has_the_last_close_the_close_before_and_the_call(database):
         "range": {"bear": 130.16, "base": 233.70, "bull": 419.62},
         "percentile": 74,
         "peers": 3,
+        "move_note": "Down 6.7% in the 2 days since this report. It's rated Hold.",
     }
 
 

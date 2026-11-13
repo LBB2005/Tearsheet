@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEve
 
 import type { CompanyRow, ReportSummary } from '../../shared/protocol'
 import { shortDate, type Page, type StatusLine } from '../nav'
+import { readable } from '../watch/watch'
 import { Menu, type MenuEntry } from './Menu'
 import { filtersOn, groupRows, loadPrefs, matches, moveText, RATINGS, savePrefs, sectorsOf, selectRange, SORT_NAMES, type ListPrefs, type SortKey } from './reportList'
 
@@ -373,7 +374,7 @@ export function Sidebar(props: SidebarProps) {
           className={row(on)}
           aria-current={on ? 'page' : undefined}
           aria-pressed={selecting ? picked : undefined}
-          title={c.name}
+          title={c.move_note ? `${c.name}\n${readable(c.move_note)}` : c.name}
           onClick={(e) => clickCompany(e, c)}
           onFocus={() => setFocusKey(key)}
           onContextMenu={(e) => {
