@@ -733,6 +733,8 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
   const [note, setNote] = useState(row.note)
   const [noteSaved, setNoteSaved] = useState<string | null>(null)
   const saveTimer = useRef<number | undefined>(undefined)
+  // The note typed and not saved yet, if any.
+  const unsaved = useRef<string | null>(null)
   const reportId = lv?.report_id ?? null
 
   useEffect(() => {
@@ -762,6 +764,7 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
 
   const saveNote = (text: string) => {
     window.clearTimeout(saveTimer.current)
+    unsaved.current = null
     void window.tearsheet.setWatchNote(row.cik, text).then((r) => {
       if (r.ok) {
         setNoteSaved('Saved')
@@ -769,7 +772,17 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
       } else setNoteSaved('Not saved: ' + (r.error?.message ?? 'the engine didn’t answer'))
     })
   }
-  useEffect(() => () => window.clearTimeout(saveTimer.current), [])
+  // A note still waiting for its save when the company or the page changes is saved then: a
+  // field that goes with its page loses no focus first, so its blur never saves it.
+  const latestSave = useRef(saveNote)
+  latestSave.current = saveNote
+  useEffect(
+    () => () => {
+      window.clearTimeout(saveTimer.current)
+      if (unsaved.current !== null) latestSave.current(unsaved.current)
+    },
+    []
+  )
 
   const flip = flipOf(row)
   const inLists = lists.filter((l) => row.lists.includes(l.list_id))
@@ -980,6 +993,7 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
                 const text = e.target.value
                 setNote(text)
                 setNoteSaved(null)
+                unsaved.current = text
                 window.clearTimeout(saveTimer.current)
                 saveTimer.current = window.setTimeout(() => saveNote(text), 800)
               }}
@@ -1025,9 +1039,11 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
             onChange={(e) => {
               const text = e.target.value
               setNote(text)
+              unsaved.current = text
               window.clearTimeout(saveTimer.current)
               saveTimer.current = window.setTimeout(() => saveNote(text), 800)
             }}
+            onBlur={() => note !== row.note && saveNote(note)}
           />
         </div>
       )}

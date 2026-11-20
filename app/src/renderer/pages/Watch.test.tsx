@@ -65,6 +65,21 @@ describe('a company', () => {
     await waitFor(() => expect(bridge.setWatchNote).toHaveBeenLastCalledWith(723125, 'Wait for the refresh'), { timeout: 2000 })
   })
 
+  test('a note typed just before leaving the company is still saved', async () => {
+    const { user } = await openWatch_()
+    // A company with no report yet: clicking the next company saves it.
+    await user.click(screen.getAllByRole('button', { name: /^LULU/ })[0])
+    await user.type(screen.getByRole('textbox', { name: 'Note on LULU' }), 'Wait for Q3')
+    await user.click(screen.getAllByRole('button', { name: /^AMD/ })[0])
+    await waitFor(() => expect(bridge.setWatchNote).toHaveBeenCalledWith(expect.any(Number), 'Wait for Q3'))
+    // A company with a report, then ⌘N (the page goes before the field loses focus).
+    bridge.setWatchNote.mockClear()
+    await user.click(screen.getAllByRole('button', { name: /^MU/ })[0])
+    await user.type(screen.getByRole('textbox', { name: 'Note on MU' }), 'Trim above 900')
+    menu('new')
+    await waitFor(() => expect(bridge.setWatchNote).toHaveBeenCalledWith(723125, 'Trim above 900'))
+  })
+
   test('an alert switched off is sent for that company', async () => {
     const { user } = await openWatch_()
     await user.click(screen.getAllByRole('button', { name: /^MU/ })[0])
