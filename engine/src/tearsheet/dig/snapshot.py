@@ -307,6 +307,15 @@ def save(conn: sqlite3.Connection, snapshot: dict[str, Any]) -> None:
         )
 
 
+def from_report_on_show(snapshot: dict[str, Any], target: Target) -> bool:
+    """Whether the snapshot was built from the report (or official prediction) on show now.
+    After a new report it wasn't: its levels, peers and findings are the earlier report's."""
+    return (
+        snapshot.get("report_id") == target.shown.report_id
+        and snapshot.get("run_id") == target.shown.run_id
+    )
+
+
 def newest(conn: sqlite3.Connection, cik: int) -> dict[str, Any] | None:
     row = conn.execute(
         "SELECT json FROM dig_snapshots WHERE cik = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",

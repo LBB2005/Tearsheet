@@ -584,3 +584,11 @@ def test_the_take_line_methods_and_note_are_declared_and_handled():
     assert PROTOCOL_VERSION >= 11
     assert "no_report" in LineSkip.model_json_schema()["properties"]["kind"]["enum"]
     assert {"take_at", "take_queued"} <= set(WatchRow.model_fields)
+
+
+def test_protocol_12_says_when_a_snapshot_is_from_an_earlier_report():
+    from tearsheet.protocol import DigPage
+
+    # 12: a Dig deeper page says its newest snapshot was built from an earlier report.
+    assert PROTOCOL_VERSION >= 12
+    assert DigPage.model_fields["report_changed"].is_required()

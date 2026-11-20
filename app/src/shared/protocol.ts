@@ -323,6 +323,7 @@ export type Name3 = string;
 export type HasReport = boolean;
 export type Older = number;
 export type Refreshing = boolean;
+export type ReportChanged = boolean;
 export type PriceLine = string;
 export type CloseLine = string | null;
 export type Id1 = string;
@@ -778,7 +779,7 @@ export type Events = WatchEvent[];
 export type Notify = boolean;
 
 /**
- * App-engine protocol, version 11.
+ * App-engine protocol, version 12.
  */
 export interface TearsheetProtocol {
   [k: string]: unknown;
@@ -1508,6 +1509,7 @@ export interface DigPage {
   snapshot: DigSnapshot | null;
   older: Older;
   refreshing: Refreshing;
+  report_changed: ReportChanged;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2612,4 +2614,4 @@ export interface WatchChanged {
   notify: Notify;
 }
 
-export const PROTOCOL_VERSION = 11
+export const PROTOCOL_VERSION = 12

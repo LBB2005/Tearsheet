@@ -161,6 +161,7 @@ export function digPage(cik = 320193, changes: Partial<DigPage> = {}): DigPage {
     snapshot: digSnapshot(cik),
     older: 0,
     refreshing: false,
+    report_changed: false,
     ...changes
   }
 }

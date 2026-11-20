@@ -1575,6 +1575,9 @@ class DigPage(Strict):
     # How many earlier snapshots are saved.
     older: int
     refreshing: bool
+    # The newest snapshot was built from an earlier report than the one on show now (a new
+    # report since): the app fetches today's numbers again at once.
+    report_changed: bool
 
 
 # --- Dig deeper's AI take (dig/take.py) --------------------------------------------------------

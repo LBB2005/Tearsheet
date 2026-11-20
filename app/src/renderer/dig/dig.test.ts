@@ -15,6 +15,10 @@ describe('needsRefresh', () => {
     expect(needsRefresh(digPage(), AT('2026-11-18T04:30:01Z'))).toBe(true)
   })
 
+  test('at once when the snapshot was built from an earlier report', () => {
+    expect(needsRefresh(digPage(320193, { report_changed: true }), AT('2026-11-17T22:35:00Z'))).toBe(true)
+  })
+
   test('never for a company with nothing to dig from', () => {
     expect(needsRefresh(digPage(320193, { snapshot: null, has_report: false }), AT('2026-11-17T22:30:00Z'))).toBe(false)
   })

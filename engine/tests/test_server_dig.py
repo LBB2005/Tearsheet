@@ -128,3 +128,29 @@ def test_refresh_without_a_report_is_no_report(tmp_path):
     assert refused["error"]["data"]["code"] == "NO_REPORT"
     assert refused["error"]["message"] == "Dig deeper needs a report on this company first."
     h.server.close()
+
+
+def test_a_snapshot_from_an_earlier_report_says_so(tmp_path):
+    """A new report on the company since its newest snapshot: the page says the snapshot was
+    built from the earlier report, so the app fetches it again at once (not after 6 hours)."""
+    h = Harness(tmp_path, log_predictions=True)
+    with_fake_sources(h)
+
+    async def go():
+        await _one_report(h)
+        fresh = await h.call("refresh_dig_deeper", {"cik": T0}, id_=2)
+        await h.call("run_report", {"query": "T0"}, id_=3)
+        await h.finish()
+        after = await h.call("get_dig_deeper", {"cik": T0}, id_=4)
+        again = await h.call("refresh_dig_deeper", {"cik": T0}, id_=5)
+        return fresh, after, again
+
+    fresh, after, again = run(go())
+    assert DigPage.model_validate(fresh["result"]).report_changed is False
+    page = DigPage.model_validate(after["result"])
+    assert page.report_changed is True
+    newest = h.notes("report_ready")[-1]["report_id"]
+    assert page.snapshot.report_id != newest
+    rebuilt = DigPage.model_validate(again["result"])
+    assert rebuilt.report_changed is False and rebuilt.snapshot.report_id == newest
+    h.server.close()

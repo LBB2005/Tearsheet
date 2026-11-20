@@ -1742,6 +1742,7 @@ class Server:
 
         conn = self.db.conn
         holdings = load_bundled()
+        t = None
         try:
             t = target(conn, cik, holdings)
             ticker, name, has_report = t.ticker, t.name, True
@@ -1753,14 +1754,18 @@ class Server:
             name = display_name(holdings, cik, stored[0] if stored else None) or ticker
             has_report = False
         job = self.dig_jobs.get(cik)
+        newest = snapshot.newest(conn, cik)
         return {
             "cik": cik,
             "ticker": ticker,
             "name": name,
             "has_report": has_report,
-            "snapshot": snapshot.newest(conn, cik),
+            "snapshot": newest,
             "older": max(snapshot.count(conn, cik) - 1, 0),
             "refreshing": job is not None and not job.done(),
+            "report_changed": bool(
+                t is not None and newest is not None and not snapshot.from_report_on_show(newest, t)
+            ),
         }
 
     async def m_get_dig_deeper(self, p) -> dict[str, Any]:
@@ -1930,8 +1935,12 @@ class Server:
         done: dict[str, Any] = {}
         try:
             snap = snapshot.newest(conn, cik)
-            if snap is None or self.now() - datetime.fromisoformat(snap["created_at"]) > timedelta(
-                hours=take.SNAPSHOT_HOURS
+            # Too old, or built from the report before the one on show now.
+            if (
+                snap is None
+                or self.now() - datetime.fromisoformat(snap["created_at"])
+                > timedelta(hours=take.SNAPSHOT_HOURS)
+                or not snapshot.from_report_on_show(snap, t)
             ):
                 step("refreshing")
                 await asyncio.shield(self._dig_job(t, holdings))

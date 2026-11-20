@@ -293,3 +293,25 @@ def test_a_test_copy_writes_no_take(tmp_path, monkeypatch):
     assert done["message"] == "AI takes are off in a test copy."
     assert not clients
     h.server.close()
+
+
+def test_a_snapshot_from_an_earlier_report_is_fetched_again_first(tmp_path):
+    """A fresh snapshot built from the report before the newest one isn't used: the take reads
+    the report on show now."""
+    h = harness(tmp_path)
+    with_ai(h)
+
+    async def go():
+        await _one_report(h)
+        await h.call("refresh_dig_deeper", {"cik": T0}, id_=2)
+        await h.call("run_report", {"query": "T0"}, id_=3)
+        await h.finish()
+        await h.call("write_take", {"cik": T0}, id_=4)
+        await h.server.wait_for_take()
+        return await h.call("list_takes", {"cik": T0}, id_=5)
+
+    listed = run(go())
+    newest = h.notes("report_ready")[-1]["report_id"]
+    assert [n["step"] for n in h.notes("take_progress")][0] == "refreshing"
+    assert TakeList.model_validate(listed["result"]).takes[0].report_id == newest
+    h.server.close()

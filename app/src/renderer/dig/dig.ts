@@ -8,12 +8,13 @@ import type { DigPage, DigSector, DigSnapshot, DigTone, DigTradeSide, WatchLevel
 export type PartState = DigSector['state']
 import { shortDate } from '../nav'
 
-// A snapshot older than this is fetched again when the page opens.
+// A snapshot older than this is fetched again when the page opens, and so is one built from the
+// report before the one on show now.
 export const STALE_HOURS = 6
 
 export function needsRefresh(page: DigPage, now: Date = new Date()): boolean {
   if (!page.has_report) return false
-  if (!page.snapshot) return true
+  if (!page.snapshot || page.report_changed) return true
   return now.getTime() - new Date(page.snapshot.created_at).getTime() > STALE_HOURS * 3600_000
 }
 
