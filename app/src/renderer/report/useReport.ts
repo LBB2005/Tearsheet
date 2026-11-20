@@ -148,7 +148,12 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
   const key = JSON.stringify([reportId, opts.view, asked])
 
   useEffect(() => {
-    if (!active || !reportId || key === shownKey.current) return
+    if (!active || !reportId) return
+    // Back to the report already on show: an older ask still on its way no longer counts.
+    if (key === shownKey.current) {
+      latest.current++
+      return
+    }
     const ask = ++latest.current
     setError(null)
     const done = (result: ReportResult | null, problem: string | null) => {
