@@ -256,6 +256,19 @@ describe('a line left from last time', () => {
   const reopened = () =>
     line({ waiting: [lineItem('NVDA'), lineItem('MSFT')], paused: { code: 'REOPENED', message: '2 reports were waiting when Tearsheet closed.', reset_at: null, fix_command: null, run_id: null } })
 
+  test('after an engine restart mid-line, the line is read again once the engine is back', async () => {
+    const { user } = await renderApp()
+    emit('line_changed', line({ writing: NVDA(), waiting: [MSFT()] }))
+    emit('progress', { run_id: 'run-l1', step_name: 'resolve', state: 'done' })
+    emit('engine_restarted', { run_id: 'run-l1' })
+    // The restarted engine has the line paused (batch.py ReportLine.loads) and sends no line_changed.
+    bridge.getLine.mockResolvedValue(ok(reopened()))
+    emit('hello', { engine_version: 'x', protocol_version: 12 })
+    await user.click(screen.getByRole('button', { name: /New report/ }))
+    expect(await screen.findByText('2 reports were waiting when Tearsheet closed')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Carry on' })).toBeInTheDocument()
+  })
+
   test('waits at the top of the home page to be carried on or cleared', async () => {
     bridge.getLine.mockResolvedValue(ok(reopened()))
     const { user } = await renderApp()

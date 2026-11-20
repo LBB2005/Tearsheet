@@ -352,7 +352,7 @@ export function App() {
   // The one listener for the engine's notes. The run's notes go to useRun.
   useEffect(() => {
     return window.tearsheet.onNotification((note: EngineNotification) => {
-      if (note.method === 'progress' || note.method === 'run_tally') onNote(note)
+      if (note.method === 'progress' || note.method === 'run_tally' || note.method === 'hello') onNote(note)
       else if (note.method === 'line_changed') {
         onNote(note)
         // The watchlist shows which companies are queued or being written.

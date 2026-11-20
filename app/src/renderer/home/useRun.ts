@@ -153,6 +153,10 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
         }
       } else if (note.method === 'line_changed') {
         takeLine(note.params as unknown as LineState)
+      } else if (note.method === 'hello') {
+        // The engine (re)started: after a restart it has the line back paused and says nothing
+        // else, so the line is read again.
+        void window.tearsheet.getLine().then((reply) => reply.ok && reply.result && takeLine(reply.result))
       } else if (note.method === 'report_ready') {
         loadCompanies()
         // A cancelled run that saved its report anyway: it shows in the sidebar, and nothing

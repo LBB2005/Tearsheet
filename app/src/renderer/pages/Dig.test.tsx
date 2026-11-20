@@ -331,6 +331,10 @@ describe('the AI take', () => {
     expect(await take.findByText('The engine stopped and was restarted, so the take wasn’t saved. You can write it again.')).toBeInTheDocument()
     expect(take.queryByText('Writing the take…')).not.toBeInTheDocument()
     expect(take.getByRole('button', { name: 'Write the take' })).toBeEnabled()
+    // Once the engine is back, the takes are read again.
+    const before = bridge.listTakes.mock.calls.length
+    emit('hello', { engine_version: 'x', protocol_version: 12 })
+    await waitFor(() => expect(bridge.listTakes.mock.calls.length).toBe(before + 1))
   })
 
   test('a take under way when the page opens shows its step, and Cancel stops it', async () => {

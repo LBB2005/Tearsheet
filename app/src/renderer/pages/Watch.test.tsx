@@ -364,6 +364,18 @@ describe('Write takes', () => {
     expect(bridge.clearTakeLine).toHaveBeenCalled()
   })
 
+  test('after an engine restart, the strip is read again once the engine is back', async () => {
+    bridge.getTakeLine.mockResolvedValue({ ok: true, result: takeLine({ writing: item('AMD', { run_id: 'take-1' }), waiting: [item('MU')] }) })
+    await openWatch_()
+    const strip = within(await screen.findByRole('region', { name: 'Takes' }))
+    expect(strip.getByText('1 of 2: AMD now')).toBeInTheDocument()
+    emit('engine_restarted', { run_id: null })
+    const back = { code: 'REOPENED', message: '2 takes were waiting when Tearsheet closed.', reset_at: null, fix_command: null, run_id: null, wait_until: null, used: null }
+    bridge.getTakeLine.mockResolvedValue({ ok: true, result: takeLine({ waiting: [item('AMD'), item('MU')], paused: back }) })
+    emit('hello', { engine_version: 'x', protocol_version: 12 })
+    expect(await strip.findByText('Takes are paused')).toBeInTheDocument()
+  })
+
   test('a paused take line says why and carries on', async () => {
     bridge.getTakeLine.mockResolvedValue({ ok: true, result: takeLine({ waiting: [item('MU')], paused: { code: 'NO_TOOL', message: 'Neither Claude Code nor Codex was found.', reset_at: null, fix_command: null, run_id: null, wait_until: null, used: null } }) })
     const { user } = await openWatch_()

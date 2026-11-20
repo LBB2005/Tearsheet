@@ -151,6 +151,11 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
         setTakeLine(note.params as unknown as LineState)
         reload()
       } else if (note.method === 'take_done') reload()
+      else if (note.method === 'hello') {
+        // A restarted engine has the take line back paused and says nothing else.
+        void window.tearsheet.getTakeLine().then((r) => live && r.ok && r.result && setTakeLine(r.result))
+        reload()
+      }
     })
     return () => {
       live = false

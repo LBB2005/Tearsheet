@@ -50,14 +50,15 @@ export function Take({ cik, onDone }: { cik: number; onDone: () => void }) {
   useEffect(
     () =>
       window.tearsheet.onNotification((note) => {
-        // A restarted engine ends any take with it, and sends no take_done.
+        // A restarted engine ends any take with it, and sends no take_done; the takes are read
+        // again once it is back (hello).
         if (note.method === 'engine_restarted') {
           if (runningNow.current) setEnded(RESTARTED)
           setRunning(false)
           setStep(null)
-          load()
           return
         }
+        if (note.method === 'hello') return load()
         const p = note.params as { cik?: unknown; step?: unknown }
         if (p.cik !== cik) return
         if (note.method === 'take_progress') {
