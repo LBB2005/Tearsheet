@@ -286,6 +286,7 @@ async function createWindow(): Promise<void> {
         window.webContents.send('tearsheet:menu', command)
       }, !app.isPackaged)))
   showProgressInDock(window, engine)
+  const shownNotices = new Set<ElectronNotification>()
   // The Mac stays awake while the line has reports to write (awake.ts).
   keepAwakeDuringLine(engine, powerSaveBlocker)
   // Watchlist alerts as Mac notifications (watchAlerts.ts); never from a check's hidden window or
@@ -296,7 +297,14 @@ async function createWindow(): Promise<void> {
       show: (notice, onClick) => {
         if (!ElectronNotification.isSupported()) return
         const n = new ElectronNotification({ title: notice.title, body: notice.body })
-        n.on('click', onClick)
+        // Kept until it is clicked or closed: a notification Electron has let go of loses its click.
+        shownNotices.add(n)
+        const forget = () => shownNotices.delete(n)
+        n.on('click', () => {
+          forget()
+          onClick()
+        })
+        n.on('close', forget)
         n.show()
       }
     },
