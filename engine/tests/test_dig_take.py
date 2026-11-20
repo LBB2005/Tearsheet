@@ -313,3 +313,24 @@ def test_the_prompt_says_how_to_write_figures_and_periods():
     assert "The data paragraphs show figures as numbers" in text
     assert "keeps its sign" in text
     assert "the latest quarter" in text
+
+
+def test_a_rewrite_checked_by_the_writer_after_the_other_tool_failed_says_self(database, rawstore):
+    """The other tool checked the first draft, then failed on the rewrite, whose sentences are
+    the ones shown: the writer checked those, so the take says self-checked."""
+    bad = [s("Revenue grew 12%."), s("Margins hit 40%."), s("You should buy it.")]
+    shared = CallBudget(8)
+    ai = client(
+        database.conn,
+        [answer(draft(business=bad)), answer(draft()), answer(clean())],
+        budget=shared,
+    )
+    checker = client(
+        database.conn,
+        [answer(clean()), AIUsageLimit("The other plan is out.")],
+        budget=shared,
+        connector=OtherConnector,
+    )
+    take = write(database, rawstore, ai, checker=checker).take
+    assert take["rewritten"]
+    assert (take["checked_by"], take["checker"]) == ("self", None)

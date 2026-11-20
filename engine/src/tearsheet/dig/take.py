@@ -243,8 +243,8 @@ async def _skeptic(
         marks = await check(ai)
     except AIError as exc:
         return _stop(state, exc)
-    if state.checked_by != "other":
-        state.checked_by = "self"
+    # The last check run is the one over the sentences shown (the rewrite's, if any).
+    state.checked_by = "self"
     return marks
 
 
