@@ -28,6 +28,7 @@ from typing import Any
 import yaml
 
 from tearsheet import config
+from tearsheet.report_views import _years_before  # 29 February safe
 
 GOLDEN_DIR = Path.home() / "Tearsheet Golden"
 TOLERANCE = 0.005
@@ -138,7 +139,7 @@ def _numbers(run) -> tuple[dict[str, Any], dict[str, Any]]:
         "fiscal_year_end": str(getattr(run, "company_submissions", {}).get("fiscalYearEnd") or ""),
         "successor": run.cik in getattr(run, "predecessors", {}),
         "recent_split": run.store.split_factor(
-            run.cik, after=run.today.replace(year=run.today.year - 2), up_to=run.today
+            run.cik, after=_years_before(run.today, 2), up_to=run.today
         )
         != 1.0,
     }
