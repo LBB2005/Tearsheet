@@ -87,6 +87,22 @@ describe('the look-up field', () => {
     await waitFor(() => expect(bridge.runReport).toHaveBeenCalledWith('NVDA'))
   })
 
+  test('a Return cancelled with Esc starts nothing later, when the same text is typed again', async () => {
+    const { user } = await renderApp()
+    await user.type(field(), 'nvd')
+    await screen.findByRole('listbox', { name: 'Companies' })
+    let answer: (v: Awaited<ReturnType<typeof bridge.searchCompanies>>) => void = () => undefined
+    bridge.searchCompanies.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    await user.type(field(), 'a{Enter}{Escape}')
+    await act(async () => answer(ok([{ ticker: 'NVDA', name: 'NVIDIA Corp', sector: null, cik: 1045810, report_id: null, report_date: null }])))
+    expect(bridge.runReport).not.toHaveBeenCalled()
+    // Later, typed again just to look at it.
+    await user.type(field(), 'nvda')
+    await screen.findByRole('listbox', { name: 'Companies' })
+    await act(async () => new Promise((r) => setTimeout(r, 50)))
+    expect(bridge.runReport).not.toHaveBeenCalled()
+  })
+
   test('a report that doesn’t start says why in the field’s place', async () => {
     const { user } = await renderApp()
     bridge.runReport.mockResolvedValue(fail('busy', 'GRADING_IN_PROGRESS'))

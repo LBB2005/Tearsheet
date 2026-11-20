@@ -95,6 +95,9 @@ export function Home({ companies, tool, fieldRef, buttonOn, refresh, onStart, on
   useEffect(() => {
     const q = query.trim()
     const ask = ++latest.current
+    // A Return waits for the text it was pressed on only: new text (or Esc) drops it, so it can
+    // never start a report later, when that text is typed again to look at it.
+    if (enterFor.current !== null && enterFor.current !== q) enterFor.current = null
     if (!q || isList(q)) {
       setHits([])
       setSearched('')
@@ -205,6 +208,7 @@ export function Home({ companies, tool, fieldRef, buttonOn, refresh, onStart, on
       else if (!current && q !== '') enterFor.current = q
     } else if (e.key === 'Escape') {
       e.preventDefault()
+      enterFor.current = null
       setQuery('')
       setWhy(null)
       linePlan.clear()
