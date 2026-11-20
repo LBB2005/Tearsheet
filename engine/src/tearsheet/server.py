@@ -1978,14 +1978,17 @@ class Server:
                 for record in getattr(client, "calls", None) or []
             ]
             self.last_take_usage = (take_id, usage_readings(calls))
-            for client in (ai, checker):
-                if client is None:
-                    continue
-                try:
-                    await close_connector(client.connector)
-                except Exception:  # noqa: BLE001 - cleanup only
-                    log.exception("closing the AI tool after take %s", take_id)
-            self._take_done(take_id, cik, **done)
+            try:
+                for client in (ai, checker):
+                    if client is None:
+                        continue
+                    try:
+                        await close_connector(client.connector)
+                    except Exception:  # noqa: BLE001 - cleanup only
+                        log.exception("closing the AI tool after take %s", take_id)
+            finally:
+                # Said even when a cancel lands while the tool closes, so the page never waits.
+                self._take_done(take_id, cik, **done)
 
     # --- the take line: Write takes on the Watchlist (dig/take_line.py) -----------------------
 

@@ -315,3 +315,35 @@ def test_a_snapshot_from_an_earlier_report_is_fetched_again_first(tmp_path):
     assert [n["step"] for n in h.notes("take_progress")][0] == "refreshing"
     assert TakeList.model_validate(listed["result"]).takes[0].report_id == newest
     h.server.close()
+
+
+def test_a_cancel_while_the_ai_tool_closes_still_ends_the_take(tmp_path):
+    """Cancel just as a take finishes, while its AI tool is being closed (Codex's app-server can
+    take a moment to stop): take_done is still sent, so the page doesn't spin for ever."""
+    h = harness(tmp_path)
+    clients = with_ai(h)
+    closing, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_close():
+        closing.set()
+        await release.wait()
+
+    async def go():
+        await _one_report(h)
+        await h.call("refresh_dig_deeper", {"cik": T0}, id_=2)
+        await h.call("write_take", {"cik": T0}, id_=3)
+        clients[0].connector.aclose = slow_close
+        await asyncio.wait_for(closing.wait(), 5)
+        cancelled = await h.call("cancel_take", {"cik": T0}, id_=4)
+        release.set()
+        try:
+            await h.server.wait_for_take()
+        except asyncio.CancelledError:
+            pass
+        return cancelled
+
+    run(go())
+    done = h.notes("take_done")
+    assert len(done) == 1 and done[0]["saved"] is True
+    assert h.server.take_running is None
+    h.server.close()
