@@ -1,7 +1,8 @@
 // The Watchlist's take line (engine dig/take_line.py): Write takes on each company, one after
 // another. While it goes: the one under way and the ones waiting, each of which can be taken out,
 // and Cancel all. Paused: why, in the report line's words (home/line.ts), with Carry on. Once
-// finished: how it went, with Done to put it away. Each take opens on its company's Dig deeper.
+// finished: how it went, with Done to put it away. Each take is saved on its company's Dig deeper
+// page, and its row shows the date (watch.ts takeChip).
 
 import type { LineState } from '../../shared/protocol'
 import { ConfirmButton } from '../home/Confirm'

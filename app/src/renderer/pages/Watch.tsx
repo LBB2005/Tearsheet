@@ -359,7 +359,7 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
     if (!r.ok || !r.result) return onNotify('Couldn’t start the takes', why(r), 'stop')
     setTakeLine(r.result.line)
     const left = r.result.skipped.map((s) => s.reason).join(' ')
-    onNotify(`Writing ${r.result.items.length} ${r.result.items.length === 1 ? 'take' : 'takes'}`, left || 'One after another; each opens on its company’s Dig deeper page.')
+    onNotify(`Writing ${r.result.items.length} ${r.result.items.length === 1 ? 'take' : 'takes'}`, left || 'One after another. Each take is saved on its company’s Dig deeper page, and its row shows the date.')
     reload()
   }
   const answer = (r: CallResult<LineState>) => r.ok && r.result && setTakeLine(r.result)

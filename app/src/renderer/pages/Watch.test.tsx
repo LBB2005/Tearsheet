@@ -315,6 +315,7 @@ const item = (ticker: string, over: object = {}) => ({ ticker, name: `${ticker} 
 
 describe('Write takes', () => {
   test('counts the companies with a report and no recent take, asks first, then starts the line', async () => {
+    bridge.startTakeLine.mockResolvedValue({ ok: true, result: { items: [item('AMD'), item('MU')], skipped: [], line: takeLine({ writing: item('AMD'), waiting: [item('MU')] }) } })
     const { user } = await openWatch_()
     // AMD and MU have reports; LULU has none.
     await user.click(screen.getByRole('button', { name: 'Write 2 takes' }))
@@ -322,6 +323,9 @@ describe('Write takes', () => {
     expect(bridge.startTakeLine).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Write takes' }))
     expect(bridge.startTakeLine).toHaveBeenCalledWith([2488, 723125])
+    // Where the takes end up; the finished strip has no Open link (Liam, 19 Nov).
+    expect(await screen.findByText('Writing 2 takes')).toBeInTheDocument()
+    expect(screen.getByText('One after another. Each take is saved on its company’s Dig deeper page, and its row shows the date.')).toBeInTheDocument()
   })
 
   test('is off when every company has a recent take or no report', async () => {
