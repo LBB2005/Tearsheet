@@ -8,7 +8,7 @@ import { existsSync as fileExists } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { app, BrowserWindow, ipcMain, Menu, net, Notification as ElectronNotification, powerSaveBlocker, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, net, Notification as ElectronNotification, powerSaveBlocker, session, shell } from 'electron'
 
 import { INSTALL_BUTTON, SWITCH_URL } from '../shared/flags'
 
@@ -27,6 +27,7 @@ import { showWatchAlerts } from './watchAlerts'
 import { loginShellPath } from './loginShellPath'
 import { menuTemplate } from './menu'
 import { navigationAction } from './navigation'
+import { guardPermissions } from './permissions'
 import { Probe } from './probe'
 import { createSetupLog } from './setupLog'
 import { sweepStaleTemp } from './tempSweep'
@@ -149,6 +150,8 @@ function showProgressInDock(window: BrowserWindow, engine: Engine): void {
 }
 
 async function createWindow(): Promise<void> {
+  // Only the clipboard write the page needs; every other web permission is refused (permissions.ts).
+  guardPermissions(session.defaultSession)
   setDevDockIcon()
   setupLog.log('path_source', { source: loginShell.source })
   setupLog.log('test_rules', { test_mode: inTestMode, no_real_installers: rules.noRealInstallers })
