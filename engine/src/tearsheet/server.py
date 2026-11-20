@@ -332,6 +332,8 @@ class Server:
         self.grading_job: asyncio.Task | None = None
         # Full price-history downloads under way, by company.
         self.history_jobs: dict[int, asyncio.Task] = {}
+        # Downloads for different companies go one at a time (they share SPY's history).
+        self.history_lock = asyncio.Lock()
         # Dig deeper refreshes, one job per company (a second ask joins it).
         self.dig_jobs: dict[int, asyncio.Task] = {}
         # Requests answered off the loop (OFF_LOOP), until their reply is written.
@@ -2215,6 +2217,12 @@ class Server:
         limiter. The company's long bars come last: they are what tell the app the history is
         there, so a download cut short leaves it asking again. Downloads for other companies go
         one at a time, so they share SPY's and never fetch it twice."""
+        # One lock, not "wait for every other download": two asked back to back each waited for
+        # the other, for ever.
+        async with self.history_lock:
+            return await self._history_locked(cik, ticker)
+
+    async def _history_locked(self, cik: int, ticker: str) -> dict[str, Any]:
         from tearsheet.charts import SPY_CIK
         from tearsheet.data.prices import (
             PriceStore,
@@ -2226,10 +2234,6 @@ class Server:
         from tearsheet.http import EASTERN, HTTPFailure
         from tearsheet.resolve import ticker_for
 
-        me = asyncio.current_task()
-        before = {job for job in self.history_jobs.values() if job is not me and not job.done()}
-        if before:
-            await asyncio.wait(before)
         store = PriceStore(self.db.conn)
         try:
             async with self.http_factory(

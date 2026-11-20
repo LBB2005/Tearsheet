@@ -735,3 +735,35 @@ def test_no_one_by_one_fill_before_the_backfill_is_done(tmp_path, monkeypatch):
     run(h.server._fill_one_by_one(wanted))
     assert asked == []
     h.server.close()
+
+
+def test_two_companies_history_downloads_asked_back_to_back_both_finish(tmp_path):
+    """Two companies' downloads asked before either started each waited for the other, for
+    ever, and every run was then refused as HISTORY_DOWNLOADING. They now go one at a time."""
+    h, http = _history_harness(tmp_path)
+    conn = h.server.db.conn
+    with conn:
+        conn.execute(
+            "INSERT INTO runs (run_id, cik, mode, started_at, status, engine_version,"
+            " method_code_version, methodology_hash, reference_version)"
+            " VALUES ('run-9', 9, 'full', '2026-10-31T00:00:00+00:00', 'done', '1', 1, 'h', 'r')"
+        )
+        conn.execute(
+            "INSERT INTO step_outputs VALUES ('run-9', 'resolve', '{\"ticker\": \"XYZ\"}')"
+        )
+        conn.execute(
+            "INSERT INTO reports (report_id, run_id, created_at, narrative_complete)"
+            " VALUES ('rep-9', 'run-9', '2026-10-31T02:00:00+00:00', 1)"
+        )
+
+    async def go():
+        await h.server.start()
+        http.gate.set()
+        await _send(h, 1, "fetch_history", {"report_id": "rep-1"})
+        await _send(h, 2, "fetch_history", {"report_id": "rep-9"})
+        await asyncio.wait_for(h.server.wait_for_grading(), 3)
+
+    run(go())
+    assert "result" in _reply(h, 1) and "result" in _reply(h, 2)
+    assert not h.server._downloading()
+    h.server.close()
