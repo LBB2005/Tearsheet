@@ -43,4 +43,13 @@ describe('keepAwakeDuringLine', () => {
     engine.emit('crashed')
     expect(blocker.stop).toHaveBeenCalledTimes(2)
   })
+
+  it('lets go when the engine stops for good (its restart cap), which is no crash note', () => {
+    const engine = new EventEmitter()
+    const blocker = { start: vi.fn(() => 7), stop: vi.fn() }
+    keepAwakeDuringLine(engine, blocker)
+    engine.emit('notification', lineNote({ writing: { ticker: 'JPM' } }))
+    engine.emit('fatal', 'The engine stopped three times in 30 seconds.')
+    expect(blocker.stop).toHaveBeenCalledWith(7)
+  })
 })

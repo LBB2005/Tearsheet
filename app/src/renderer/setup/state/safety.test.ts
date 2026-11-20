@@ -87,6 +87,11 @@ describe('applySafetyNote', () => {
     expect(applySafetyNote(running, 'progress', { run_id: 'r1' })).toBe(running)
     expect(applySafetyNote(null, 'engine_restarted', {})).toBeNull()
   })
+
+  it('ends a running check when the engine stops for good', () => {
+    const running = applySafetyNote(null, 'safety_progress', progress(3))
+    expect(applySafetyNote(running, 'engine_fatal', { message: 'x' })).toMatchObject({ done: true, passed: false, stopped: true, reason: 'Tearsheet’s engine stopped, so the check stopped too.' })
+  })
 })
 
 describe('safetyFromRunning', () => {

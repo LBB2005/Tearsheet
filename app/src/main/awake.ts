@@ -15,7 +15,7 @@ export interface Blocker {
 
 interface Notes {
   on(event: 'notification', fn: (note: Notification) => void): unknown
-  on(event: 'crashed', fn: () => void): unknown
+  on(event: 'crashed' | 'fatal', fn: () => void): unknown
 }
 
 // Whether a note says the line still has reports to write: true or false, or null for a note
@@ -41,4 +41,6 @@ export function keepAwakeDuringLine(engine: Notes, blocker: Blocker): void {
   }
   engine.on('notification', apply)
   engine.on('crashed', () => apply({ method: 'engine_restarted', params: {} }))
+  // An engine that stops for good (the restart cap) sends no crash note, and writes nothing more.
+  engine.on('fatal', () => apply({ method: 'engine_restarted', params: {} }))
 }

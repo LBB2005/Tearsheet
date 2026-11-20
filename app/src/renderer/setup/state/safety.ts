@@ -64,6 +64,10 @@ export function applySafetyNote(state: SafetyState | null, method: string, param
   if (method === 'engine_restarted' && state && !state.done) {
     return { ...state, done: true, passed: false, stopped: true, stopping: false, reason: 'Tearsheet’s engine stopped and restarted, so the check stopped too.' }
   }
+  // Stopped for good (its restart cap): no restart note comes.
+  if (method === 'engine_fatal' && state && !state.done) {
+    return { ...state, done: true, passed: false, stopped: true, stopping: false, reason: 'Tearsheet’s engine stopped, so the check stopped too.' }
+  }
   return state
 }
 

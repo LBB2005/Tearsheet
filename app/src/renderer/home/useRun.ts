@@ -188,6 +188,10 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
         // A restart ends the run with it, if it was still going: the engine marks it interrupted,
         // which Resume takes.
         if (r && !r.reportId && !r.failure) track({ ...r, failure: { message: 'The engine stopped and was restarted. You can resume the run.', code: 'ENGINE_ERROR', resumable: true } })
+      } else if (note.method === 'engine_fatal') {
+        // Stopped for good (its restart cap): nothing more comes, and nothing resumes until the
+        // app opens again, when the run is interrupted and Resume takes it.
+        if (r && !r.reportId && !r.failure) track({ ...r, failure: { message: 'Tearsheet’s engine stopped, so the report stopped too. Open Tearsheet again to resume it.', code: 'ENGINE_ERROR', resumable: false } })
       }
 
       // A report in the line is ready. It doesn't open by itself unless it is the last one and

@@ -380,6 +380,9 @@ export function App() {
         notify('The engine stopped and was restarted', 'Your saved reports are safe.', 'stop')
       } else if (note.method === 'engine_fatal') {
         setFatal(String(note.params.message))
+        // The run and the safety check end with it (no engine_restarted comes).
+        onNote(note)
+        setSafety((s) => applySafetyNote(s, note.method, note.params))
       } else if (note.method === 'reread_done') {
         // A Re-read this filing link in the report (tearsheet://reread/…).
         notify(`Saved evidence for ${String(note.params.accession)} was cleared`, 'The next report re-reads the filing.')

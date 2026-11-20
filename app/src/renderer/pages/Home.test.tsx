@@ -459,6 +459,12 @@ describe('a report being written', () => {
     expect(screen.getByText('Safety check didn’t pass')).toBeInTheDocument()
   })
 
+  test('an engine that stops for good ends the run view instead of leaving it writing', async () => {
+    await startNvda()
+    emit('engine_fatal', { message: 'Tearsheet’s engine was stopped by SIGKILL three times in 30 seconds, so Tearsheet stopped restarting it.' })
+    expect(await screen.findByText('Tearsheet’s engine stopped, so the report stopped too. Open Tearsheet again to resume it.')).toBeInTheDocument()
+  })
+
   test('a resume the engine refuses says why', async () => {
     const { user } = await startNvda()
     emit('engine_restarted')

@@ -144,6 +144,8 @@ function showProgressInDock(window: BrowserWindow, engine: Engine): void {
   }
   engine.on('notification', apply)
   engine.on('crashed', () => apply({ method: 'engine_restarted', params: {} }))
+  // Stopped for good (the restart cap): no crash note comes, so the bar goes now.
+  engine.on('fatal', () => apply({ method: 'engine_restarted', params: {} }))
 }
 
 async function createWindow(): Promise<void> {
