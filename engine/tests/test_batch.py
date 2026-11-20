@@ -1227,6 +1227,63 @@ def test_a_report_cut_short_by_quitting_is_resumed_when_the_line_carries_on(
     again.server.close()
 
 
+def test_a_report_cut_short_by_quitting_and_resumed_by_hand_isnt_written_again(
+    tmp_path, fake_list, monkeypatch
+):
+    """After a quit, Resume on the report the line was writing, then Carry on: the line used to
+    keep it waiting, find its run done, and start the company again from the start."""
+    from contextlib import asynccontextmanager
+
+    from tearsheet.data import membership
+    from tests.test_replay import LoggedData
+
+    monkeypatch.setattr(membership, "MIN_ROWS", 1)
+    holder: dict = {}
+
+    def quits_at_narrate(request):
+        server = holder["h"].server
+        if request.task == "narrate" and server.active is not None:
+            server.line_job.cancel()
+            server.active.cancel(interrupted=True)
+        return clean_ai(request)
+
+    @asynccontextmanager
+    async def logged(run_id, conn, rawstore):
+        yield LoggedData(rawstore, run_id)
+
+    first = Harness(tmp_path, ai_default=quits_at_narrate, log_predictions=True)
+    holder["h"] = first
+    first.server.data_factory = logged
+
+    async def before_quit():
+        await first.server.start()
+        await first.call("add_to_line", {"queries": ["T0"]})
+        while first.server.job is None or not first.server.job.done():
+            await asyncio.sleep(0.01)
+
+    run(before_quit())
+    [(run_id, _)] = first.server.db.conn.execute("SELECT run_id, status FROM runs").fetchall()
+    first.server.close()
+
+    again = Harness(tmp_path, log_predictions=True)
+    again.server.data_factory = logged
+
+    async def after_reopen():
+        await again.server.start()
+        await again.call("resume", {"run_id": run_id})
+        await again.finish()
+        await again.call("carry_on_line", {}, id_=2)
+        await again.server.wait_for_line()
+
+    run(after_reopen())
+    conn = again.server.db.conn
+    assert [tuple(r) for r in conn.execute("SELECT run_id, status FROM runs")] == [(run_id, "done")]
+    assert [
+        (i["ticker"], i["outcome"], i["run_id"]) for i in _line_notes(again)[-1]["finished"]
+    ] == [("T0", "ready", run_id)]
+    again.server.close()
+
+
 def test_an_error_in_the_line_itself_pauses_it_instead_of_stopping_unseen(
     tmp_path, fake_list, monkeypatch
 ):

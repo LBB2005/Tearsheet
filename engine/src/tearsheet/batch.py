@@ -548,7 +548,17 @@ class ReportLine:
         return until is not None and now < until
 
     def resume(self, run_id: str) -> Entry | None:
-        """Resume of the report that paused the line: it is written again, then the rest."""
+        """Resume of the report that paused the line: it is written again, then the rest. A
+        report cut short by quitting is back first in `waiting` with its run (loads): resumed by
+        hand, it is the line's report being written, so Carry on doesn't start it again; the
+        line's pause stays."""
+        waiting = next((e for e in self.waiting if e.run_id == run_id), None)
+        if waiting is not None:
+            self.waiting.remove(waiting)
+            waiting.outcome = waiting.report_id = waiting.code = waiting.message = None
+            waiting.resumable = None
+            self.writing = waiting
+            return waiting
         if self.paused is None or self.paused.run_id != run_id:
             return None
         entry = next((e for e in reversed(self.finished) if e.run_id == run_id), None)
