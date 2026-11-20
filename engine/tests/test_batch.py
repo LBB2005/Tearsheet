@@ -1312,3 +1312,40 @@ def test_an_error_in_the_line_itself_pauses_it_instead_of_stopping_unseen(
     assert final["paused"] is not None and final["paused"]["code"] == "LINE_ERROR"
     assert final["waiting"], "the companies not yet written are still in the line"
     h.server.close()
+
+
+def test_a_resume_that_fails_unexpectedly_when_the_wait_ends_carries_on_instead_of_sticking(
+    tmp_path,
+):
+    """The wait for a usage limit's reset ends and the stopped report won't resume, with an
+    error that isn't the engine's own (a stored file gone, say): the line used to stay paused
+    on a time already past. It now carries on with the rest."""
+    from tearsheet.batch import Pause
+
+    h = Harness(tmp_path)
+    line = h.server.line
+    stopped = Entry("T0", "Company 0", 1000, False, run_id="run-x", outcome="stopped")
+    line.finished = [stopped]
+    line.waiting = [Entry("T1", "Company 1", 1001, False)]
+    pause = Pause(
+        "USAGE_LIMIT",
+        "Your plan's usage limit is reached.",
+        run_id="run-x",
+        wait_until="2000-01-01T00:00:00+00:00",
+    )
+    line.paused = pause
+
+    async def broken(p):
+        raise FileNotFoundError("a stored file is gone")
+
+    h.server.m_resume = broken
+    h.server._kick_line = lambda: None
+
+    async def go():
+        await h.server.start()
+        await h.server._wake_line(pause)
+
+    run(go())
+    assert line.paused is None
+    assert [e.ticker for e in line.waiting][-1] == "T1"
+    h.server.close()

@@ -1245,6 +1245,9 @@ class Server:
             except EngineError as exc:
                 log.warning("the line couldn't resume %s: %s", run_id, exc)
                 self.line.carry_on()
+            except Exception:  # noqa: BLE001 - else the pause would stay on a time already past
+                log.exception("the line couldn't resume %s", run_id)
+                self.line.carry_on()
         self._line_changed()
         self._kick_line()
 
