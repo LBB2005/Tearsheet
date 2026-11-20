@@ -132,3 +132,17 @@ describe('Refresh on the report page', () => {
     expect(document.querySelector('.win')).toHaveClass('on-report')
   })
 })
+
+describe('a second Refresh while the confirm is open', () => {
+  test('asks about the new company, and Write adds that one', async () => {
+    const { user } = await renderApp()
+    await refreshFromMenu(user, 'AAPL')
+    expect(await confirm().findByText(/^Your latest AAPL report is from Nov 5/)).toBeInTheDocument()
+    // The sidebar stays clickable beside the sheet (its scrim covers the page only).
+    await refreshFromMenu(user, 'MSFT')
+    await waitFor(() => expect(bridge.planLine).toHaveBeenLastCalledWith(['MSFT']))
+    expect(await confirm().findByText(/^Your latest MSFT report is from Nov 3/)).toBeInTheDocument()
+    await user.click(confirm().getByRole('button', { name: 'Write a new report' }))
+    expect(bridge.addToLine).toHaveBeenCalledWith(['MSFT'])
+  })
+})
