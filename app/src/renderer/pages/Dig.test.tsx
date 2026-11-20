@@ -321,6 +321,18 @@ describe('the AI take', () => {
     await waitFor(() => expect(bridge.getDigDeeper).toHaveBeenCalledTimes(2))
   })
 
+  test('an engine restart mid-take ends the spinner and says the take wasn’t saved', async () => {
+    const { region, user } = await openDig()
+    const take = takePart(region)
+    await user.click(await take.findByRole('button', { name: 'Write the take' }))
+    progress('writing')
+    expect(await take.findByText('Writing the take…')).toBeInTheDocument()
+    emit('engine_restarted', { run_id: null })
+    expect(await take.findByText('The engine stopped and was restarted, so the take wasn’t saved. You can write it again.')).toBeInTheDocument()
+    expect(take.queryByText('Writing the take…')).not.toBeInTheDocument()
+    expect(take.getByRole('button', { name: 'Write the take' })).toBeEnabled()
+  })
+
   test('a take under way when the page opens shows its step, and Cancel stops it', async () => {
     withTakes({ running: { take_id: 'take-old', cik: 320193, ticker: 'AAPL', step: 'checking' } })
     const { region, user } = await openDig()

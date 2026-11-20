@@ -3,7 +3,7 @@
 // filled in by code, every sentence cites its sources (the numbered buttons), and the checks
 // removed any sentence they couldn't back. Takes are saved with their date; older ones stay listed.
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { DigTake, TakeDone, TakeList, TakeSentence } from '../../shared/protocol'
 import { ADVICE_SHORT, TAKE_LINE } from '../../shared/wording'
@@ -14,6 +14,7 @@ import { doneMessage, EMPTY_ANSWER, removedLine, STEP_LABELS, writtenLine, type 
 
 const why = (r: { error?: { message?: string } }) => r.error?.message ?? 'Tearsheet’s engine didn’t answer.'
 const said = (e: unknown) => (e instanceof Error ? e.message : 'Tearsheet’s engine didn’t answer.')
+const RESTARTED = 'The engine stopped and was restarted, so the take wasn’t saved. You can write it again.'
 
 export function Take({ cik, onDone }: { cik: number; onDone: () => void }) {
   const [list, setList] = useState<TakeList | null>(null)
@@ -24,6 +25,10 @@ export function Take({ cik, onDone }: { cik: number; onDone: () => void }) {
   const [step, setStep] = useState<TakeStep | null>(null)
   const [ended, setEnded] = useState<string | null>(null)
   const [chosen, setChosen] = useState<string | null>(null)
+  const runningNow = useRef(false)
+  useEffect(() => {
+    runningNow.current = running
+  }, [running])
 
   const load = useCallback(() => {
     window.tearsheet.listTakes(cik).then(
@@ -45,6 +50,14 @@ export function Take({ cik, onDone }: { cik: number; onDone: () => void }) {
   useEffect(
     () =>
       window.tearsheet.onNotification((note) => {
+        // A restarted engine ends any take with it, and sends no take_done.
+        if (note.method === 'engine_restarted') {
+          if (runningNow.current) setEnded(RESTARTED)
+          setRunning(false)
+          setStep(null)
+          load()
+          return
+        }
         const p = note.params as { cik?: unknown; step?: unknown }
         if (p.cik !== cik) return
         if (note.method === 'take_progress') {
