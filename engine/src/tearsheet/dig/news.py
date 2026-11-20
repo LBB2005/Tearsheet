@@ -26,7 +26,10 @@ def _tone(article: dict[str, Any], ticker: str) -> tuple[str | None, str | None]
     for insight in article.get("insights") or []:
         if isinstance(insight, dict) and str(insight.get("ticker", "")).upper() == ticker.upper():
             tone = str(insight.get("sentiment", "")).lower()
-            return (tone if tone in TONES else None), insight.get("sentiment_reasoning") or None
+            why = insight.get("sentiment_reasoning")
+            return (tone if tone in TONES else None), (
+                why if isinstance(why, str) and why else None
+            )
     return None, None
 
 

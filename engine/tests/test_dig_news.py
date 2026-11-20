@@ -146,3 +146,28 @@ def test_news_is_off_without_a_massive_key(database, rawstore):
     assert (
         part["state"] == "off" and part["note"] == "Add your Massive key in Settings to see news."
     )
+
+
+def test_odd_fields_in_massives_answer_dont_break_the_snapshot():
+    """A reasoning that isn't text is left out, and a publisher name is read as text, so the
+    snapshot still validates."""
+    from tearsheet.data.articles import Allowlist
+    from tearsheet.dig.news import parse_news
+
+    items = parse_news(
+        {
+            "results": [
+                {
+                    "title": "T",
+                    "article_url": "https://example.com/a",
+                    "publisher": {"name": 7},
+                    "insights": [
+                        {"ticker": "AAPL", "sentiment": "positive", "sentiment_reasoning": ["x"]}
+                    ],
+                }
+            ]
+        },
+        "AAPL",
+        Allowlist(()),
+    )
+    assert items[0]["tone_why"] is None and items[0]["publisher"] == "7"

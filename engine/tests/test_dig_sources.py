@@ -235,3 +235,12 @@ def test_a_red_flag_cap_says_the_prices_would_turn_it_only_without_the_flag(data
         "A red flag holds the rating at Hold whatever the price. Without it, our numbers would"
         " turn Buy at $238.00 and Sell at $201.00, holding the score and the peers’ values fixed."
     )
+
+
+def test_an_undated_article_doesnt_stop_the_take(database, rawstore, snap):
+    """Massive's answer without a published_utc gives "" (dig/news.parse_news): the chip says
+    so instead of the whole take failing on the date."""
+    snap["news"]["items"][0]["published"] = ""
+    got = build(database, rawstore, snap)
+    chip = next(label for label, _ in got.labels.values() if "Example Wire" in label)
+    assert chip == "News: Example Wire, undated"

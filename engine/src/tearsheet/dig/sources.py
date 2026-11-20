@@ -70,7 +70,10 @@ def _day(text: str | None) -> str:
 
 
 def _short_day(text: str) -> str:
-    d = date.fromisoformat(text[:10])
+    try:
+        d = date.fromisoformat(text[:10])
+    except ValueError:
+        return "undated"  # Massive gave no published time (news.parse_news writes "")
     return f"{d:%b} {d.day}"  # as the app writes a day ("Nov 16")
 
 
