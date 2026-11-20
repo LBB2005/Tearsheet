@@ -412,7 +412,7 @@ Every instance returned a full report on the first attempt, so no retries were n
 
 ### M13. Connector lock-down settings are named by intent, and Codex still loads the user's own setup - Severity: Major
 * **Reviewer Lens:** `egm-implementation-readiness` (A), `egm-codebase-details`, `egm-style`
-* **Affected Scope:** `Lines 1171–1179` (item 9); `Lines 1184–1195` (item 10). Feature part: `Lines 305–315`. Guide: `/Users/liamblackshaw-brown/code/Tearsheet/docs/references/local-cli-guide.txt` lines 120, 161–163, 214, 219.
+* **Affected Scope:** `Lines 1171–1179` (item 9); `Lines 1184–1195` (item 10). Feature part: `Lines 305–315`. Guide: `docs/references/local-cli-guide.txt` lines 120, 161–163, 214, 219.
 * **Discrepancy Description**:
   * **Claude Code: "allowed tools" may not hide tools.** "Allowed tools: none" (line 1171) may mean "pre-approved" in the Agent SDK, not "offered to the model" (an assumption to confirm). If so:
     * the model is still offered tools;
