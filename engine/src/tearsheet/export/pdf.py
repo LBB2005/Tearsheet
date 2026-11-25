@@ -1,7 +1,7 @@
 """The PDF download's page: the saved report as a bank-style company note in Look 2 (Liam's pick
 on 8 Nov 2026), US Letter. The engine writes the HTML; the app prints it to PDF with Electron's
-printToPDF, which adds the footer with page numbers (Electron 33 can't draw CSS page margin
-boxes).
+printToPDF, which adds the footer with page numbers from its footer template (the page itself
+draws no CSS page margin boxes).
 
 Page 1 is the summary: the call, a code-written headline, the key points (each section's first
 checked claim) with their note numbers, three exhibits and a sidebar of key data. Then the full

@@ -308,6 +308,10 @@ async function createWindow(): Promise<void> {
           onClick()
         })
         n.on('close', forget)
+        // Since Electron 42 a Mac notification goes through UNUserNotificationCenter, which can
+        // refuse it (notifications turned off for Tearsheet, or a build macOS won't let post one):
+        // it is let go then, as nothing more comes for it.
+        n.on('failed', forget)
         n.show()
       }
     },

@@ -38,7 +38,9 @@ module.exports = {
   },
   // Marks a test build (build/afterPack.cjs); a release build has no marker.
   afterPack: 'build/afterPack.cjs',
-  // Electron as installed by npm, so the build needs no download.
+  // Electron's own copy in node_modules, so electron-builder downloads nothing. Since Electron 42
+  // npm no longer fetches it at install; `npm run bundle` runs the electron package's
+  // install-electron first, which fetches it once, checked against the checksums in the package.
   electronDist: 'node_modules/electron/dist',
   extraResources: [
     { from: 'engine-bundle', to: 'engine', filter: ['**/*'] },

@@ -55,6 +55,10 @@ npm run build
 npm run dev              # the app with hot reload, using this checkout's engine
 ```
 
+`npm ci` doesn't fetch Electron itself (the `electron` package stopped doing that in Electron 42).
+`npm run dev`, `npm start` and `npm run package` run its `install-electron` first, which fetches it
+once, checked against the checksums in the package.
+
 If you change the engine's protocol (`engine/src/tearsheet/protocol.py`), regenerate the app's types
 with `npm run gen-types` and commit `app/src/shared/protocol.ts`.
 

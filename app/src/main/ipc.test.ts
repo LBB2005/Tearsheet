@@ -7,7 +7,7 @@ const opened = vi.hoisted(() => [] as string[])
 const shown = vi.hoisted(() => [] as string[])
 vi.mock('electron', () => ({
   BrowserWindow: class {},
-  clipboard: { writeText: () => undefined, readText: () => '' },
+  clipboard: { writeText: async () => undefined, readText: async () => '' },
   ipcMain: { handle: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn) },
   shell: { openExternal: async (url: string) => void opened.push(url), showItemInFolder: (path: string) => void shown.push(path) }
 }))

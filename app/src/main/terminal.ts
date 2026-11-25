@@ -1,6 +1,7 @@
 // Copy the paste command and open Terminal (first-run design §3, item 7). The command is written
-// with Electron's clipboard and read back to check it; only on a match is Terminal opened, on the
-// home folder. Nothing is typed or run in Terminal: the person pastes the command themselves.
+// with Electron's clipboard and read back to check it (both answer with a promise since Electron
+// 44); only on a match is Terminal opened, on the home folder. Nothing is typed or run in
+// Terminal: the person pastes the command themselves.
 // The window learns which part failed, and each outcome is logged as copy_terminal.
 
 import { spawn as nodeSpawn } from 'node:child_process'
@@ -10,8 +11,8 @@ import type { TerminalResult } from '../shared/tools'
 import { NO_LOG, type SetupLog } from './setupLog'
 
 export interface Clipboard {
-  writeText(text: string): void
-  readText(): string
+  writeText(text: string): Promise<void>
+  readText(): Promise<string>
 }
 
 interface Exiting {
@@ -41,8 +42,8 @@ function openTerminal(home: string, spawn: NonNullable<TerminalDeps['spawn']>): 
 export async function copyAndOpen(command: string, deps: TerminalDeps): Promise<TerminalResult> {
   let copied = false
   try {
-    deps.clipboard.writeText(command)
-    copied = deps.clipboard.readText() === command
+    await deps.clipboard.writeText(command)
+    copied = (await deps.clipboard.readText()) === command
   } catch {
     copied = false
   }
