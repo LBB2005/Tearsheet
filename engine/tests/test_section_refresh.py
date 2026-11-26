@@ -9,11 +9,12 @@ import sqlite3
 from collections import Counter
 from dataclasses import fields, replace
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
 from tearsheet import batch, config, goal1, report_marks, wording
-from tearsheet.ai.client import AIClient, CallRequest, ToolState
+from tearsheet.ai.client import AIClient, AIUsageLimit, CallRequest, ToolState
 from tearsheet.ai.schemas import (
     DraftSentence,
     SectionDraft,
@@ -21,9 +22,19 @@ from tearsheet.ai.schemas import (
     SkepticFinding,
     SkepticReport,
 )
+from tearsheet.data import membership
+from tearsheet.db import open_database
 from tearsheet.methodology import load
-from tearsheet.pipeline import FULL_SECTIONS, Run, RunResult, typical_seconds
+from tearsheet.pipeline import (
+    FULL_SECTIONS,
+    Run,
+    RunResult,
+    resume_run,
+    typical_seconds,
+    why_not_resumable,
+)
 from tearsheet.prompts import load_prompt
+from tearsheet.rawstore import RawStore
 from tearsheet.render import PlaceholderValue
 from tearsheet.section_refresh import (
     NEWS_DAYS,
@@ -37,22 +48,27 @@ from tearsheet.section_refresh import (
     carry_sources,
     check,
     confirmed_errors,
+    newest_version,
     numbers_moved,
     open_flags,
 )
 from tearsheet.sources import Doc
 from tests.fakes.ai import FakeConnector, answer
-from tests.test_pipeline import NOW as RUN_AT
 from tests.test_pipeline import (
+    COMPANY,
+    WithFilingList,
     WithNews,
     WithTrends,
     clean_ai,
     news_ai,
+    prediction_rows,
     release,
     ten_k,
     ten_q,
 )
+from tests.test_pipeline import NOW as RUN_AT
 from tests.test_pipeline import run_full as _run_full
+from tests.test_replay import LoggedNewQuarter
 
 
 def run_full(database, tmp_path):
@@ -885,10 +901,11 @@ def run_update(
     log=False,
     ai=True,
     confirmed_at=None,
+    now=RUN_AT,
 ) -> tuple[Run, RunResult, Counting]:
-    """An update of the company's newest report at RUN_AT, on `data` (Base by default), with a
-    counting connector (or with no AI tool at all). `confirmed_at` is when its refresh was
-    confirmed (None, as from the CLI: not known)."""
+    """An update of the company's newest report at `now` (RUN_AT by default), on `data` (Base
+    by default), with a counting connector (or with no AI tool at all). `confirmed_at` is when
+    its refresh was confirmed (None, as from the CLI: not known)."""
     conn = database.conn
     connector = Counting(default=fake)
     run = Run(
@@ -897,7 +914,7 @@ def run_update(
         _client(conn, connector) if ai else None,
         load(),
         mode="full",
-        now=RUN_AT,
+        now=now,
         out_dir=tmp_path / "update",
         log_predictions=log,
         backup_dir=tmp_path / "backups",
@@ -1839,3 +1856,443 @@ def test_the_newest_late_filing_names_the_why(database, tmp_path):
     late = "A new 10-K came out on 22 Nov, after this refresh was confirmed"
     for key in ("business", "risks", "results", "trends", "watch"):
         assert (rows[key]["status"], rows[key]["why"]) == ("late", late)
+
+
+# --- Fallbacks, resume and the same prediction -------------------------------------------------
+
+# The day the base report is dated, as a label prints it.
+BASE_DAY = f"{RUN_AT - timedelta(days=21):%-d %b}"  # 15 Oct
+STOPPED = f"Not updated yet: the run stopped. This is the {BASE_DAY} text."
+
+
+def limited(request):
+    """clean_ai, except that every draft meets a usage limit: the AI steps stop at step 11."""
+    if request.task == "narrate":
+        return AIUsageLimit("You've hit your limit. Resets 3am")
+    return clean_ai(request)
+
+
+def refusing(*sections: str, fake=clean_ai):
+    """`fake`, with a skeptic that finds every sentence of `sections` unsupported, each check."""
+
+    def ai(request):
+        section = Asked.of(request).task_section if request.task == "skeptic" else None
+        if section not in sections:
+            return fake(request)
+        ids = [
+            line.split(":", 1)[0].strip("- ")
+            for line in request.instructions.splitlines()
+            if line.startswith(f"- {section}.")
+        ]
+        findings = [
+            SkepticFinding(
+                sentence_id=i, mark="unsupported", problem_type="unsupported", explanation="no"
+            )
+            for i in ids
+        ]
+        return answer(SkepticReport(findings=findings), model_id="fake-large")
+
+    return ai
+
+
+def day_of(stamp: str) -> str:
+    return f"{datetime.fromisoformat(stamp):%-d %b}"
+
+
+def without_ids(rows: list[dict]) -> list[dict]:
+    return [{k: v for k, v in r.items() if k not in ("claim_id", "report_id")} for r in rows]
+
+
+def update_output(database, run_id: str) -> dict:
+    row = database.conn.execute(
+        "SELECT json FROM step_outputs WHERE run_id = ? AND step = 'update'", (run_id,)
+    ).fetchone()
+    return json.loads(row[0])
+
+
+def test_the_fallback_labels_read_as_the_spec_says():
+    assert (
+        wording.KEPT_OLD.format(
+            today=date(2026, 11, 26), written=datetime(2026, 11, 5, 10, tzinfo=UTC)
+        )
+        == "Couldn't be updated on 26 Nov; this is the 5 Nov text."
+    )
+    assert (
+        wording.NOT_UPDATED_YET.format(written=datetime(2026, 11, 5, 10, tzinfo=UTC))
+        == "Not updated yet: the run stopped. This is the 5 Nov text."
+    )
+
+
+def test_an_empty_rewrite_carries_the_old_text_labelled(database, tmp_path):
+    # The news, 21 days old, is the only section rewritten. Its checks remove every sentence,
+    # in its draft and again in its one rewrite.
+    base, update, ai = base_and_update(database, tmp_path, fake=refusing("news"))
+    assert drafted(ai) == {"news"} and checks(ai)["news"] == 2
+    assert update.status == "done"
+    old, new = (
+        section(database, base.report_id, "news"),
+        section(database, update.report_id, "news"),
+    )
+    assert new["sentences"] == old["sentences"] and new["sentences"]
+    label = f"Couldn't be updated on {day_of(created_at(database, update.report_id))}; this is the {BASE_DAY} text."
+    assert new["origin"] == {
+        "status": "kept_old",
+        "written_at": created_at(database, base.report_id),
+        "from_report_id": base.report_id,
+        "why": label,
+        "figures_as_of": base_day,
+    }
+    assert origin_rows(database, update.report_id)["news"] == {
+        "report_id": update.report_id,
+        "key": "news",
+        "status": "kept_old",
+        "written_at": created_at(database, base.report_id),
+        "written_report_id": base.report_id,
+        "checked_rating": base.rating,
+        "why": label,
+    }
+    # Its claims are the old text's; the sentences the checks removed from the rewrite aren't
+    # part of this version (they would take the old sentences' IDs).
+    assert without_ids(claim_rows(database, update.report_id, "news")) == without_ids(
+        claim_rows(database, base.report_id, "news")
+    )
+    report = section(database, update.report_id, "report")
+    assert not [e for e in report["removed"] if e["id"].startswith("news.")]
+    assert report["direction_split"] == {}
+    assert report["mode_note"].startswith("Updated version: 0 of 6 sections rewritten.")
+    assert (
+        templates_of(database, update.run_id)["news"] == templates_of(database, base.run_id)["news"]
+    )
+    complete = database.conn.execute(
+        "SELECT narrative_complete FROM reports WHERE report_id = ?", (update.report_id,)
+    ).fetchone()[0]
+    assert complete == 1
+
+
+def test_a_stopped_update_never_shows_an_unwritten_section_as_updated(database, tmp_path):
+    base = run_base(database, tmp_path)
+    # A confirmed error stops the business being carried, so nothing can stand in for it.
+    goal1.add_review(
+        database.conn,
+        report_id=base.report_id,
+        claim_id=f"{base.report_id}:business.1",
+        origin="spot_check",
+        citation_index=0,
+        label="wrong",
+    )
+    run, update, ai = run_update(database, tmp_path, data=NewQuarter(), fake=limited)
+    assert update.status == "stopped"
+    rewrites = {SectionKey.BUSINESS, SectionKey.RISKS, SectionKey.RESULTS, SectionKey.NEWS}
+    assert run.writes == rewrites | {SectionKey.WATCH}
+    # The first draft met the limit; the ones queued behind it were never sent.
+    assert drafted(ai) and drafted(ai) <= {k.value for k in run.writes}
+    report = section(database, update.report_id, "report")
+    assert {s["key"]: s["origin"]["status"] for s in report["sections"] if "origin" in s} == {
+        "business": "not_updated",
+        "risks": "not_updated",
+        "results": "not_updated",
+        "news": "not_updated",
+        "trends": "carried",
+        "watch": "not_updated",
+    }
+    rows = origin_rows(database, update.report_id)
+    for key in ("risks", "results", "news", "watch"):
+        new, old = section(database, update.report_id, key), section(database, base.report_id, key)
+        assert new["sentences"] == old["sentences"] and new["sentences"]
+        assert new["origin"] == {
+            "status": "not_updated",
+            "written_at": created_at(database, base.report_id),
+            "from_report_id": base.report_id,
+            "why": STOPPED,
+            "figures_as_of": base_day,
+        }
+        assert claim_count(database, update.report_id, key) == claim_count(
+            database, base.report_id, key
+        )
+        assert (rows[key]["status"], rows[key]["why"], rows[key]["written_report_id"]) == (
+            "not_updated",
+            STOPPED,
+            base.report_id,
+        )
+    # With nothing to carry, the business stays unwritten, and its heading says why.
+    business = section(database, update.report_id, "business")
+    assert business["sentences"] == []
+    assert (business["origin"]["status"], business["origin"]["why"]) == (
+        "not_updated",
+        "An error was confirmed in it",
+    )
+    assert any("couldn't be written" in p for p in business["paragraphs"])
+    assert report["mode_note"].startswith("Updated version: 0 of 6 sections rewritten.")
+    complete = database.conn.execute(
+        "SELECT narrative_complete FROM reports WHERE report_id = ?", (update.report_id,)
+    ).fetchone()[0]
+    assert complete == 0
+
+
+def logged_update(database, tmp_path, *, fake, ticked=None, confirmed_at=None):
+    """An update at RUN_AT on LoggedNewQuarter (a 10-Q of 3 Nov), with its inputs saved so it
+    can be resumed (as `run-update`)."""
+    rawstore = RawStore(tmp_path / "data" / "raw", database.conn)
+    connector = Counting(default=fake)
+    run = Run(
+        database.conn,
+        LoggedNewQuarter(rawstore, "run-update"),
+        _client(database.conn, connector),
+        load(),
+        mode="full",
+        now=RUN_AT,
+        out_dir=None,
+        run_id="run-update",
+        rawstore=rawstore,
+        update=UpdatePlan(ticked, confirmed_at),
+    )
+    return run, asyncio.run(run.run("T0")), connector
+
+
+def resume(database, tmp_path, *, fake=clean_ai) -> tuple[RunResult, Counting]:
+    connector = Counting(default=fake)
+    result = resume_run(
+        database.conn,
+        "run-update",
+        raw_dir=tmp_path / "data" / "raw",
+        ai=_client(database.conn, connector),
+        out_dir=None,
+    )
+    return result, connector
+
+
+def test_a_resumed_update_carries_what_it_chose_at_the_start(database, tmp_path, monkeypatch):
+    monkeypatch.setattr(membership, "MIN_ROWS", 1)
+    conn = database.conn
+    base = run_base(database, tmp_path)
+    # The results are ticked. Risks and watch, dated by the 10-Q of 3 Nov, are left unticked by
+    # a confirm two days before it, so they are late.
+    confirmed = datetime(2026, 11, 1, tzinfo=UTC)
+    _, stopped, _ = logged_update(
+        database,
+        tmp_path,
+        fake=limited,
+        ticked=frozenset({SectionKey.RESULTS}),
+        confirmed_at=confirmed,
+    )
+    assert stopped.status == "stopped"
+    results = section(database, stopped.report_id, "results")["origin"]
+    assert (results["status"], results["why"]) == ("not_updated", STOPPED)
+    chosen = update_output(database, "run-update")
+    assert chosen["sources"] == {k.value: base.report_id for k in REPORT_ORDER}
+    # A newer version is written before the resume (Review Focus 5): the newest there is now.
+    newer = run_base(database, tmp_path / "newer")
+    later = datetime.fromisoformat(created_at(database, stopped.report_id)) + timedelta(hours=1)
+    with conn:
+        conn.execute(
+            "UPDATE reports SET created_at = ? WHERE report_id = ?",
+            (later.isoformat(), newer.report_id),
+        )
+    assert newest_version(conn, COMPANY) == newer.report_id
+
+    result, ai = resume(database, tmp_path)
+    assert result.status == "done" and result.report_id == f"{stopped.report_id}-r1"
+    assert drafted(ai) == {"results"}  # still exactly the ticks
+    rows = origin_rows(database, result.report_id)
+    assert {k: (r["status"], r["written_report_id"]) for k, r in rows.items()} == {
+        "business": ("carried", base.report_id),
+        "risks": ("late", base.report_id),
+        "results": ("rewritten", result.report_id),
+        "news": ("carried", base.report_id),
+        "trends": ("carried", base.report_id),
+        "watch": ("late", base.report_id),
+    }
+    late = "A new 10-Q came out on 3 Nov, after this refresh was confirmed"
+    assert rows["risks"]["why"] == rows["watch"]["why"] == late
+    for key in ("business", "risks", "news", "trends", "watch"):
+        origin = section(database, result.report_id, key)["origin"]
+        assert origin["from_report_id"] == base.report_id
+        assert origin["written_at"] == created_at(database, base.report_id)
+        assert (
+            section(database, result.report_id, key)["sentences"]
+            == section(database, base.report_id, key)["sentences"]
+        )
+    # What the run chose is kept as it was; the run still updates the base.
+    assert update_output(database, "run-update") == chosen
+    assert conn.execute(
+        "SELECT updates_report_id FROM runs WHERE run_id = 'run-update'"
+    ).fetchone()[0] == (base.report_id)
+
+
+def test_a_resumed_update_keeps_the_rating_checks_it_made(database, tmp_path, monkeypatch):
+    monkeypatch.setattr(membership, "MIN_ROWS", 1)
+    base = run_base(database, tmp_path)
+    rated_before(database, base, "Buy")
+
+    def first(request):
+        return limited(request) if request.task == "narrate" else marking("business")(request)
+
+    _, stopped, ai = logged_update(database, tmp_path, fake=first)
+    assert stopped.status == "stopped" and stopped.rating != "Buy"
+    # The carried business and trends were checked against the new rating; the business was
+    # flagged, so it is rewritten, but the drafts stopped.
+    assert checks(ai) == Counter({"business": 1, "trends": 1})
+    business = section(database, stopped.report_id, "business")["origin"]
+    assert (business["status"], business["why"]) == ("not_updated", STOPPED)
+
+    result, again = resume(database, tmp_path)
+    assert result.status == "done"
+    # The resume makes no check again: only the drafts' own checks.
+    assert checks(again) == Counter({"business": 1, "risks": 1, "results": 1, "watch": 1})
+    rows = origin_rows(database, result.report_id)
+    assert (rows["business"]["status"], rows["business"]["why"]) == (
+        "rewritten",
+        "Checked again against the new rating",
+    )
+    assert (rows["trends"]["status"], rows["trends"]["checked_rating"]) == (
+        "carried",
+        result.rating,
+    )
+
+
+def test_an_update_without_its_stored_choices_is_not_resumed(database, tmp_path, monkeypatch):
+    monkeypatch.setattr(membership, "MIN_ROWS", 1)
+    run_base(database, tmp_path)
+    logged_update(database, tmp_path, fake=limited)
+    assert why_not_resumable(database.conn, "run-update") is None
+    with database.conn:
+        database.conn.execute(
+            "DELETE FROM step_outputs WHERE run_id = 'run-update' AND step = 'update'"
+        )
+    assert why_not_resumable(database.conn, "run-update") == (
+        "Run run-update is an update without the choices it started with, so it can't be "
+        "resumed; start a new refresh instead."
+    )
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_an_update_with_no_earlier_version_runs_as_a_full_report(database, tmp_path, hidden):
+    conn = database.conn
+    if hidden:
+        report_marks.hide(conn, [run_base(database, tmp_path).report_id])
+    run, result, ai = run_update(database, tmp_path)
+    assert run.update is None and run.update_of is None and run.carry == {}
+    assert run.writes == frozenset(FULL_SECTIONS)
+    assert drafted(ai) == {k.value for k in REPORT_ORDER}
+    row = conn.execute(
+        "SELECT updates_report_id, status FROM runs WHERE run_id = ?", (result.run_id,)
+    ).fetchone()
+    assert tuple(row) == (None, "done")
+    steps = {
+        r[0]
+        for r in conn.execute("SELECT step FROM step_outputs WHERE run_id = ?", (result.run_id,))
+    }
+    assert "update" not in steps
+    assert origin_rows(database, result.report_id) == {}
+    report = section(database, result.report_id, "report")
+    assert report["mode_note"] == "Full-method report. No prediction logged."
+    # Counted as a full report is, in Goal 1 and the typical figures.
+    assert result.report_id in goal1.counted_reports(conn, goal1_round=1)
+    assert (
+        conn.execute(
+            "SELECT goal1_round FROM reports WHERE report_id = ?", (result.report_id,)
+        ).fetchone()[0]
+        == 1
+    )
+    if not hidden:
+        assert typical_seconds(conn) is not None
+
+
+def test_a_real_update_run_is_left_out_of_goal1(database, tmp_path):
+    base, update, _ = base_and_update(database, tmp_path, data=NewQuarter())
+    conn = database.conn
+    rounds = dict(conn.execute("SELECT report_id, goal1_round FROM reports").fetchall())
+    assert rounds == {base.report_id: 1, update.report_id: None}
+    assert goal1.counted_reports(conn, goal1_round=1) == [base.report_id]
+
+
+PREDICTED = ("rating", "score", "probability", "bear", "base", "bull")
+
+
+def prediction_after(folder, *, second: str) -> SimpleNamespace:
+    """The prediction a run logs at RUN_AT on NewQuarter data, in a data folder of its own that
+    already holds the base report (never logged): a full report, or an update of the base."""
+    db = open_database(folder / "data" / "tearsheet.sqlite")
+    try:
+        run_base(db, folder)
+        if second == "full":
+            run = Run(
+                db.conn,
+                NewQuarter(),
+                _client(db.conn, FakeConnector(default=clean_ai)),
+                load(),
+                mode="full",
+                now=RUN_AT,
+                out_dir=folder / "full",
+                log_predictions=True,
+                backup_dir=folder / "backups",
+            )
+            asyncio.run(run.run("T0"))
+            assert run.update is None
+        else:
+            run, _, _ = run_update(db, folder, data=NewQuarter(), log=True)
+            assert run.update_of is not None and run.writes != frozenset(FULL_SECTIONS)
+        [row] = db.conn.execute("SELECT * FROM predictions").fetchall()
+        assert row["run_id"] == run.run_id
+        return SimpleNamespace(**dict(row))
+    finally:
+        db.conn.close()
+
+
+def test_an_update_makes_the_same_prediction_as_a_full_report(tmp_path):
+    full = prediction_after(tmp_path / "a", second="full")
+    upd = prediction_after(tmp_path / "b", second="update")
+    assert full.rating is not None
+    assert [getattr(full, f) for f in PREDICTED] == [getattr(upd, f) for f in PREDICTED]
+    assert (full.uncertainty, full.percentile_lines_json) == (
+        upd.uncertainty,
+        upd.percentile_lines_json,
+    )
+
+
+class Fresh(WithFilingList, Base):
+    """The base's data, with SEC's filing list and prices up to each run's own day, so a run a
+    month later is rated rather than withheld for stale prices."""
+
+
+def test_the_30_day_rule_logs_one_official_prediction(database, tmp_path):
+    conn = database.conn
+    full = Run(
+        conn,
+        Fresh(),
+        _client(conn, FakeConnector(default=clean_ai)),
+        load(),
+        mode="full",
+        now=RUN_AT,
+        out_dir=tmp_path / "full",
+        log_predictions=True,
+        backup_dir=tmp_path / "backups",
+    )
+    asyncio.run(full.run("T0"))
+    assert full.prediction_id is not None and len(prediction_rows(database)) == 1
+    # An update inside the 30 days logs nothing more.
+    inside, result, _ = run_update(
+        database,
+        tmp_path / "inside",
+        data=Fresh(),
+        log=True,
+        now=RUN_AT + timedelta(days=29, hours=23),
+    )
+    assert inside.update_of is not None and result.rating is not None
+    assert inside.prediction_id is None and len(prediction_rows(database)) == 1
+    assert "only the first rated run in 30 days is official" in inside.prediction_note
+    assert section(database, result.report_id, "report")["mode_note"].endswith(
+        "No prediction logged."
+    )
+    # One after them is official, through the same path as a full report.
+    after, result, _ = run_update(
+        database, tmp_path / "after", data=Fresh(), log=True, now=RUN_AT + timedelta(days=30)
+    )
+    rows = prediction_rows(database)
+    assert after.update_of is not None
+    assert len(rows) == 2 and rows[1]["run_id"] == after.run_id == result.run_id
+    assert rows[1]["prediction_id"] == after.prediction_id
+    assert rows[1]["previous_rating"] == rows[0]["rating"]
+    assert section(database, result.report_id, "report")["mode_note"].endswith(
+        "Logged as an official prediction."
+    )

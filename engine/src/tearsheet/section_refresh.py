@@ -239,6 +239,63 @@ def newest_version(conn: sqlite3.Connection, cik: int) -> str | None:
     return row[0] if row else None
 
 
+def _version_source(
+    conn: sqlite3.Connection, report_id: str, created_at: str, key: SectionKey, errored: set[str]
+) -> tuple[CarrySource | None, bool]:
+    """This version's copy of a section as a carry source, with whether a confirmed error stops
+    it: one in this version (`errored`, its errored sections) or in the version that first wrote
+    the text. (None, False) when the version didn't write the section complete (it was cut,
+    left empty or never written here), so an earlier version may have it."""
+    row = conn.execute(
+        "SELECT json FROM sections WHERE report_id = ? AND key = ?", (report_id, key.value)
+    ).fetchone()
+    section = _json(row[0]) if row else None
+    if not isinstance(section, dict) or not section.get("sentences"):
+        return None, False
+    origin = conn.execute(
+        "SELECT written_at, written_report_id, checked_rating FROM section_origins"
+        " WHERE report_id = ? AND key = ?",
+        (report_id, key.value),
+    ).fetchone()
+    if origin:
+        written_at, written_report_id, checked = _parse_time(origin[0]), origin[1], origin[2]
+    else:
+        written_at, written_report_id = _parse_time(created_at), report_id
+        checked = _rating_of(conn, report_id)
+    if key.value in errored or (
+        written_report_id != report_id and key.value in _errored_sections(conn, written_report_id)
+    ):
+        return None, True
+    filings, prompts = _run_facts(conn, written_report_id)
+    claims = conn.execute(
+        "SELECT * FROM claims WHERE report_id = ? AND section = ? ORDER BY claim_id",
+        (report_id, key.value),
+    ).fetchall()
+    gone = {c["sentence_id"] for c in claims if c["removed"]}
+    report = conn.execute(
+        "SELECT json FROM sections WHERE report_id = ? AND key = 'report'", (report_id,)
+    ).fetchone()
+    removed = (
+        [e for e in (_json(report[0]) or {}).get("removed", []) if e.get("id") in gone]
+        if report
+        else []
+    )
+    source = CarrySource(
+        key=key,
+        report_id=report_id,
+        written_report_id=written_report_id,
+        written_at=written_at,
+        section=section,
+        claims=claims,
+        removed=removed,
+        filings=filings,
+        prompts={name: _prompt_version(prompts, name) for name in _every_prompt(prompts)},
+        checked_rating=checked,
+        templates=_templates_of(conn, report_id, key),
+    )
+    return source, False
+
+
 def carry_sources(conn: sqlite3.Connection, cik: int) -> CarrySources:
     """For each AI section, the newest version that isn't hidden and wrote it complete, with
     where its text was first written. A section that a confirmed error stops, or that no
@@ -252,61 +309,49 @@ def carry_sources(conn: sqlite3.Connection, cik: int) -> CarrySources:
             break
         errored = _errored_sections(conn, report_id)
         for key in wanted:
-            row = conn.execute(
-                "SELECT json FROM sections WHERE report_id = ? AND key = ?", (report_id, key.value)
-            ).fetchone()
-            section = _json(row[0]) if row else None
-            if not isinstance(section, dict) or not section.get("sentences"):
-                continue  # cut, empty or never written here: an earlier version may have it
-            origin = conn.execute(
-                "SELECT written_at, written_report_id, checked_rating FROM section_origins"
-                " WHERE report_id = ? AND key = ?",
-                (report_id, key.value),
-            ).fetchone()
-            if origin:
-                written_at, written_report_id, checked = (
-                    _parse_time(origin[0]),
-                    origin[1],
-                    origin[2],
-                )
-            else:
-                written_at, written_report_id = _parse_time(created_at), report_id
-                checked = _rating_of(conn, report_id)
-            if key.value in errored or (
-                written_report_id != report_id
-                and key.value in _errored_sections(conn, written_report_id)
-            ):
+            source, stop = _version_source(conn, report_id, created_at, key, errored)
+            if stop:
                 stopped.add(key)
-                continue
-            filings, prompts = _run_facts(conn, written_report_id)
-            claims = conn.execute(
-                "SELECT * FROM claims WHERE report_id = ? AND section = ? ORDER BY claim_id",
-                (report_id, key.value),
-            ).fetchall()
-            gone = {c["sentence_id"] for c in claims if c["removed"]}
-            report = conn.execute(
-                "SELECT json FROM sections WHERE report_id = ? AND key = 'report'", (report_id,)
-            ).fetchone()
-            removed = (
-                [e for e in (_json(report[0]) or {}).get("removed", []) if e.get("id") in gone]
-                if report
-                else []
-            )
-            found[key] = CarrySource(
-                key=key,
-                report_id=report_id,
-                written_report_id=written_report_id,
-                written_at=written_at,
-                section=section,
-                claims=claims,
-                removed=removed,
-                filings=filings,
-                prompts={name: _prompt_version(prompts, name) for name in _every_prompt(prompts)},
-                checked_rating=checked,
-                templates=_templates_of(conn, report_id, key),
-            )
+            elif source is not None:
+                found[key] = source
     result = CarrySources((k, found[k]) for k in REPORT_ORDER if k in found)
     result.stopped = frozenset(k for k in stopped if k not in found)
+    return result
+
+
+def chosen_sources(
+    conn: sqlite3.Connection, cik: int, chosen: dict[SectionKey, str]
+) -> CarrySources:
+    """The carry sources an update chose when it started (its `update` step output: section →
+    report ID), rebuilt for a resume. Each section comes from exactly the version chosen, even
+    when a newer one has been written since (a quit mid-update, then a reopen). A chosen version
+    hidden or erased since gives nothing, and one with a confirmed error found since stops its
+    section, as at any start. For the sections none was chosen for, `stopped` says, as
+    `carry_sources` finds it now, whether a confirmed error is why."""
+    hidden = {r[0] for r in conn.execute("SELECT report_id FROM hidden_reports")}
+    found: dict[SectionKey, CarrySource] = {}
+    stopped: set[SectionKey] = set()
+    for key in REPORT_ORDER:
+        report_id = chosen.get(key)
+        row = (
+            conn.execute(
+                "SELECT created_at FROM reports WHERE report_id = ?", (report_id,)
+            ).fetchone()
+            if report_id is not None and report_id not in hidden
+            else None
+        )
+        if row is None:
+            continue
+        source, stop = _version_source(
+            conn, report_id, row[0], key, _errored_sections(conn, report_id)
+        )
+        if stop:
+            stopped.add(key)
+        elif source is not None:
+            found[key] = source
+    unchosen = carry_sources(conn, cik).stopped - set(chosen)
+    result = CarrySources((k, found[k]) for k in REPORT_ORDER if k in found)
+    result.stopped = frozenset(stopped | unchosen)
     return result
 
 

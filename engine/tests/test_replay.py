@@ -104,6 +104,48 @@ class LoggedData(FakeData):
         return []
 
 
+class LoggedNewQuarter(LoggedData):
+    """LoggedData with a newer 10-Q, filed 3 Nov 2026 (before the run), so an update of a report
+    on the old 10-Q rewrites the sections a 10-Q dates. Every input is saved, as LoggedData's
+    are, so the update replays and resumes."""
+
+    async def submissions(self, cik):
+        data = await FakeData.submissions(self, cik)
+        data["filings"] = {
+            "recent": {
+                "accessionNumber": ["0001-26-000003", "0001-26-000001"],
+                "form": ["10-Q", "10-K"],
+                "filingDate": ["2026-11-03", "2026-02-15"],
+                "reportDate": ["2026-09-30", "2025-12-31"],
+                "acceptanceDateTime": ["2026-11-03T16:30:00.000Z", "2026-02-15T16:30:00.000Z"],
+                "items": ["", ""],
+                "primaryDocument": ["q2.htm", "k.htm"],
+            }
+        }
+        self._put(sec_data.SUBMISSIONS_URL.format(cik=cik), json.dumps(data).encode())
+        return data
+
+    async def filing_documents(self, cik, *, today):
+        from datetime import date
+
+        from tearsheet.sources import Doc
+        from tests.test_pipeline import ten_k, ten_q
+
+        out = []
+        for role, acc, name, filed, body in (
+            ("10-K", "0001-26-000001", "k.htm", date(2026, 2, 15), ten_k()),
+            ("10-Q", "0001-26-000003", "q2.htm", date(2026, 11, 3), ten_q()),
+        ):
+            url = sec_data.ARCHIVE_URL.format(cik=cik, folder=acc.replace("-", ""), name=name)
+            self.store.put(body, url, "sec", "text/html", self.run_id)
+            index = sec_data.ARCHIVE_URL.format(
+                cik=cik, folder=acc.replace("-", ""), name=f"{acc}-index.htm"
+            )
+            # Dated as the filing list dates it, so a resume (which reads the list) sees the same.
+            out.append(Doc(role, role, acc, url, index, filed, body))
+        return out
+
+
 def parse_ivv_small(text, sec_tickers):
     from tearsheet.data import membership
 
@@ -319,6 +361,49 @@ def test_a_logged_prediction_replays_identically_and_logs_nothing_more(
     result = replay(database.path, "run-p", raw_dir=tmp_path / "data" / "raw")
     assert result.identical, result.differences
     assert counts(database.conn) == before and before["predictions"] == 1
+
+
+def test_an_update_replays_identically(database, tmp_path, monkeypatch):
+    """An updated version runs every code step on its own downloads, so it replays as any run
+    does: the same numbers from its stored inputs, and nothing written."""
+    from tearsheet.ai.client import AIClient, ToolState
+    from tearsheet.ai.schemas import SectionKey
+    from tearsheet.data import membership
+    from tearsheet.section_refresh import UpdatePlan
+    from tests.fakes.ai import FakeConnector
+    from tests.test_pipeline import clean_ai
+
+    monkeypatch.setattr(membership, "MIN_ROWS", 1)
+    state = ToolState(database.conn, "claude")
+    state.record_check(version="1.0", model_ids=["fake-small"], form="full", passed=True)
+    rawstore = RawStore(tmp_path / "data" / "raw", database.conn)
+
+    def run(data, run_id, update=None):
+        run = Run(
+            database.conn,
+            data(rawstore, run_id),
+            AIClient(FakeConnector(default=clean_ai), state, retry_wait_s=0),
+            load(),
+            mode="full",
+            now=NOW,
+            out_dir=None,
+            run_id=run_id,
+            rawstore=rawstore,
+            update=update,
+        )
+        return run, asyncio.run(run.run("T0"))
+
+    _, base = run(LoggedData, "run-base")
+    update, result = run(LoggedNewQuarter, "run-update", UpdatePlan())
+    assert result.status == "done"
+    assert update.update_of == base.report_id
+    assert {SectionKey.RISKS, SectionKey.RESULTS, SectionKey.WATCH} <= update.writes
+    assert update._carries(SectionKey.BUSINESS)  # an update, with a carried section
+    before = counts(database.conn)
+    replayed = replay(database.path, "run-update", raw_dir=tmp_path / "data" / "raw")
+    assert replayed.identical, replayed.differences
+    assert replayed.compared == 8
+    assert counts(database.conn) == before
 
 
 def test_the_stored_test_runs_replay_identically():

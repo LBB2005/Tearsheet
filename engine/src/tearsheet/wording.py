@@ -28,3 +28,7 @@ UPDATED_FROM = (
 LATE_FILING = "A new {label} came out on {filed:%-d %b}, after this refresh was confirmed"
 FIGURES_MOVED = "Its figures moved more than 10%"
 RECHECKED = "Checked again against the new rating"
+# A section the update was to rewrite that carries its old text instead: the rewrite came out
+# with no sentence left (or couldn't be written), or the run stopped before drafting it.
+KEPT_OLD = "Couldn't be updated on {today:%-d %b}; this is the {written:%-d %b} text."
+NOT_UPDATED_YET = "Not updated yet: the run stopped. This is the {written:%-d %b} text."

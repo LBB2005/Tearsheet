@@ -68,6 +68,7 @@ from tearsheet.section_refresh import (
     UpdatePlan,
     carry_sources,
     check,
+    chosen_sources,
     newest_version,
     numbers_moved,
     open_flags,
@@ -462,6 +463,9 @@ class Run:
         self._recheck_calls = 0
         # Where each AI section of an update comes from, as saved (its `origin` object).
         self.origins: dict[SectionKey, dict[str, Any]] = {}
+        # Sections the update was to rewrite that ended with no sentence (`_fall_back`): each
+        # carries its old text instead, kept_old or not_updated (the run stopped first).
+        self.fallbacks: dict[SectionKey, str] = {}
 
     # --- bookkeeping ------------------------------------------------------------------------
 
@@ -496,13 +500,29 @@ class Run:
         """Whether this run writes the section with the AI (a full report writes them all)."""
         return section in self.writes
 
-    def _choose_sources(self) -> None:
+    def _choose_sources(self, *, resume: bool = False) -> None:
         """An update's first choices, right after step 1: the version it updates and the
         version each AI section is carried from, saved as the `update` step output with the plan
-        (its ticks and when it was confirmed), so a resume can rebuild it. News's status needs
-        no filing, so it is known now, before the link search would start."""
-        self.carry = carry_sources(self.conn, self.cik)
+        (its ticks and when it was confirmed). A resume chooses nothing again: it carries on with
+        the plan and the versions saved there, even if a newer version has been written since.
+        A company with no version to update gets a full report, counted as one. News's status
+        needs no filing, so it is known now, before the link search would start."""
+        stored = _stored_update(self.conn, self.run_id) if resume else None
+        if stored is not None:
+            self.update, chosen = stored
+            self.update_of = self.conn.execute(
+                "SELECT updates_report_id FROM runs WHERE run_id = ?", (self.run_id,)
+            ).fetchone()[0]
+            self.carry = chosen_sources(self.conn, self.cik, chosen)
+            self._decide_writes(None)
+            return
         self.update_of = newest_version(self.conn, self.cik)
+        if self.update_of is None:
+            # Nothing to update: every section is written, with no `update` output and
+            # runs.updates_report_id NULL, so Goal 1 and the typical figures count it.
+            self.update = None
+            return
+        self.carry = carry_sources(self.conn, self.cik)
         ticked, confirmed = self.update.ticked, self.update.confirmed_at
         output = {
             "base_report_id": self.update_of,
@@ -582,7 +602,8 @@ class Run:
         2. Rating. When today's rating differs from the one a carried section was checked
            against, the skeptic checks it once against today's. One it flags (a sentence
            removed or noted) is rewritten, in either mode (the confirm's "up to M"); one it
-           passes is carried as checked against today's rating.
+           passes is carried as checked against today's rating. Each check's outcome is saved
+           (the `recheck` output), so a resume of the run makes only the checks it never made.
 
         It runs before step 9's link search and call budget projection, so a rewrite it adds
         is searched for and counted there, and step 10 starts the reads that rewrite needs."""
@@ -604,19 +625,43 @@ class Run:
             and key in self.carry
             and self.carry[key].checked_rating != rating.rating
         ]
-        if keys and self.ai is not None:
-            self._recheck_calls = len(keys)
-            outcomes = await self._parallel(
-                [lambda key=key: self._check_carried(key) for key in keys]
-            )
-            for key, flagged in zip(keys, outcomes, strict=True):
-                if flagged:
-                    writes.add(key)
-                    self.whys[key] = wording.RECHECKED
-                elif flagged is False:
-                    self.rechecked.add(key)
+        outcomes = self._saved_checks(rating.rating) if keys else {}
+        asked = [key for key in keys if key not in outcomes] if self.ai is not None else []
+        if asked:
+            self._recheck_calls = len(asked)
+            made = await self._parallel([lambda key=key: self._check_carried(key) for key in asked])
+            outcomes.update((k, f) for k, f in zip(asked, made, strict=True) if f is not None)
+            self._save_checks(rating.rating, outcomes)
+        for key in keys:
+            flagged = outcomes.get(key)
+            if flagged:
+                writes.add(key)
+                self.whys[key] = wording.RECHECKED
+            elif flagged is False:
+                self.rechecked.add(key)
         self.writes = frozenset(writes)
         self.late = frozenset(late - writes)
+
+    def _saved_checks(self, rating: str | None) -> dict[SectionKey, bool]:
+        """The carried sections' checks this run made against `rating` before it stopped:
+        True when flagged, False when passed. Checks against another rating don't count."""
+        row = self.conn.execute(
+            "SELECT json FROM step_outputs WHERE run_id = ? AND step = 'recheck'", (self.run_id,)
+        ).fetchone()
+        saved = json.loads(row[0]) if row else {}
+        if saved.get("rating") != rating:
+            return {}
+        return {SectionKey(k): bool(v) for k, v in (saved.get("checked") or {}).items()}
+
+    def _save_checks(self, rating: str | None, outcomes: dict[SectionKey, bool]) -> None:
+        checked = {k.value: outcomes[k] for k in self.sections if k in outcomes}
+        with self.conn:
+            # Not through `_save_step`, as `update`: it isn't one of the run's steps, and
+            # replay doesn't compare it (replay.COMPARED_STEPS).
+            self.conn.execute(
+                "INSERT OR REPLACE INTO step_outputs (run_id, step, json) VALUES (?, 'recheck', ?)",
+                (self.run_id, json.dumps({"rating": rating, "checked": checked})),
+            )
 
     async def _check_carried(self, key: SectionKey) -> bool | None:
         """One carried section's check against today's rating: its sentences as carried, the
@@ -673,17 +718,25 @@ class Run:
         return items
 
     def _carries(self, section: SectionKey) -> bool:
-        """Whether this update copies the section from an earlier version, not writing it."""
-        return self.update is not None and section not in self.writes and section in self.carry
+        """Whether this update copies the section from an earlier version, not writing it: one
+        it doesn't rewrite, or one whose rewrite ended with no sentence (`fallbacks`)."""
+        return (
+            self.update is not None
+            and section in self.carry
+            and (section not in self.writes or section in self.fallbacks)
+        )
 
     def _origin(self, key: SectionKey, created_at: str | None = None) -> dict[str, Any]:
         """Where an update's AI section comes from: rewritten now (at `created_at`, the new
         version's time), or carried with the date its text was first written. `figures_as_of`
-        is that date when a carried sentence quotes a figure (it has a digit). A section no
-        version can give (a confirmed error, or never written) and not late isn't updated."""
+        is that date when a carried sentence quotes a figure (it has a digit). A rewrite that
+        ended with no sentence carries the old text as kept_old, or as not_updated when the run
+        stopped before drafting it. A section no version can give (a confirmed error, or never
+        written), not late and not rewritten, isn't updated."""
         status = self.statuses.get(key)
         why = self.whys.get(key) or (status.why if status is not None else "")
-        if key in self.writes:
+        fallback = self.fallbacks.get(key)
+        if key in self.writes and fallback is None:
             return {
                 "status": "rewritten",
                 "written_at": created_at,
@@ -702,12 +755,45 @@ class Run:
             }
         figures = any(re.search(r"\d", s.get("text") or "") for s in source.section["sentences"])
         return {
-            "status": "late" if key in self.late else "carried",
+            "status": fallback or ("late" if key in self.late else "carried"),
             "written_at": source.written_at.isoformat(),
             "from_report_id": source.report_id,
             "why": why,
             "figures_as_of": source.written_at.date().isoformat() if figures else None,
         }
+
+    def _fall_back(self, claims, drafts, created_at: str) -> None:
+        """Inside save(), before the sections are put together: the update's rewrites that
+        ended with no sentence. One the run never drafted because the AI steps stopped carries
+        its old text as not_updated, so a section not rewritten yet never shows as updated. Any
+        other (its checks removed every sentence, or it couldn't be written) carries it as
+        kept_old, dated the day of this version. With nothing to carry, a stopped one is still
+        not_updated; any other is left unwritten, as a full report leaves it."""
+        today = datetime.fromisoformat(created_at).date()
+        for key in self.sections:
+            if key not in self.writes or claims.get(key):
+                continue
+            source = self.carry.get(key)
+            if self.ai_stopped is not None and key not in drafts:
+                self.fallbacks[key] = "not_updated"
+                if source is not None:
+                    self.whys[key] = wording.NOT_UPDATED_YET.format(written=source.written_at)
+            elif source is not None:
+                self.fallbacks[key] = "kept_old"
+                self.whys[key] = wording.KEPT_OLD.format(today=today, written=source.written_at)
+
+    def _without_fallen(self, removed: list[Claim], split: dict[str, int]):
+        """The sentences the checks removed, without those of a rewrite whose old text is
+        carried instead: they aren't part of this version (and share the old text's IDs)."""
+        kept, split = [], dict(split)
+        for c in removed:
+            if not self._carries(SectionKey(c.section)):
+                kept.append(c)
+                continue
+            split[c.stance] -= 1  # the split counts each removed sentence by its stance
+            if not split[c.stance]:
+                del split[c.stance]
+        return kept, split
 
     def _carried_section(self, key: SectionKey, code_paragraphs: list[str]) -> dict[str, Any]:
         """A section this update copies from an earlier version: its sentences exactly, with
@@ -984,7 +1070,7 @@ class Run:
                 },
             )
             if self.update is not None:
-                self._choose_sources()
+                self._choose_sources(resume=resume)
             self._start_link_search(resolved)
             step = "fetch"
             self._step(step)
@@ -2736,6 +2822,10 @@ class Run:
         paragraphs,
     ):
         company = self.members[self.cik]
+        created_at = _now().isoformat()
+        if self.update is not None:
+            self._fall_back(claims, drafts, created_at)
+            removed, split = self._without_fallen(removed, split)
         by_id = {p.id: p for paras in paragraphs.values() for p in paras}
         index_of = {d.accession: d.index_url for d in docs}
         peers_return = [
@@ -2985,7 +3075,6 @@ class Run:
         # Report order: sections 1-8, then the What to watch block just before section 9.
         sections.sort(key=lambda s: s["number"] if s["number"] is not None else 8.5)
         self._record_render(sections, watch_lines)
-        created_at = _now().isoformat()
         removed_entries = [
             {"id": c.sentence_id, "text": c.text, "reasons": c.reasons} for c in removed
         ]
@@ -3187,11 +3276,32 @@ def _stored_copies(conn: sqlite3.Connection, run_id: str) -> dict[str, str]:
     }
 
 
+def _stored_update(
+    conn: sqlite3.Connection, run_id: str
+) -> tuple[UpdatePlan, dict[SectionKey, str]] | None:
+    """An update's plan and the version it chose for each section, from its `update` step
+    output; None for a run that isn't an update."""
+    row = conn.execute(
+        "SELECT json FROM step_outputs WHERE run_id = ? AND step = 'update'", (run_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    saved = json.loads(row[0])
+    ticked, confirmed = saved.get("ticked"), saved.get("confirmed_at")
+    plan = UpdatePlan(
+        None if ticked is None else frozenset(SectionKey(k) for k in ticked),
+        None if confirmed is None else datetime.fromisoformat(confirmed),
+    )
+    return plan, {SectionKey(k): v for k, v in (saved.get("sources") or {}).items()}
+
+
 def why_not_resumable(conn: sqlite3.Connection, run_id: str) -> str | None:
     """Why Resume would refuse the run, or None if it can carry on. Only a stopped or interrupted
     run that got past step 1 with its methodology stored can: a failed one (network loss, SEC
     blocking, any error) starts again instead (UI sweep, 15 Nov 2026, #2)."""
-    run = conn.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    run = conn.execute(
+        "SELECT status, updates_report_id FROM runs WHERE run_id = ?", (run_id,)
+    ).fetchone()
     if run is None:
         return f"No run {run_id} in this data folder."
     if run[0] not in ("stopped", "interrupted"):
@@ -3204,6 +3314,12 @@ def why_not_resumable(conn: sqlite3.Connection, run_id: str) -> str | None:
     ).fetchone()
     if resolved is None:
         return f"Run {run_id} stopped before step 1 finished; start a new run instead."
+    if run[1] is not None and _stored_update(conn, run_id) is None:
+        # Resumed without them, it would choose again, or run as a full report.
+        return (
+            f"Run {run_id} is an update without the choices it started with, so it can't be "
+            "resumed; start a new refresh instead."
+        )
     return None
 
 
@@ -3225,7 +3341,8 @@ def prepare_resume(
 ) -> tuple[Run, str]:
     """Continue a stopped or interrupted run (item 34). Steps 1-8 are re-run from the run's own
     stored inputs, with its stored methodology, so their numbers can't change; the AI steps
-    then carry on with the same tool, and saved evidence means no filing is read again."""
+    then carry on with the same tool, and saved evidence means no filing is read again. An
+    update carries on as one, with the plan and the versions it chose at its start."""
     from tearsheet.methodology import from_stored
     from tearsheet.rawstore import RawStore
     from tearsheet.replay import ReplayData, ReplayError
@@ -3243,6 +3360,7 @@ def prepare_resume(
     ).fetchone()
     resolved = json.loads(resolved[0])
     data = ReplayData(conn, raw_dir, run_id, resolved)
+    update = _stored_update(conn, run_id)
     again = Run(
         conn,
         data,
@@ -3255,6 +3373,7 @@ def prepare_resume(
         run_id=run_id,
         checker=checker,
         tally=tally,
+        update=update[0] if update is not None else None,
     )
     return again, resolved["ticker"]
 
