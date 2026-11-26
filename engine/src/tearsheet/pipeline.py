@@ -59,6 +59,7 @@ from tearsheet.scoring import (
     momentum_scaling,
     score_group,
 )
+from tearsheet.section_refresh import SECTION_TITLES
 from tearsheet.sources import DataSource, Doc
 from tearsheet.text.compare import change_score
 from tearsheet.text.parse import Paragraph, filing_sections, split_paragraphs
@@ -190,15 +191,6 @@ ARTICLE_FLOOR = 5
 # With article reading off (the `news_articles` setting, the default), section 7 lists up to
 # this many of the link search's allowlisted links, unread (docs/launch/launch-readiness.md, M2).
 LINKS_SHOWN = 8
-# The sections' titles as the report prints them, for the app's live progress.
-SECTION_TITLES = {
-    SectionKey.BUSINESS: "The business",
-    SectionKey.RISKS: "Risks",
-    SectionKey.RESULTS: "Recent results",
-    SectionKey.NEWS: "News and views",
-    SectionKey.TRENDS: "Industry trends",
-    SectionKey.WATCH: "What to watch",
-}
 # The usual step times the app paces its progress by come from this many recent finished runs.
 TYPICAL_RUNS = 5
 # The prompts every run records the version of (runs.prompt_versions_json).

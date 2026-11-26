@@ -120,6 +120,20 @@ class Goal1Tally:
         )
 
 
+def confirmed_claim_ids(reviews) -> set[str]:
+    """The claim IDs among these review rows with a confirmed error: a reader flag resolved
+    `confirmed_error`, or a spot check labelled `wrong`."""
+    confirmed = {
+        r["claim_id"]
+        for r in reviews
+        if r["origin"] == "reader_flag" and r["label"] == "confirmed_error"
+    }
+    confirmed |= {
+        r["claim_id"] for r in reviews if r["origin"] == "spot_check" and r["label"] == "wrong"
+    }
+    return confirmed
+
+
 def tally(conn: sqlite3.Connection, *, goal1_round: int) -> Goal1Tally:
     counted = counted_reports(conn, goal1_round=goal1_round)
     if not counted:
@@ -133,14 +147,7 @@ def tally(conn: sqlite3.Connection, *, goal1_round: int) -> Goal1Tally:
     reviews = conn.execute(
         f"SELECT * FROM claim_reviews WHERE report_id IN ({marks})", counted
     ).fetchall()
-    confirmed = {
-        r["claim_id"]
-        for r in reviews
-        if r["origin"] == "reader_flag" and r["label"] == "confirmed_error"
-    }
-    confirmed |= {
-        r["claim_id"] for r in reviews if r["origin"] == "spot_check" and r["label"] == "wrong"
-    }
+    confirmed = confirmed_claim_ids(reviews)
     failed = sum(
         1 for r in reviews if r["origin"] == "spot_check" and r["label"] == "not_supported"
     )

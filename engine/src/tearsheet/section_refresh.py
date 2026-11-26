@@ -1,0 +1,394 @@
+"""The rules for a section refresh (an updated version of a report): which version each AI
+section is carried from, and when a carried section is out of date. Everything here is a pure
+read of the stored records and of today's filing list; the update run (pipeline.py) and the
+line's plan checks call it. Nothing here may import pipeline.py.
+
+The spec's "When a section is out of date": news after 7 days; trends after 90 days or a newer
+10-K from the company or a trend peer; business on a newer 10-K; risks and what to watch on a
+newer 10-K or 10-Q; recent results on a newer 10-K, 10-Q or earnings 8-K; any section when a
+prompt behind it has a newer version. A change of METHOD_CODE_VERSION alone dates nothing."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from tearsheet import goal1
+from tearsheet.ai.schemas import SectionKey
+from tearsheet.render import PlaceholderValue
+
+NEWS_DAYS = 7
+TRENDS_DAYS = 90
+NUMBER_MOVE = 0.10
+REPORT_ORDER = (
+    SectionKey.BUSINESS,
+    SectionKey.RISKS,
+    SectionKey.RESULTS,
+    SectionKey.NEWS,
+    SectionKey.TRENDS,
+    SectionKey.WATCH,
+)
+# The sections' titles as the report prints them, for the app's live progress.
+SECTION_TITLES = {
+    SectionKey.BUSINESS: "The business",
+    SectionKey.RISKS: "Risks",
+    SectionKey.RESULTS: "Recent results",
+    SectionKey.NEWS: "News and views",
+    SectionKey.TRENDS: "Industry trends",
+    SectionKey.WATCH: "What to watch",
+}
+# The filing roles a section reads: a newer filing in any of them dates it. Roles aren't stored,
+# so `check` is given today's chosen accession for each role.
+SECTION_ROLES: dict[SectionKey, tuple[str, ...]] = {
+    SectionKey.BUSINESS: ("10-K",),
+    SectionKey.RISKS: ("10-K", "10-Q"),
+    SectionKey.RESULTS: ("10-K", "10-Q", "earnings 8-K"),
+    SectionKey.NEWS: (),
+    SectionKey.TRENDS: ("10-K", "peer"),
+    SectionKey.WATCH: ("10-K", "10-Q"),
+}
+# The prompts that write a section. The skeptic isn't here: it checks, it doesn't write.
+SECTION_PROMPTS: dict[SectionKey, tuple[str, ...]] = {
+    SectionKey.BUSINESS: ("narrate", "extract"),
+    SectionKey.RISKS: ("narrate", "extract"),
+    SectionKey.RESULTS: ("narrate", "extract"),
+    SectionKey.NEWS: ("narrate", "news_search", "extract"),
+    SectionKey.TRENDS: ("narrate", "extract"),
+    SectionKey.WATCH: ("narrate", "extract"),
+}
+_LABELS = {
+    "10-K": "10-K",
+    "10-Q": "10-Q",
+    "earnings 8-K": "earnings release",
+    "peer": "peer 10-K",
+}
+_NUMERIC_KINDS = {"percent", "ratio", "price", "amount", "count"}
+
+
+@dataclass(frozen=True)
+class SourceDoc:
+    accession: str
+    filed: date
+
+
+@dataclass(frozen=True)
+class UpdatePlan:
+    ticked: frozenset[SectionKey] | None = None  # None: whatever is out of date at its turn
+
+
+@dataclass(frozen=True)
+class CarrySource:
+    key: SectionKey
+    report_id: str  # the version it is copied from
+    written_report_id: str  # the version whose run wrote it
+    written_at: datetime
+    section: dict[str, Any]  # the stored section JSON
+    claims: list[sqlite3.Row]  # its claims rows (kept and removed)
+    removed: list[dict]  # the report JSON's "removed" entries for this key
+    filings: frozenset[str]  # accessions of the writing run
+    prompts: dict[str, str]  # the writing run's prompt versions ("<name>-1" when not recorded)
+    checked_rating: str | None
+    templates: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class Status:
+    key: SectionKey
+    out_of_date: bool
+    why: str  # "No new 10-K", "New 10-Q on 30 Oct", "21 days old", ...
+    written_at: datetime | None
+    from_report_id: str | None
+    new_docs: tuple[str, ...]  # roles whose accession is new, for the estimate
+
+
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _parse_time(text: str) -> datetime:
+    return _aware(datetime.fromisoformat(text))
+
+
+def _json(text: str | None) -> Any:
+    try:
+        return json.loads(text) if text else None
+    except ValueError:
+        return None
+
+
+def _prompt_version(versions: dict[str, str], name: str) -> str:
+    return versions.get(name) or f"{name}-1"
+
+
+# --- Confirmed errors and open flags -----------------------------------------------------------
+
+
+def confirmed_errors(conn: sqlite3.Connection, report_id: str) -> set[str]:
+    """The claim IDs of this version with a confirmed error (goal1's rule)."""
+    rows = conn.execute(
+        "SELECT * FROM claim_reviews WHERE report_id = ? AND claim_id IS NOT NULL", (report_id,)
+    ).fetchall()
+    return goal1.confirmed_claim_ids(rows)
+
+
+def open_flags(conn: sqlite3.Connection, report_id: str) -> list[sqlite3.Row]:
+    """The reader flags on this version that nobody has resolved yet."""
+    return conn.execute(
+        "SELECT * FROM claim_reviews f WHERE f.report_id = ? AND f.origin = 'reader_flag'"
+        " AND f.label = 'open' AND NOT EXISTS ("
+        "   SELECT 1 FROM claim_reviews r WHERE r.origin = 'reader_flag'"
+        "   AND r.resolves_review_id = f.review_id)"
+        " ORDER BY f.created_at, f.review_id",
+        (report_id,),
+    ).fetchall()
+
+
+def _errored_sections(conn: sqlite3.Connection, report_id: str) -> set[str]:
+    errors = confirmed_errors(conn, report_id)
+    if not errors:
+        return set()
+    return {
+        section
+        for claim_id, section in conn.execute(
+            "SELECT claim_id, section FROM claims WHERE report_id = ?", (report_id,)
+        )
+        if claim_id in errors
+    }
+
+
+# --- Which version each section is carried from ------------------------------------------------
+
+
+def _run_facts(conn: sqlite3.Connection, report_id: str) -> tuple[frozenset[str], dict[str, str]]:
+    """The accessions the run behind this report used, and its prompt versions."""
+    report = conn.execute(
+        "SELECT json FROM sections WHERE report_id = ? AND key = 'report'", (report_id,)
+    ).fetchone()
+    filings = (
+        frozenset(
+            f["accession"]
+            for f in (_json(report[0]) or {}).get("filings", [])
+            if f.get("accession")
+        )
+        if report
+        else frozenset()
+    )
+    run = conn.execute(
+        "SELECT u.prompt_versions_json FROM reports r JOIN runs u ON u.run_id = r.run_id"
+        " WHERE r.report_id = ?",
+        (report_id,),
+    ).fetchone()
+    versions = _json(run[0]) if run else None
+    return filings, dict(versions) if isinstance(versions, dict) else {}
+
+
+def _rating_of(conn: sqlite3.Connection, report_id: str) -> str | None:
+    row = conn.execute(
+        "SELECT s.json FROM reports r JOIN step_outputs s ON s.run_id = r.run_id AND s.step = 'rate'"
+        " WHERE r.report_id = ?",
+        (report_id,),
+    ).fetchone()
+    data = _json(row[0]) if row else None
+    return data.get("rating") if isinstance(data, dict) else None
+
+
+def _templates_of(conn: sqlite3.Connection, report_id: str, key: SectionKey) -> dict | None:
+    row = conn.execute(
+        "SELECT s.json FROM reports r JOIN step_outputs s ON s.run_id = r.run_id"
+        " AND s.step = 'templates' WHERE r.report_id = ?",
+        (report_id,),
+    ).fetchone()
+    data = _json(row[0]) if row else None
+    entry = data.get(key.value) if isinstance(data, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def carry_sources(conn: sqlite3.Connection, cik: int) -> dict[SectionKey, CarrySource]:
+    """For each AI section, the newest version that isn't hidden and wrote it complete, with
+    where its text was first written. A section that a confirmed error stops, or that no
+    version wrote complete, is left out."""
+    reports = conn.execute(
+        "SELECT r.report_id, r.created_at FROM reports r JOIN runs u ON u.run_id = r.run_id"
+        " WHERE u.cik = ? AND u.mode = 'full'"
+        " AND r.report_id NOT IN (SELECT report_id FROM hidden_reports)"
+        " ORDER BY r.created_at DESC, r.report_id DESC",
+        (cik,),
+    ).fetchall()
+    found: dict[SectionKey, CarrySource] = {}
+    stopped: set[SectionKey] = set()
+    for report_id, created_at in reports:
+        wanted = [k for k in REPORT_ORDER if k not in found and k not in stopped]
+        if not wanted:
+            break
+        errored = _errored_sections(conn, report_id)
+        for key in wanted:
+            row = conn.execute(
+                "SELECT json FROM sections WHERE report_id = ? AND key = ?", (report_id, key.value)
+            ).fetchone()
+            section = _json(row[0]) if row else None
+            if not isinstance(section, dict) or not section.get("sentences"):
+                continue  # cut, empty or never written here: an earlier version may have it
+            origin = conn.execute(
+                "SELECT written_at, written_report_id, checked_rating FROM section_origins"
+                " WHERE report_id = ? AND key = ?",
+                (report_id, key.value),
+            ).fetchone()
+            if origin:
+                written_at, written_report_id, checked = (
+                    _parse_time(origin[0]),
+                    origin[1],
+                    origin[2],
+                )
+            else:
+                written_at, written_report_id = _parse_time(created_at), report_id
+                checked = _rating_of(conn, report_id)
+            if key.value in errored or (
+                written_report_id != report_id
+                and key.value in _errored_sections(conn, written_report_id)
+            ):
+                stopped.add(key)
+                continue
+            filings, prompts = _run_facts(conn, written_report_id)
+            claims = conn.execute(
+                "SELECT * FROM claims WHERE report_id = ? AND section = ? ORDER BY claim_id",
+                (report_id, key.value),
+            ).fetchall()
+            gone = {c["sentence_id"] for c in claims if c["removed"]}
+            report = conn.execute(
+                "SELECT json FROM sections WHERE report_id = ? AND key = 'report'", (report_id,)
+            ).fetchone()
+            removed = (
+                [e for e in (_json(report[0]) or {}).get("removed", []) if e.get("id") in gone]
+                if report
+                else []
+            )
+            found[key] = CarrySource(
+                key=key,
+                report_id=report_id,
+                written_report_id=written_report_id,
+                written_at=written_at,
+                section=section,
+                claims=claims,
+                removed=removed,
+                filings=filings,
+                prompts={name: _prompt_version(prompts, name) for name in _every_prompt(prompts)},
+                checked_rating=checked,
+                templates=_templates_of(conn, report_id, key),
+            )
+    return {k: found[k] for k in REPORT_ORDER if k in found}
+
+
+def _every_prompt(recorded: dict[str, str]) -> list[str]:
+    names = {p for ps in SECTION_PROMPTS.values() for p in ps} | {"skeptic"}
+    return sorted(names | set(recorded))
+
+
+# --- When a section is out of date -------------------------------------------------------------
+
+
+def _new_docs(
+    key: SectionKey, source: CarrySource, current: dict[str, SourceDoc]
+) -> list[tuple[str, SourceDoc]]:
+    """(role, today's document) for each role of this section whose accession the writing run
+    didn't use."""
+    new: list[tuple[str, SourceDoc]] = []
+    for role in SECTION_ROLES[key]:
+        roles = [r for r in sorted(current) if r.startswith("peer")] if role == "peer" else [role]
+        for name in roles:
+            doc = current.get(name)
+            if doc is not None and doc.accession not in source.filings:
+                new.append((name, doc))
+    return new
+
+
+def _label(role: str) -> str:
+    return _LABELS["peer" if role.startswith("peer") else role]
+
+
+def _no_new(key: SectionKey) -> str:
+    roles = SECTION_ROLES[key]
+    if key is SectionKey.TRENDS:
+        return "No new peer 10-K"
+    labels = [_LABELS[r] for r in roles]
+    if not labels:
+        return ""
+    if len(labels) == 1:
+        return f"No new {labels[0]}"
+    return f"No new {', '.join(labels[:-1])} or {labels[-1]}"
+
+
+def check(
+    sources: dict[SectionKey, CarrySource],
+    current: dict[str, SourceDoc],
+    *,
+    now: datetime,
+    prompts: dict[str, str],
+) -> dict[SectionKey, Status]:
+    """Which carried sections are out of date, and why. `current` is today's chosen document
+    for each filing role ("10-K", "10-Q", "earnings 8-K", "peer <cik>"); `prompts` the current
+    version of every prompt."""
+    now = _aware(now)
+    result: dict[SectionKey, Status] = {}
+    for key in REPORT_ORDER:
+        source = sources.get(key)
+        if source is None:
+            result[key] = Status(key, True, "Not written in any version yet", None, None, ())
+            continue
+        new = _new_docs(key, source, current)
+        new_roles = tuple(role for role, _ in new)
+        age = now - _aware(source.written_at)
+        days = age.days
+
+        if any(
+            _prompt_version(source.prompts, name) != _prompt_version(prompts, name)
+            for name in SECTION_PROMPTS[key]
+        ):
+            out, why = True, "Written with an older prompt"
+        elif key is SectionKey.NEWS:
+            out, why = age > timedelta(days=NEWS_DAYS), f"{days} days old"
+        elif new:
+            out = True
+            why = "; ".join(f"New {_label(role)} on {doc.filed:%-d %b}" for role, doc in new)
+        elif key is SectionKey.TRENDS and age > timedelta(days=TRENDS_DAYS):
+            out, why = True, f"{days} days old"
+        else:
+            out, why = False, _no_new(key)
+        result[key] = Status(key, out, why, source.written_at, source.report_id, new_roles)
+    return result
+
+
+# --- The numbers check -------------------------------------------------------------------------
+
+
+def numbers_moved(
+    templates: dict[str, Any] | None, now_values: dict[str, PlaceholderValue]
+) -> bool:
+    """True when a number the section quotes would now read more than NUMBER_MOVE different,
+    or on the other side of zero. `templates["values"]` holds the figures the text was written
+    with ({placeholder key: {"kind", "value"}}); with no templates (an older report) it is False."""
+    if not templates:
+        return False
+    values = templates.get("values") or {}
+    used = templates.get("uses")
+    for key, then in values.items():
+        if used is not None and key not in used:
+            continue
+        now = now_values.get(key)
+        if now is None:
+            continue
+        kind = then.get("kind", now.kind) if isinstance(then, dict) else now.kind
+        old = then.get("value") if isinstance(then, dict) else then
+        if kind not in _NUMERIC_KINDS or now.kind not in _NUMERIC_KINDS:
+            continue
+        new = now.value
+        if not isinstance(old, int | float) or not isinstance(new, int | float):
+            continue
+        if old == 0:
+            if new != 0:
+                return True
+        elif old * new < 0 or abs(new - old) > NUMBER_MOVE * abs(old):
+            return True
+    return False
