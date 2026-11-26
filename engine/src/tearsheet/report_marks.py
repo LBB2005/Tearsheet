@@ -96,6 +96,7 @@ def erase(conn: sqlite3.Connection, report_ids: Iterable[str]) -> dict[str, list
         with conn:
             conn.execute("DELETE FROM claims WHERE report_id = ?", (report_id,))
             conn.execute("DELETE FROM sections WHERE report_id = ?", (report_id,))
+            conn.execute("DELETE FROM section_origins WHERE report_id = ?", (report_id,))
             # Its levels (report_levels.py) cascade with the report; said here too, for a
             # connection without foreign keys on.
             conn.execute("DELETE FROM report_levels WHERE report_id = ?", (report_id,))

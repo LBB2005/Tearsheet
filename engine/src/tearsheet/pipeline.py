@@ -201,6 +201,8 @@ SECTION_TITLES = {
 }
 # The usual step times the app paces its progress by come from this many recent finished runs.
 TYPICAL_RUNS = 5
+# The prompts every run records the version of (runs.prompt_versions_json).
+RECORDED_PROMPTS = ("narrate", "extract", "skeptic", "news_search")
 
 
 def typical_seconds(conn: sqlite3.Connection, runs: int = TYPICAL_RUNS) -> dict[str, float] | None:
@@ -209,7 +211,7 @@ def typical_seconds(conn: sqlite3.Connection, runs: int = TYPICAL_RUNS) -> dict[
     rows = conn.execute(
         "SELECT so.json FROM step_outputs so JOIN runs r ON r.run_id = so.run_id"
         " WHERE so.step = 'timings' AND r.mode = 'full' AND r.status = 'done'"
-        " ORDER BY r.started_at DESC LIMIT ?",
+        " AND r.updates_report_id IS NULL ORDER BY r.started_at DESC LIMIT ?",
         (runs,),
     ).fetchall()
     times: dict[str, list[float]] = {}
@@ -434,14 +436,19 @@ class Run:
         self._current: tuple[str, float] | None = None
         self._started_at: float | None = None
         self.timings: dict[str, Any] | None = None
+        # Set for an update of an earlier report (an UpdatePlan, once there is one); a full
+        # report leaves both empty.
+        self.update: Any | None = None
+        self.update_of: str | None = None
 
     # --- bookkeeping ------------------------------------------------------------------------
 
     def _start_record(self) -> None:
         with self.conn:
             self.conn.execute(
-                "INSERT INTO runs (run_id, mode, ai_tool, started_at, status, engine_version, method_code_version, methodology_hash, reference_version)"
-                " VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?)",
+                "INSERT INTO runs (run_id, mode, ai_tool, started_at, status, engine_version, method_code_version, methodology_hash, reference_version,"
+                " updates_report_id, prompt_versions_json)"
+                " VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)",
                 (
                     self.run_id,
                     self.mode,
@@ -451,6 +458,8 @@ class Run:
                     METHOD_CODE_VERSION,
                     self.method.methodology_hash,
                     self.method.reference_version,
+                    self.update_of,
+                    json.dumps({name: load_prompt(name).version for name in RECORDED_PROMPTS}),
                 ),
             )
 
@@ -2296,7 +2305,7 @@ class Run:
 
     def _goal1_round(self) -> int | None:
         """Full-method reports count toward the current Goal 1 round (item 36)."""
-        if self.mode != "full":
+        if self.mode != "full" or self.update is not None:
             return None
         value = config.Settings(self.conn).get("goal1_round")
         return int(float(value)) if value else 1

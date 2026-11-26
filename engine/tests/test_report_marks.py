@@ -107,6 +107,24 @@ def test_erasing_removes_the_report_and_its_run_but_keeps_the_shared_caches(data
     assert list_companies(conn) == []
 
 
+def test_erasing_an_update_erases_its_section_origins(database):
+    conn = database.conn
+    add_report(conn, "run-1", "rep-1", NVDA, "NVDA", "2026-11-01T10:00:00+00:00")
+    add_report(conn, "run-2", "rep-2", NVDA, "NVDA", "2026-11-26T10:00:00+00:00")
+    conn.execute("UPDATE runs SET updates_report_id = 'rep-1' WHERE run_id = 'run-2'")
+    for report_id in ("rep-1", "rep-2"):
+        conn.execute(
+            "INSERT INTO section_origins (report_id, key, status, written_at, written_report_id, why)"
+            " VALUES (?, 'risks', 'rewritten', '2026-11-01T10:00:00+00:00', 'rep-1', 'a new 10-K')",
+            (report_id,),
+        )
+    conn.commit()
+    hide(conn, ["rep-2"])
+    assert erase(conn, ["rep-2"]) == {"erased": ["rep-2"], "kept": []}
+    assert count(conn, "section_origins", "WHERE report_id = ?", ("rep-2",)) == 0
+    assert count(conn, "section_origins", "WHERE report_id = ?", ("rep-1",)) == 1
+
+
 def test_only_a_hidden_report_is_erased(database):
     conn = database.conn
     add_report(conn, "run-1", "rep-1", NVDA, "NVDA", "2026-11-01T10:00:00+00:00")

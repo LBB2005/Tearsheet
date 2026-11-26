@@ -343,7 +343,7 @@ def typical_report(conn: sqlite3.Connection) -> dict[str, int] | None:
     of his latest finished full runs. None until there are a few."""
     rows = conn.execute(
         "SELECT started_at, ended_at, ai_calls FROM runs WHERE mode = 'full' AND status = 'done'"
-        " AND ended_at IS NOT NULL ORDER BY started_at DESC LIMIT ?",
+        " AND updates_report_id IS NULL AND ended_at IS NOT NULL ORDER BY started_at DESC LIMIT ?",
         (TYPICAL_RUNS,),
     ).fetchall()
     seconds, calls = [], []

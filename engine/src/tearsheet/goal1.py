@@ -73,7 +73,7 @@ def add_review(
 def counted_reports(conn: sqlite3.Connection, *, goal1_round: int) -> list[str]:
     rows = conn.execute(
         "SELECT r.report_id FROM reports r JOIN runs u ON u.run_id = r.run_id"
-        " WHERE u.mode = 'full' AND r.goal1_round = ? ORDER BY r.created_at",
+        " WHERE u.mode = 'full' AND u.updates_report_id IS NULL AND r.goal1_round = ? ORDER BY r.created_at",
         (goal1_round,),
     ).fetchall()
     return [r[0] for r in rows]
