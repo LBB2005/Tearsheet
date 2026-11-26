@@ -221,17 +221,26 @@ def _templates_of(conn: sqlite3.Connection, report_id: str, key: SectionKey) -> 
     return entry if isinstance(entry, dict) else None
 
 
+# A company's versions of the full report that aren't hidden, newest first.
+_VISIBLE_VERSIONS = (
+    "SELECT r.report_id, r.created_at FROM reports r JOIN runs u ON u.run_id = r.run_id"
+    " WHERE u.cik = ? AND u.mode = 'full'"
+    " AND r.report_id NOT IN (SELECT report_id FROM hidden_reports)"
+    " ORDER BY r.created_at DESC, r.report_id DESC"
+)
+
+
+def newest_version(conn: sqlite3.Connection, cik: int) -> str | None:
+    """The company's newest version that isn't hidden: the report an update is an update of."""
+    row = conn.execute(_VISIBLE_VERSIONS, (cik,)).fetchone()
+    return row[0] if row else None
+
+
 def carry_sources(conn: sqlite3.Connection, cik: int) -> CarrySources:
     """For each AI section, the newest version that isn't hidden and wrote it complete, with
     where its text was first written. A section that a confirmed error stops, or that no
     version wrote complete, is left out."""
-    reports = conn.execute(
-        "SELECT r.report_id, r.created_at FROM reports r JOIN runs u ON u.run_id = r.run_id"
-        " WHERE u.cik = ? AND u.mode = 'full'"
-        " AND r.report_id NOT IN (SELECT report_id FROM hidden_reports)"
-        " ORDER BY r.created_at DESC, r.report_id DESC",
-        (cik,),
-    ).fetchall()
+    reports = conn.execute(_VISIBLE_VERSIONS, (cik,)).fetchall()
     found: dict[SectionKey, CarrySource] = {}
     stopped: set[SectionKey] = set()
     for report_id, created_at in reports:

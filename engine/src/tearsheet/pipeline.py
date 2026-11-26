@@ -59,7 +59,17 @@ from tearsheet.scoring import (
     momentum_scaling,
     score_group,
 )
-from tearsheet.section_refresh import RECORDED_PROMPTS, SECTION_TITLES
+from tearsheet.section_refresh import (
+    RECORDED_PROMPTS,
+    SECTION_TITLES,
+    CarrySource,
+    SourceDoc,
+    Status,
+    UpdatePlan,
+    carry_sources,
+    check,
+    newest_version,
+)
 from tearsheet.sources import DataSource, Doc
 from tearsheet.text.compare import change_score
 from tearsheet.text.parse import Paragraph, filing_sections, split_paragraphs
@@ -340,9 +350,12 @@ class Run:
         log_predictions: bool = False,
         backup_dir: Path | None = None,
         tally: Callable[[dict[str, Any]], None] | None = None,
+        update: UpdatePlan | None = None,
     ):
         if mode not in ("slice", "full"):
             raise ValueError("mode is 'slice' (Phase 1a) or 'full' (Phase 1b's code steps)")
+        if update is not None and mode != "full":
+            raise ValueError("an update is a run of the full method (mode 'full')")
         self.conn = conn
         self.data = data
         self.ai = ai
@@ -426,10 +439,16 @@ class Run:
         self._current: tuple[str, float] | None = None
         self._started_at: float | None = None
         self.timings: dict[str, Any] | None = None
-        # Set for an update of an earlier report (an UpdatePlan, once there is one); a full
-        # report leaves both empty.
-        self.update: Any | None = None
-        self.update_of: str | None = None
+        # An update of the company's newest report (a section refresh) runs every code step but
+        # the AI steps only for the sections it rewrites, `writes`; the others are carried from
+        # earlier versions. A full report writes every section and leaves the rest empty.
+        self.update = update
+        self.update_of: str | None = None  # the newest version that isn't hidden, at the start
+        self.carry: dict[SectionKey, CarrySource] = {}
+        self.statuses: dict[SectionKey, Status] = {}
+        self.writes: frozenset[SectionKey] = frozenset(self.sections)
+        # Ticked sections only: those out of date but not ticked, carried with a label saying so.
+        self.late: frozenset[SectionKey] = frozenset()
 
     # --- bookkeeping ------------------------------------------------------------------------
 
@@ -449,9 +468,66 @@ class Run:
                     self.method.methodology_hash,
                     self.method.reference_version,
                     self.update_of,
-                    json.dumps({name: load_prompt(name).version for name in RECORDED_PROMPTS}),
+                    json.dumps(self._prompt_versions()),
                 ),
             )
+
+    @staticmethod
+    def _prompt_versions() -> dict[str, str]:
+        """The current version of every prompt a run records (and a carried section is dated by)."""
+        return {name: load_prompt(name).version for name in RECORDED_PROMPTS}
+
+    # --- an update's sections ---------------------------------------------------------------
+
+    def _writes(self, section: SectionKey) -> bool:
+        """Whether this run writes the section with the AI (a full report writes them all)."""
+        return section in self.writes
+
+    def _choose_sources(self) -> None:
+        """An update's first choices, right after step 1: the version it updates and the
+        version each AI section is carried from, saved as the `update` step output. News's
+        status needs no filing, so it is known now, before the link search would start."""
+        self.carry = carry_sources(self.conn, self.cik)
+        self.update_of = newest_version(self.conn, self.cik)
+        ticked = self.update.ticked
+        output = {
+            "base_report_id": self.update_of,
+            "ticked": None if ticked is None else [k.value for k in FULL_SECTIONS if k in ticked],
+            "sources": {k.value: source.report_id for k, source in self.carry.items()},
+        }
+        with self.conn:
+            self.conn.execute(
+                "UPDATE runs SET updates_report_id = ? WHERE run_id = ?",
+                (self.update_of, self.run_id),
+            )
+            # Not through `_save_step`: it isn't one of the run's steps, and replay doesn't
+            # compare it (replay.COMPARED_STEPS).
+            self.conn.execute(
+                "INSERT OR REPLACE INTO step_outputs (run_id, step, json) VALUES (?, 'update', ?)",
+                (self.run_id, json.dumps(output)),
+            )
+        self._decide_writes(None)
+
+    def _decide_writes(self, docs: list[Doc] | None) -> None:
+        """Which AI sections the update rewrites, from today's documents as fetched (`docs`;
+        None before the fetch, when only News's status is known). Whatever is out of date, or
+        exactly the ticked sections; then a section out of date but not ticked is late. It
+        needs no AI tool, so a run without one still knows each section's status."""
+        current = {
+            d.role: SourceDoc(d.accession, d.filed)
+            for d in docs or []
+            if d.role in ("10-K", "10-Q", "earnings 8-K") or d.role.startswith("peer ")
+        }
+        statuses = check(self.carry, current, now=self.now, prompts=self._prompt_versions())
+        if docs is None:
+            statuses = {SectionKey.NEWS: statuses[SectionKey.NEWS]}
+        self.statuses = statuses
+        out = frozenset(key for key, status in statuses.items() if status.out_of_date)
+        if self.update.ticked is None:
+            self.writes = out
+        else:
+            self.writes = frozenset(self.update.ticked)
+            self.late = out - self.writes
 
     def _factor_order(self) -> dict[str, int]:
         # Fixed in code: a run's stored methodology copy keeps no key order.
@@ -627,6 +703,8 @@ class Run:
                     "holdings_as_of": self.holdings.as_of,
                 },
             )
+            if self.update is not None:
+                self._choose_sources()
             self._start_link_search(resolved)
             step = "fetch"
             self._step(step)
@@ -851,6 +929,9 @@ class Run:
                             (SectionKey.NEWS,),
                         )
                     )
+        if self.update is not None:
+            # The company's own filings decide most of what is rewritten, before any is read.
+            self._decide_writes(docs)
         self._read_early(docs)
         self._tally(fetching="prices")
         # Top up to the latest session whose close is out, not the UTC date: in New York's
@@ -929,6 +1010,11 @@ class Run:
                             (SectionKey.TRENDS,),
                         )
                     )
+                if self.update is not None:
+                    # A trend peer's newer 10-K can date the trends: decide again with them. A
+                    # read this adds starts just below, which goes over every document parsed
+                    # so far (and step 10 starts any read not started yet).
+                    self._decide_writes(docs + self.peer_docs)
                 self._read_early(self.peer_docs)
             if not self.peer_docs:
                 self.empty_sections.add(SectionKey.TRENDS)
@@ -1860,8 +1946,11 @@ class Run:
                 task.exception()  # read, so asyncio doesn't warn that nobody did
 
     def _filing_reads(self, paragraphs: dict[tuple[str, str], list[Paragraph]]):
-        """The filing sections step 10 reads, in order: (role, key, label, feeds, doc, paras)."""
+        """The filing sections step 10 reads, in order: (role, key, label, feeds, doc, paras).
+        A source that feeds no section this run writes isn't read."""
         for role, key, label, feeds in [*self.sources, *self.trend_sources, *self.press_sources]:
+            if not self.writes.intersection(feeds):
+                continue
             paras = paragraphs.get((role, key))
             doc = self.docs_by_role.get(role)
             if paras and doc is not None:
@@ -1900,11 +1989,13 @@ class Run:
     def _start_link_search(self, resolved: Resolved) -> None:
         """Step 9's link search needs only the company's name and ticker, so it starts as soon
         as step 1 is done and runs while the data downloads. Its links feed section 7 only;
-        no number waits for it, and step 9 waits for its answer."""
+        no number waits for it, and step 9 waits for its answer. An update that carries
+        section 7 makes none."""
         if (
             self.mode != "full"
             or self.ai is None
             or getattr(self.data, "fetch_article", None) is None
+            or not self._writes(SectionKey.NEWS)
         ):
             return
         allowlist = Allowlist(self.method.allowlist_sites())
@@ -1930,6 +2021,8 @@ class Run:
         out: dict[tuple[str, str], list[Paragraph]] = {}
         if self.mode != "full" or self.ai is None:
             return out
+        if not self._writes(SectionKey.NEWS):
+            return out  # an update that carries section 7 searches for no links, reads no page
         fetch = getattr(self.data, "fetch_article", None)
         if fetch is None:
             self.empty_sections.add(SectionKey.NEWS)
@@ -1956,11 +2049,11 @@ class Run:
             self.empty_sections.add(SectionKey.NEWS)
             return out
         # The call budget (Technical Plan §3). The projection: this link search, every filing
-        # read still to make, the articles, and for every section its draft, its check and
-        # room for one rewrite with its re-check. Over the budget, fewer articles are read,
-        # down to 5; still over, no section is rewritten.
-        fixed = 1 + self._planned_reads(paragraphs) + 2 * len(self.sections)
-        rewrites = 2 * len(self.sections)
+        # read still to make, the articles, and for every section the run writes its draft,
+        # its check and room for one rewrite with its re-check. Over the budget, fewer
+        # articles are read, down to 5; still over, no section is rewritten.
+        fixed = 1 + self._planned_reads(paragraphs) + 2 * len(self.writes)
+        rewrites = 2 * len(self.writes)
         cap = min(ARTICLE_CAP, max(ARTICLE_FLOOR, config.CALL_BUDGET - fixed - rewrites))
         links = found.kept[:cap]
         if len(found.kept) > cap:
@@ -2081,7 +2174,7 @@ class Run:
             return drafts
         jobs, keys = [], []
         for section in self.sections:
-            if section in self.empty_sections:
+            if not self._writes(section) or section in self.empty_sections:
                 continue
             if not evidence.get(section):
                 # Nothing to cite, so no sentence could pass the citation check.

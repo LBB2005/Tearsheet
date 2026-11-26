@@ -6,11 +6,16 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from dataclasses import fields, replace
 from datetime import UTC, date, datetime, timedelta
 
-from tearsheet import batch, goal1, report_marks
+import pytest
+
+from tearsheet import batch, config, goal1, report_marks
+from tearsheet.ai.client import AIClient, CallRequest, ToolState
 from tearsheet.ai.schemas import SectionKey
-from tearsheet.pipeline import typical_seconds
+from tearsheet.methodology import load
+from tearsheet.pipeline import FULL_SECTIONS, Run, RunResult, typical_seconds
 from tearsheet.prompts import load_prompt
 from tearsheet.render import PlaceholderValue
 from tearsheet.section_refresh import (
@@ -21,11 +26,23 @@ from tearsheet.section_refresh import (
     TRENDS_DAYS,
     CarrySource,
     SourceDoc,
+    UpdatePlan,
     carry_sources,
     check,
     confirmed_errors,
     numbers_moved,
     open_flags,
+)
+from tearsheet.sources import Doc
+from tests.fakes.ai import FakeConnector
+from tests.test_pipeline import NOW as RUN_AT
+from tests.test_pipeline import (
+    WithNews,
+    WithTrends,
+    clean_ai,
+    news_ai,
+    release,
+    ten_q,
 )
 from tests.test_pipeline import run_full as _run_full
 
@@ -704,3 +721,355 @@ def test_check_company_downloads_no_document(database, tmp_path):
     assert set(statuses) == set(REPORT_ORDER)
     assert not statuses[SectionKey.BUSINESS].out_of_date
     assert not statuses[SectionKey.RESULTS].out_of_date
+
+
+# --- An update run rewrites only what it should ------------------------------------------------
+
+# The words each section's draft (narrate) and check (skeptic) is asked for by.
+_DRAFT_MARKS = (
+    ("business", "Section 4"),
+    ("risks", "Section 5"),
+    ("results", "Section 6"),
+    ("news", "Section 7"),
+    ("trends", "Section 8"),
+    ("watch", "What to watch"),
+)
+
+
+class Asked(CallRequest):
+    """A request the update sent, with what it was for."""
+
+    @classmethod
+    def of(cls, request: CallRequest) -> Asked:
+        return cls(**{f.name: getattr(request, f.name) for f in fields(request)})
+
+    @property
+    def task_section(self) -> str | None:
+        """The report section a draft, rewrite or check is for ("risks", ...)."""
+        if self.task == "skeptic":
+            return next(
+                (k.value for k in REPORT_ORDER if f"Section: {k.value}." in self.instructions), None
+            )
+        if self.task == "narrate":
+            return next((k for k, mark in _DRAFT_MARKS if mark in self.instructions), None)
+        return None
+
+    def _source(self) -> list[str]:
+        # A filing paragraph's ID is `accession#item#pN@parser`; an article's has no '#'.
+        parts = self.sources[0].id.split("#") if self.task == "extract" and self.sources else []
+        return parts if len(parts) == 3 else []
+
+    @property
+    def section(self) -> str | None:
+        """The filing section a read is of ("Item 1A", ...); None for an article."""
+        parts = self._source()
+        return parts[1].replace("_", " ") if parts else None
+
+    @property
+    def accession(self) -> str | None:
+        """The filing a read is of; None for an article."""
+        parts = self._source()
+        return parts[0] if parts else None
+
+
+class Counting(FakeConnector):
+    """The update's own connector: it keeps each request as an `Asked`."""
+
+    async def call(self, request):
+        return await super().call(Asked.of(request))
+
+    def requests_after_base(self) -> list[Asked]:
+        """Every request sent after the base report. The base runs on a connector of its own,
+        so that is every request this one got."""
+        return list(self.requests)
+
+
+PRESS = Doc(
+    "press 0001-26-000004",
+    "8-K",
+    "0001-26-000004",
+    "https://www.sec.gov/pr.htm",
+    "https://www.sec.gov/pr-index.htm",
+    date(2026, 10, 20),
+    release("A new plant opens.").encode(),
+)
+NEW_10Q = Doc(
+    "10-Q",
+    "10-Q",
+    "0001-26-000003",
+    "https://www.sec.gov/q2.htm",
+    "https://www.sec.gov/q2-index.htm",
+    date(2026, 11, 20),
+    ten_q(),
+)
+
+
+class Base(WithTrends):
+    """The base report's data: FakeData's 10-K and 10-Q, a company press release (for News and
+    views) and three trend peers' 10-Ks (for Industry trends), so the base writes all six AI
+    sections. FakeData alone writes four: it has no news and no peer filings."""
+
+    async def filing_documents(self, cik, *, today):
+        return [*await super().filing_documents(cik, today=today), PRESS]
+
+
+class NewQuarter(Base):
+    """The base's data, with a newer 10-Q (filed 20 Nov 2026) in place of its own."""
+
+    async def filing_documents(self, cik, *, today):
+        docs = await super().filing_documents(cik, today=today)
+        return [NEW_10Q if d.role == "10-Q" else d for d in docs]
+
+
+NEW_PEER_FILED = date(2026, 11, 18)
+
+
+class NewPeerYear(Base):
+    """The base's data, with a newer 10-K from the first trend peer."""
+
+    async def peer_documents(self, ciks, *, today):
+        first, *rest = await super().peer_documents(ciks, today=today)
+        cik = first.role.split()[1]
+        return [replace(first, accession=f"000{cik}-26-000010", filed=NEW_PEER_FILED), *rest]
+
+
+class Articles(WithNews, Base):
+    """The base's data, with article pages the link search's links lead to."""
+
+
+def _client(conn, connector) -> AIClient:
+    state = ToolState(conn, "claude")
+    state.record_check(version="1.0", model_ids=["fake-small"], form="full", passed=True)
+    return AIClient(connector, state, retry_wait_s=0)
+
+
+def run_base(database, tmp_path, *, age_days=21) -> RunResult:
+    """A full report on Base data, written by clean_ai and never logged, then dated `age_days`
+    before RUN_AT, when the update runs."""
+    conn = database.conn
+    run = Run(
+        conn,
+        Base(),
+        _client(conn, FakeConnector(default=clean_ai)),
+        load(),
+        mode="full",
+        now=RUN_AT,
+        out_dir=tmp_path / "base",
+    )
+    result = asyncio.run(run.run("T0"))
+    with conn:
+        conn.execute(
+            "UPDATE reports SET created_at = ? WHERE report_id = ?",
+            ((RUN_AT - timedelta(days=age_days)).isoformat(), result.report_id),
+        )
+    return result
+
+
+def run_update(
+    database, tmp_path, *, data=None, ticked=None, fake=clean_ai, log=False, ai=True
+) -> tuple[Run, RunResult, Counting]:
+    """An update of the company's newest report at RUN_AT, on `data` (Base by default), with a
+    counting connector (or with no AI tool at all)."""
+    conn = database.conn
+    connector = Counting(default=fake)
+    run = Run(
+        conn,
+        data or Base(),
+        _client(conn, connector) if ai else None,
+        load(),
+        mode="full",
+        now=RUN_AT,
+        out_dir=tmp_path / "update",
+        log_predictions=log,
+        backup_dir=tmp_path / "backups",
+        update=UpdatePlan(ticked),
+    )
+    return run, asyncio.run(run.run("T0")), connector
+
+
+def base_and_update(
+    database, tmp_path, *, data=None, ticked=None, age_days=21, fake=clean_ai, log=False
+) -> tuple[RunResult, RunResult, FakeConnector]:
+    """A full base report, dated `age_days` before the update, then an update of it with a
+    counting connector. The base is always Base data written by clean_ai, and never logged;
+    `data`, `ticked`, `fake` and `log` are the update's."""
+    base = run_base(database, tmp_path, age_days=age_days)
+    _, update, connector = run_update(
+        database, tmp_path, data=data, ticked=ticked, fake=fake, log=log
+    )
+    return base, update, connector
+
+
+def test_an_update_with_a_new_10q_rewrites_only_its_sections(database, tmp_path):
+    _, update, ai = base_and_update(database, tmp_path, data=NewQuarter())  # 10-Q filed 20 Nov
+    asked = {r.task_section for r in ai.requests if r.task == "narrate"}
+    assert asked == {"risks", "results", "news", "watch"}  # news is 21 days old
+    assert not any(r.task == "extract" and "Item 1" == r.section for r in ai.requests)
+    # Only the new 10-Q costs a read: the 10-K's and the press release's are saved.
+    assert {(r.accession, r.section) for r in ai.requests if r.task == "extract"} == {
+        (NEW_10Q.accession, "Part II Item 1A"),
+        (NEW_10Q.accession, "Part I Item 2"),
+    }
+    # Verify checks only the drafts.
+    assert {r.task_section for r in ai.requests if r.task == "skeptic"} == asked
+
+
+def test_an_update_reads_only_the_sources_of_the_sections_it_rewrites(database, tmp_path):
+    run_base(database, tmp_path)
+    with database.conn:  # every read costs a call again
+        database.conn.execute("DELETE FROM evidence_cache")
+    _, _, ai = run_update(database, tmp_path, data=NewQuarter())
+    reads = {(r.accession, r.section) for r in ai.requests if r.task == "extract"}
+    # Not the 10-K's Item 1 (the business only), nor the peers' 10-Ks (the trends only).
+    assert reads == {
+        ("0001-26-000001", "Item 7"),  # the results' source (the business's and trends' too)
+        ("0001-26-000001", "Item 1A"),
+        (NEW_10Q.accession, "Part II Item 1A"),
+        (NEW_10Q.accession, "Part I Item 2"),
+        (PRESS.accession, "Exhibit 99.1"),
+    }
+
+
+def test_nothing_out_of_date_makes_no_ai_call(database, tmp_path):
+    _, update, ai = base_and_update(database, tmp_path, age_days=1)
+    assert ai.requests_after_base() == []
+
+
+def test_each_status_says_why_and_the_out_of_date_ones_are_rewritten(database, tmp_path):
+    base = run_base(database, tmp_path)
+    run, _, _ = run_update(database, tmp_path, data=NewQuarter())
+    assert run.update_of == base.report_id
+    assert {k: s.why for k, s in run.statuses.items()} == {
+        SectionKey.BUSINESS: "No new 10-K",
+        SectionKey.RISKS: "New 10-Q on 20 Nov",
+        SectionKey.RESULTS: "New 10-Q on 20 Nov",
+        SectionKey.NEWS: "21 days old",
+        SectionKey.TRENDS: "No new peer 10-K",
+        SectionKey.WATCH: "New 10-Q on 20 Nov",
+    }
+    assert run.writes == {SectionKey.RISKS, SectionKey.RESULTS, SectionKey.NEWS, SectionKey.WATCH}
+    assert run.late == frozenset()
+    assert {s.from_report_id for s in run.statuses.values()} == {base.report_id}
+
+
+def test_ticked_sections_are_exactly_what_is_rewritten(database, tmp_path):
+    _, _, ai = base_and_update(
+        database, tmp_path, data=NewQuarter(), ticked=frozenset({SectionKey.NEWS})
+    )
+    assert {r.task_section for r in ai.requests_after_base() if r.task == "narrate"} == {"news"}
+    # The new 10-Q dates risks, results and watch, but none of them was ticked: it isn't read.
+    assert [r for r in ai.requests_after_base() if r.task == "extract"] == []
+
+
+def test_out_of_date_sections_left_unticked_are_late(database, tmp_path):
+    run_base(database, tmp_path)
+    ticked = frozenset({SectionKey.BUSINESS, SectionKey.NEWS})  # the business is current
+    run, _, ai = run_update(database, tmp_path, data=NewQuarter(), ticked=ticked)
+    assert run.writes == ticked
+    assert run.late == {SectionKey.RISKS, SectionKey.RESULTS, SectionKey.WATCH}
+    assert {r.task_section for r in ai.requests if r.task == "narrate"} == {"business", "news"}
+
+
+@pytest.mark.parametrize(
+    ("age_days", "ticked", "searches"),
+    [
+        (21, None, 1),  # News is out of date
+        (1, None, 0),  # News is current
+        (21, frozenset({SectionKey.RISKS}), 0),  # out of date, but not ticked
+        (1, frozenset({SectionKey.NEWS}), 1),  # current, but ticked
+    ],
+)
+def test_the_link_search_runs_only_when_news_is_rewritten(
+    database, tmp_path, age_days, ticked, searches
+):
+    _, _, ai = base_and_update(
+        database, tmp_path, data=Articles(), ticked=ticked, age_days=age_days, fake=news_ai
+    )
+    asked = ai.requests_after_base()
+    assert [r.task for r in asked].count("link_search") == searches
+    # Its two readable articles are read only when it runs.
+    articles = [r for r in asked if r.task == "extract" and r.accession is None]
+    assert len(articles) == 2 * searches
+
+
+@pytest.mark.parametrize(
+    ("ticked", "cut"), [(frozenset({SectionKey.NEWS}), False), (frozenset(REPORT_ORDER), True)]
+)
+def test_the_call_budget_counts_only_the_sections_rewritten(
+    database, tmp_path, monkeypatch, ticked, cut
+):
+    run_base(database, tmp_path)
+    # Every filing read is saved from the base. This budget has room for the link search, the
+    # 3 allowlisted articles and News's draft, check, rewrite and re-check; six sections'
+    # drafts and checks don't fit, so ticking all six leaves no room for rewrites.
+    monkeypatch.setattr(config, "CALL_BUDGET", 1 + 3 + 4)
+    run, _, _ = run_update(database, tmp_path, data=Articles(), ticked=ticked, fake=news_ai)
+    assert len(run.articles) == 2  # the projection was made: it comes before the articles
+    assert run.rewrites_cut is cut
+    assert ("no section rewrites, to stay within the call budget" in run.cuts) is cut
+
+
+def test_a_new_peer_10k_found_late_in_the_fetch_rewrites_the_trends(database, tmp_path):
+    run_base(database, tmp_path, age_days=1)
+    run, _, ai = run_update(database, tmp_path, data=NewPeerYear())
+    assert run.writes == {SectionKey.TRENDS}
+    assert run.statuses[SectionKey.TRENDS].why == "New peer 10-K on 18 Nov"
+    assert {r.task_section for r in ai.requests if r.task == "narrate"} == {"trends"}
+    # The new peer filing is the only read not saved from the base.
+    [peer] = [d for d in run.peer_docs if d.filed == NEW_PEER_FILED]
+    assert {r.accession for r in ai.requests if r.task == "extract"} == {peer.accession}
+
+
+@pytest.mark.parametrize(
+    ("ticked", "stored"),
+    [(None, None), (frozenset({SectionKey.NEWS, SectionKey.RISKS}), ["risks", "news"])],
+)
+def test_an_update_records_its_base_and_where_each_section_comes_from(
+    database, tmp_path, ticked, stored
+):
+    base, update, _ = base_and_update(database, tmp_path, data=NewQuarter(), ticked=ticked)
+    conn = database.conn
+    row = conn.execute(
+        "SELECT json FROM step_outputs WHERE run_id = ? AND step = 'update'", (update.run_id,)
+    ).fetchone()
+    assert json.loads(row[0]) == {
+        "base_report_id": base.report_id,
+        "ticked": stored,
+        "sources": {k.value: base.report_id for k in REPORT_ORDER},
+    }
+    updates = conn.execute(
+        "SELECT updates_report_id FROM runs WHERE run_id = ?", (update.run_id,)
+    ).fetchone()[0]
+    assert updates == base.report_id
+
+
+def test_the_base_is_the_newest_version_that_is_not_hidden(database, tmp_path):
+    older = run_base(database, tmp_path / "a", age_days=30)
+    newer = run_base(database, tmp_path / "b", age_days=21)
+    report_marks.hide(database.conn, [newer.report_id])
+    run, _, _ = run_update(database, tmp_path, data=NewQuarter())
+    assert run.update_of == older.report_id
+    assert {s.report_id for s in run.carry.values()} == {older.report_id}
+    assert run.statuses[SectionKey.NEWS].why == "30 days old"
+
+
+def test_the_sections_to_rewrite_are_decided_without_an_ai_tool(database, tmp_path):
+    base = run_base(database, tmp_path)
+    run, _, _ = run_update(database, tmp_path, data=NewQuarter(), ai=False)
+    assert run.update_of == base.report_id
+    assert set(run.statuses) == set(REPORT_ORDER)
+    assert run.writes == {SectionKey.RISKS, SectionKey.RESULTS, SectionKey.NEWS, SectionKey.WATCH}
+
+
+def test_a_full_report_writes_every_section_and_records_no_update(database, tmp_path):
+    run, _ = run_full(database, tmp_path)
+    assert run.update is None and run.update_of is None and run.carry == {}
+    assert run.writes == frozenset(FULL_SECTIONS)
+    assert all(run._writes(k) for k in FULL_SECTIONS)
+    steps = {r[0] for r in database.conn.execute("SELECT step FROM step_outputs")}
+    assert "update" not in steps
+
+
+def test_an_update_is_a_full_method_run(database):
+    with pytest.raises(ValueError, match="full"):
+        Run(database.conn, Base(), None, load(), mode="slice", update=UpdatePlan())
