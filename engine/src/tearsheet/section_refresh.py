@@ -18,7 +18,7 @@ from typing import Any
 
 from tearsheet import goal1
 from tearsheet.ai.schemas import SectionKey
-from tearsheet.render import PlaceholderValue
+from tearsheet.render import PLACEHOLDER, PlaceholderValue
 
 NEWS_DAYS = 7
 TRENDS_DAYS = 90
@@ -92,6 +92,12 @@ class CarrySource:
     prompts: dict[str, str]  # the writing run's prompt versions ("<name>-1" when not recorded)
     checked_rating: str | None
     templates: dict[str, Any] | None
+
+
+class CarrySources(dict[SectionKey, CarrySource]):
+    """The carry sources by section. `stopped` is the sections a confirmed error stopped."""
+
+    stopped: frozenset[SectionKey] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -206,7 +212,7 @@ def _templates_of(conn: sqlite3.Connection, report_id: str, key: SectionKey) -> 
     return entry if isinstance(entry, dict) else None
 
 
-def carry_sources(conn: sqlite3.Connection, cik: int) -> dict[SectionKey, CarrySource]:
+def carry_sources(conn: sqlite3.Connection, cik: int) -> CarrySources:
     """For each AI section, the newest version that isn't hidden and wrote it complete, with
     where its text was first written. A section that a confirmed error stops, or that no
     version wrote complete, is left out."""
@@ -278,7 +284,9 @@ def carry_sources(conn: sqlite3.Connection, cik: int) -> dict[SectionKey, CarryS
                 checked_rating=checked,
                 templates=_templates_of(conn, report_id, key),
             )
-    return {k: found[k] for k in REPORT_ORDER if k in found}
+    result = CarrySources((k, found[k]) for k in REPORT_ORDER if k in found)
+    result.stopped = frozenset(k for k in stopped if k not in found)
+    return result
 
 
 def _every_prompt(recorded: dict[str, str]) -> list[str]:
@@ -335,7 +343,12 @@ def check(
     for key in REPORT_ORDER:
         source = sources.get(key)
         if source is None:
-            result[key] = Status(key, True, "Not written in any version yet", None, None, ())
+            why = (
+                "An error was confirmed in it"
+                if key in getattr(sources, "stopped", frozenset())
+                else "Not written in any version yet"
+            )
+            result[key] = Status(key, True, why, None, None, ())
             continue
         new = _new_docs(key, source, current)
         new_roles = tuple(role for role, _ in new)
@@ -367,23 +380,24 @@ def numbers_moved(
     templates: dict[str, Any] | None, now_values: dict[str, PlaceholderValue]
 ) -> bool:
     """True when a number the section quotes would now read more than NUMBER_MOVE different,
-    or on the other side of zero. `templates["values"]` holds the figures the text was written
-    with ({placeholder key: {"kind", "value"}}); with no templates (an older report) it is False."""
+    or on the other side of zero. `templates` is the section's entry of the `templates` step
+    output: {"sentences": {sentence id: template}, "values": {placeholder: [kind, value]}}.
+    Only placeholders some sentence uses count. With no templates (an older report) it is False."""
     if not templates:
         return False
-    values = templates.get("values") or {}
-    used = templates.get("uses")
-    for key, then in values.items():
-        if used is not None and key not in used:
-            continue
+    used = {
+        key
+        for template in (templates.get("sentences") or {}).values()
+        for key in PLACEHOLDER.findall(template)
+    }
+    for key, then in (templates.get("values") or {}).items():
         now = now_values.get(key)
-        if now is None:
+        if key not in used or now is None:
             continue
-        kind = then.get("kind", now.kind) if isinstance(then, dict) else now.kind
-        old = then.get("value") if isinstance(then, dict) else then
+        kind, old = then
+        new = now.value
         if kind not in _NUMERIC_KINDS or now.kind not in _NUMERIC_KINDS:
             continue
-        new = now.value
         if not isinstance(old, int | float) or not isinstance(new, int | float):
             continue
         if old == 0:

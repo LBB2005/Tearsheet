@@ -170,9 +170,19 @@ def test_a_newer_prompt_dates_every_section_it_feeds():
     assert "skeptic" not in {p for ps in SECTION_PROMPTS.values() for p in ps}
 
 
-def test_a_method_code_change_alone_dates_nothing():
-    # The writing run's method_code_version is not part of what check() sees.
-    assert out_of_date(check(sources_for(), CURRENT, now=NOW, prompts=V1)) == []
+def test_a_method_code_change_alone_dates_nothing(database):
+    conn = database.conn
+    seed_report(
+        conn,
+        created_at=DAY1,
+        filings=["K1", "Q1", "E1", "P1"],
+        sections=FULL,
+        prompts=V1,
+        method_code_version=3,
+    )
+    sources = carry_sources(conn, CIK)
+    assert len(sources) == len(REPORT_ORDER)
+    assert out_of_date(check(sources, CURRENT, now=DAY1 + timedelta(days=1), prompts=V1)) == []
 
 
 def test_runs_without_prompt_versions_count_as_version_1():
@@ -193,7 +203,10 @@ def test_a_section_missing_from_the_sources_is_out_of_date():
 
 def test_numbers_move_past_10_percent_or_change_sign():
     def tmpl(old, kind="percent"):
-        return {"values": {"metric:x": {"kind": kind, "value": old}}}
+        return {
+            "sentences": {"s1": "Margin was {{metric:x}} last year."},
+            "values": {"metric:x": [kind, old], "metric:unused": ["percent", 1]},
+        }
 
     def now(new, kind="percent"):
         return {"metric:x": PlaceholderValue("metric:x", kind, new)}
@@ -208,6 +221,9 @@ def test_numbers_move_past_10_percent_or_change_sign():
     # Dates and text don't count; a placeholder gone from today's values doesn't either.
     assert not numbers_moved(tmpl("a", "text"), now("b", "text"))
     assert not numbers_moved(tmpl(100), {})
+    # A figure no sentence uses doesn't count, however far it moves.
+    unused = {"metric:unused": PlaceholderValue("metric:unused", "percent", 50)}
+    assert not numbers_moved(tmpl(100), unused)
     for kind in ("ratio", "price", "amount", "count"):
         assert numbers_moved(tmpl(100, kind), now(200, kind))
 
@@ -465,6 +481,9 @@ def test_a_confirmed_error_stops_its_section_being_carried(database):
     )
     src = carry_sources(conn, CIK)
     assert SectionKey.BUSINESS not in src  # not from the older version either
+    assert src.stopped == {SectionKey.BUSINESS}
+    status = check(src, CURRENT, now=DAY3, prompts=V1)[SectionKey.BUSINESS]
+    assert status.out_of_date and status.why == "An error was confirmed in it"
     assert SectionKey.RISKS in src and src[SectionKey.RISKS].report_id == "rep-b"
 
 
