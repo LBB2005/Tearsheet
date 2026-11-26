@@ -767,8 +767,11 @@ class Run:
         ended with no sentence. One the run never drafted because the AI steps stopped carries
         its old text as not_updated, so a section not rewritten yet never shows as updated. Any
         other (its checks removed every sentence, or it couldn't be written) carries it as
-        kept_old, dated the day of this version. With nothing to carry, a stopped one is still
-        not_updated; any other is left unwritten, as a full report leaves it."""
+        kept_old, dated the day of this version. News with nothing to be written from today
+        (no press release, no readable article) is the exception: it is today's News, with the
+        links this run's search found, as a full report shows it, because old news only gets
+        older. With nothing to carry, a stopped one is still not_updated; any other is left
+        unwritten, as a full report leaves it."""
         today = datetime.fromisoformat(created_at).date()
         for key in self.sections:
             if key not in self.writes or claims.get(key):
@@ -778,6 +781,8 @@ class Run:
                 self.fallbacks[key] = "not_updated"
                 if source is not None:
                     self.whys[key] = wording.NOT_UPDATED_YET.format(written=source.written_at)
+            elif key is SectionKey.NEWS and key in self.empty_sections:
+                continue
             elif source is not None:
                 self.fallbacks[key] = "kept_old"
                 self.whys[key] = wording.KEPT_OLD.format(today=today, written=source.written_at)

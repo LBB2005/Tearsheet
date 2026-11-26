@@ -1969,6 +1969,58 @@ def test_an_empty_rewrite_carries_the_old_text_labelled(database, tmp_path):
     assert complete == 1
 
 
+class LinksOnly(WithNews):
+    """News links to list, but no company press release and no trend peer's 10-K: today's News
+    and Trends have nothing to be written from."""
+
+
+def test_an_empty_news_rewrite_shows_todays_news(database, tmp_path):
+    conn = database.conn
+    base = run_base(database, tmp_path)
+    with conn:  # article reading off, its true default: News lists today's links, unread
+        conn.execute("DELETE FROM settings WHERE key = 'news_articles'")
+    ticked = frozenset({SectionKey.NEWS, SectionKey.TRENDS})
+    _, update, ai = run_update(database, tmp_path, data=LinksOnly(), ticked=ticked, fake=news_ai)
+    assert update.status == "done"
+    assert [r.task for r in ai.requests].count("link_search") == 1
+    assert drafted(ai) == set()  # neither had anything to draft from
+    # News is today's, as a full report on the same day shows it: no sentences, its own
+    # paragraph and the links this run's search found.
+    full = Run(
+        conn,
+        LinksOnly(),
+        _client(conn, FakeConnector(default=news_ai)),
+        load(),
+        mode="full",
+        now=RUN_AT,
+        out_dir=tmp_path / "full",
+    )
+    today = section(database, asyncio.run(full.run("T0")).report_id, "news")
+    news = section(database, update.report_id, "news")
+    assert news["sentences"] == [] and claim_count(database, update.report_id, "news") == 0
+    assert news["paragraphs"] == today["paragraphs"]
+    assert news["links"] == today["links"] and news["links"]
+    assert {link["note"] for link in news["links"]} == {"Not read"}
+    assert news["origin"] == {
+        "status": "rewritten",
+        "written_at": created_at(database, update.report_id),
+        "from_report_id": None,
+        "why": "21 days old",
+        "figures_as_of": None,
+    }
+    assert origin_rows(database, update.report_id)["news"]["status"] == "rewritten"
+    # Trends with no peer filing still carry the old text, labelled.
+    trends = section(database, update.report_id, "trends")
+    assert trends["sentences"] == section(database, base.report_id, "trends")["sentences"]
+    assert (trends["origin"]["status"], trends["origin"]["why"]) == (
+        "kept_old",
+        f"Couldn't be updated on {day_of(created_at(database, update.report_id))}; "
+        f"this is the {BASE_DAY} text.",
+    )
+    report = section(database, update.report_id, "report")
+    assert report["mode_note"].startswith("Updated version: 1 of 6 sections rewritten.")
+
+
 def test_a_stopped_update_never_shows_an_unwritten_section_as_updated(database, tmp_path):
     base = run_base(database, tmp_path)
     # A confirmed error stops the business being carried, so nothing can stand in for it.
