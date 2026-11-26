@@ -6,14 +6,21 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from collections import Counter
 from dataclasses import fields, replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from tearsheet import batch, config, goal1, report_marks
+from tearsheet import batch, config, goal1, report_marks, wording
 from tearsheet.ai.client import AIClient, CallRequest, ToolState
-from tearsheet.ai.schemas import DraftSentence, SectionDraft, SectionKey
+from tearsheet.ai.schemas import (
+    DraftSentence,
+    SectionDraft,
+    SectionKey,
+    SkepticFinding,
+    SkepticReport,
+)
 from tearsheet.methodology import load
 from tearsheet.pipeline import FULL_SECTIONS, Run, RunResult, typical_seconds
 from tearsheet.prompts import load_prompt
@@ -42,6 +49,7 @@ from tests.test_pipeline import (
     clean_ai,
     news_ai,
     release,
+    ten_k,
     ten_q,
 )
 from tests.test_pipeline import run_full as _run_full
@@ -821,6 +829,8 @@ class NewQuarter(Base):
         return [NEW_10Q if d.role == "10-Q" else d for d in docs]
 
 
+# When the refresh was confirmed: before the new 10-Q of 20 Nov.
+CONFIRMED = datetime(2026, 11, 15, tzinfo=UTC)
 NEW_PEER_FILED = date(2026, 11, 18)
 
 
@@ -866,10 +876,19 @@ def run_base(database, tmp_path, *, age_days=21, fake=clean_ai) -> RunResult:
 
 
 def run_update(
-    database, tmp_path, *, data=None, ticked=None, fake=clean_ai, log=False, ai=True
+    database,
+    tmp_path,
+    *,
+    data=None,
+    ticked=None,
+    fake=clean_ai,
+    log=False,
+    ai=True,
+    confirmed_at=None,
 ) -> tuple[Run, RunResult, Counting]:
     """An update of the company's newest report at RUN_AT, on `data` (Base by default), with a
-    counting connector (or with no AI tool at all)."""
+    counting connector (or with no AI tool at all). `confirmed_at` is when its refresh was
+    confirmed (None, as from the CLI: not known)."""
     conn = database.conn
     connector = Counting(default=fake)
     run = Run(
@@ -882,20 +901,34 @@ def run_update(
         out_dir=tmp_path / "update",
         log_predictions=log,
         backup_dir=tmp_path / "backups",
-        update=UpdatePlan(ticked),
+        update=UpdatePlan(ticked, confirmed_at),
     )
     return run, asyncio.run(run.run("T0")), connector
 
 
 def base_and_update(
-    database, tmp_path, *, data=None, ticked=None, age_days=21, fake=clean_ai, log=False
+    database,
+    tmp_path,
+    *,
+    data=None,
+    ticked=None,
+    age_days=21,
+    fake=clean_ai,
+    log=False,
+    confirmed_at=None,
 ) -> tuple[RunResult, RunResult, FakeConnector]:
     """A full base report, dated `age_days` before the update, then an update of it with a
     counting connector. The base is always Base data written by clean_ai, and never logged;
-    `data`, `ticked`, `fake` and `log` are the update's."""
+    `data`, `ticked`, `fake`, `log` and `confirmed_at` are the update's."""
     base = run_base(database, tmp_path, age_days=age_days)
     _, update, connector = run_update(
-        database, tmp_path, data=data, ticked=ticked, fake=fake, log=log
+        database,
+        tmp_path,
+        data=data,
+        ticked=ticked,
+        fake=fake,
+        log=log,
+        confirmed_at=confirmed_at,
     )
     return base, update, connector
 
@@ -964,7 +997,9 @@ def test_ticked_sections_are_exactly_what_is_rewritten(database, tmp_path):
 def test_out_of_date_sections_left_unticked_are_late(database, tmp_path):
     run_base(database, tmp_path)
     ticked = frozenset({SectionKey.BUSINESS, SectionKey.NEWS})  # the business is current
-    run, _, ai = run_update(database, tmp_path, data=NewQuarter(), ticked=ticked)
+    run, _, ai = run_update(
+        database, tmp_path, data=NewQuarter(), ticked=ticked, confirmed_at=CONFIRMED
+    )
     assert run.writes == ticked
     assert run.late == {SectionKey.RISKS, SectionKey.RESULTS, SectionKey.WATCH}
     assert {r.task_section for r in ai.requests if r.task == "narrate"} == {"business", "news"}
@@ -1036,6 +1071,7 @@ def test_an_update_records_its_base_and_where_each_section_comes_from(
         "base_report_id": base.report_id,
         "ticked": stored,
         "sources": {k.value: base.report_id for k in REPORT_ORDER},
+        "confirmed_at": None,
     }
     updates = conn.execute(
         "SELECT updates_report_id FROM runs WHERE run_id = ?", (update.run_id,)
@@ -1301,7 +1337,8 @@ def test_risks_and_watch_keep_todays_code_lines(database, tmp_path):
     assert news["links"] == [
         {"title": "Old coverage", "url": "https://example.com/a", "publisher": "Ex"}
     ]
-    assert news["origin"]["status"] == "late"  # 21 days old, but not ticked
+    # 21 days old and not ticked: out of date before the confirm, so carried, not late.
+    assert news["origin"]["status"] == "carried"
 
 
 def test_an_open_flag_follows_its_sentence(database, tmp_path):
@@ -1460,11 +1497,345 @@ def test_a_confirmed_error_is_not_carried_even_when_left_unticked(database, tmp_
     business = section(database, update.report_id, "business")
     assert business["sentences"] == []  # no version has it without the error
     assert business["origin"] == {
-        "status": "late",
+        "status": "not_updated",
         "written_at": None,
         "from_report_id": None,
         "why": "An error was confirmed in it",
         "figures_as_of": None,
     }
     assert claim_count(database, update.report_id, "business") == 0
-    assert origin_rows(database, update.report_id)["business"]["status"] == "late"
+    assert origin_rows(database, update.report_id)["business"]["status"] == "not_updated"
+
+
+# --- Rating changes, the numbers check and late findings ---------------------------------------
+
+
+def rated_before(database, base: RunResult, rating: str) -> None:
+    """Make the base read as rated `rating` (its run's `rate` step), so its sections were
+    checked against that rating, not the one the update gives."""
+    conn = database.conn
+    row = conn.execute(
+        "SELECT json FROM step_outputs WHERE run_id = ? AND step = 'rate'", (base.run_id,)
+    ).fetchone()
+    with conn:
+        conn.execute(
+            "UPDATE step_outputs SET json = ? WHERE run_id = ? AND step = 'rate'",
+            (json.dumps({**json.loads(row[0]), "rating": rating}), base.run_id),
+        )
+
+
+def figures_were(database, base: RunResult, key: str, name: str, value: float) -> None:
+    """Make the base's saved templates say the section quoted `value` for `name`."""
+    conn = database.conn
+    saved = templates_of(database, base.run_id)
+    saved[key]["values"][name][1] = value
+    with conn:
+        conn.execute(
+            "UPDATE step_outputs SET json = ? WHERE run_id = ? AND step = 'templates'",
+            (json.dumps(saved), base.run_id),
+        )
+
+
+def marking(*sections: str, mark: str = "tone", fake=clean_ai):
+    """`fake`, with a skeptic that marks the first sentence of each check of `sections`."""
+
+    def ai(request):
+        section = Asked.of(request).task_section if request.task == "skeptic" else None
+        if section not in sections:
+            return fake(request)
+        first = next(
+            line.split(":", 1)[0].strip("- ")
+            for line in request.instructions.splitlines()
+            if line.startswith(f"- {section}.")
+        )
+        finding = SkepticFinding(
+            sentence_id=first, mark=mark, problem_type="tone", explanation="reads like a Buy"
+        )
+        return answer(SkepticReport(findings=[finding]), model_id="fake-large")
+
+    return ai
+
+
+def checks(ai) -> Counter:
+    return Counter(r.task_section for r in ai.requests if r.task == "skeptic")
+
+
+def drafted(ai) -> set[str]:
+    return {r.task_section for r in ai.requests if r.task == "narrate"}
+
+
+def test_the_late_label_reads_as_the_spec_says():
+    assert (
+        wording.LATE_FILING.format(label="10-Q", filed=date(2026, 11, 27))
+        == "A new 10-Q came out on 27 Nov, after this refresh was confirmed"
+    )
+
+
+@pytest.mark.parametrize(
+    ("ticked", "carried"),
+    [
+        (None, {"business", "trends"}),
+        # Out of date at the confirm but left unticked: carried, so checked too.
+        (frozenset({SectionKey.NEWS}), {"business", "risks", "results", "trends", "watch"}),
+    ],
+)
+def test_a_rating_change_checks_each_carried_section_once(database, tmp_path, ticked, carried):
+    base = run_base(database, tmp_path)
+    rated_before(database, base, "Buy")
+    run, update, ai = run_update(database, tmp_path, data=NewQuarter(), ticked=ticked)
+    assert update.rating == "Sell"
+    assert not carried & drafted(ai)
+    assert checks(ai) == Counter(carried | drafted(ai))  # one each
+    rows = origin_rows(database, update.report_id)
+    for key in carried:
+        assert rows[key]["status"] == "carried"
+        assert rows[key]["checked_rating"] == "Sell"  # checked against today's rating
+        assert (
+            section(database, update.report_id, key)["sentences"]
+            == section(database, base.report_id, key)["sentences"]
+        )
+    # The check is the carried text, its cited paragraphs, today's rating and its saved reads.
+    [business] = [r for r in ai.requests if r.task == "skeptic" and r.task_section == "business"]
+    sentences = section(database, base.report_id, "business")["sentences"]
+    cited = list(dict.fromkeys(c["id"] for s in sentences for c in s["citations"]))
+    assert [s.id for s in business.sources] == cited
+    for s in sentences:
+        assert f"- {s['id']}: {s['text']} (cites:" in business.instructions
+    assert "The rating, score and range from code: rating Sell;" in business.instructions
+    assert "Evidence items given to the writer:\n- [driver] Demand for widgets grew." in (
+        business.instructions
+    )
+    assert [r for r in ai.requests if r.task == "extract" and r.section == "Item 1"] == []
+
+
+@pytest.mark.parametrize("mark", ["tone", "unsupported"])
+@pytest.mark.parametrize("ticked", [None, frozenset({SectionKey.NEWS})])
+def test_a_flagged_carried_section_is_rewritten(database, tmp_path, ticked, mark):
+    base = run_base(database, tmp_path)
+    rated_before(database, base, "Buy")
+    run, update, ai = run_update(
+        database, tmp_path, data=NewQuarter(), ticked=ticked, fake=marking("business", mark=mark)
+    )
+    assert SectionKey.BUSINESS in run.writes
+    assert "business" in drafted(ai)  # its reads (saved from the base) gave it evidence
+    assert checks(ai)["business"] == 2  # as carried, then as rewritten
+    business = section(database, update.report_id, "business")
+    assert business["origin"]["status"] == "rewritten"
+    assert business["origin"]["why"] == "Checked again against the new rating"
+    rows = origin_rows(database, update.report_id)
+    assert rows["business"]["why"] == "Checked again against the new rating"
+    assert rows["business"]["checked_rating"] == "Sell"
+    # The trends passed their check: carried, and now checked against Sell.
+    assert (rows["trends"]["status"], rows["trends"]["checked_rating"]) == ("carried", "Sell")
+
+
+def test_no_rating_change_means_no_check(database, tmp_path):
+    # Any check of the business or the trends would flag them.
+    base, update, ai = base_and_update(
+        database, tmp_path, data=NewQuarter(), fake=marking("business", "trends")
+    )
+    assert update.rating == base.rating
+    assert set(checks(ai)) == drafted(ai) == {"risks", "results", "news", "watch"}
+    rows = origin_rows(database, update.report_id)
+    for key in ("business", "trends"):
+        assert (rows[key]["status"], rows[key]["checked_rating"]) == ("carried", base.rating)
+
+
+def test_a_check_that_fails_leaves_the_section_checked_against_its_old_rating(database, tmp_path):
+    def broken(request):
+        if request.task == "skeptic" and Asked.of(request).task_section == "business":
+            return answer("not an answer", model_id="fake-large")
+        return clean_ai(request)
+
+    base = run_base(database, tmp_path)
+    rated_before(database, base, "Buy")
+    run, update, ai = run_update(database, tmp_path, ticked=frozenset(), fake=broken)
+    assert run.writes == frozenset()
+    rows = origin_rows(database, update.report_id)
+    assert (rows["business"]["status"], rows["business"]["checked_rating"]) == ("carried", "Buy")
+    assert (rows["trends"]["status"], rows["trends"]["checked_rating"]) == ("carried", "Sell")
+
+
+def test_a_check_without_saved_reads_has_no_evidence_and_reads_nothing(database, tmp_path):
+    base = run_base(database, tmp_path)
+    rated_before(database, base, "Buy")
+    with database.conn:
+        database.conn.execute("DELETE FROM evidence_cache")
+    _, _, ai = run_update(database, tmp_path, ticked=frozenset())
+    assert set(checks(ai)) == {k.value for k in REPORT_ORDER}
+    [business] = [r for r in ai.requests if r.task == "skeptic" and r.task_section == "business"]
+    assert "Evidence items given to the writer:\n- none" in business.instructions
+    assert [r.task for r in ai.requests] == ["skeptic"] * len(REPORT_ORDER)
+
+
+def test_a_news_section_the_check_sends_to_a_rewrite_gets_its_link_search(database, tmp_path):
+    base = run_base(database, tmp_path, age_days=1)  # the news is current: no early search
+    rated_before(database, base, "Buy")
+    run, update, ai = run_update(
+        database, tmp_path, data=Articles(), fake=marking("news", fake=news_ai)
+    )
+    assert run.writes == {SectionKey.NEWS}
+    assert [r.task for r in ai.requests].count("link_search") == 1
+    assert len(run.articles) == 2
+    assert drafted(ai) == {"news"}
+    assert section(database, update.report_id, "news")["origin"]["status"] == "rewritten"
+
+
+@pytest.mark.parametrize(("budget", "cut"), [(16, True), (17, False)])
+def test_the_call_budget_counts_the_sections_the_check_sends_to_a_rewrite(
+    database, tmp_path, monkeypatch, budget, cut
+):
+    base = run_base(database, tmp_path)
+    rated_before(database, base, "Buy")
+    # The projection: the link search, 5 checks of carried sections, News's and the business's
+    # drafts and checks (every read is saved), 3 allowlisted articles and room for 2 rewrites
+    # with their re-checks: 1 + 5 + 4 + 3 + 4 = 17.
+    monkeypatch.setattr(config, "CALL_BUDGET", budget)
+    run, _, _ = run_update(
+        database,
+        tmp_path,
+        data=Articles(),
+        ticked=frozenset({SectionKey.NEWS}),
+        fake=marking("business", fake=news_ai),
+    )
+    assert run.writes == {SectionKey.NEWS, SectionKey.BUSINESS}
+    assert run.rewrites_cut is cut
+
+
+@pytest.mark.parametrize(("moved", "rewritten"), [(1.2, True), (1.05, False)])
+def test_moved_numbers_rewrite_a_section_carried_from_a_new_version(
+    database, tmp_path, moved, rewritten
+):
+    base = run_base(database, tmp_path, age_days=1)  # nothing else is out of date
+    _, margin = templates_of(database, base.run_id)["business"]["values"]["metric:operating_margin"]
+    figures_were(database, base, "business", "metric:operating_margin", margin / moved)
+    run, update, ai = run_update(database, tmp_path)
+    business = section(database, update.report_id, "business")["origin"]
+    if rewritten:
+        assert run.writes == {SectionKey.BUSINESS}
+        assert drafted(ai) == {"business"}
+        assert (business["status"], business["why"]) == (
+            "rewritten",
+            "Its figures moved more than 10%",
+        )
+    else:
+        assert run.writes == frozenset() and ai.requests == []
+        assert (business["status"], business["why"]) == ("carried", "No new 10-K")
+
+
+def test_moved_numbers_in_a_ticked_refresh_label_the_section_late(database, tmp_path):
+    base = run_base(database, tmp_path, age_days=1)
+    _, margin = templates_of(database, base.run_id)["business"]["values"]["metric:operating_margin"]
+    figures_were(database, base, "business", "metric:operating_margin", -margin)  # sign change
+    run, update, ai = run_update(database, tmp_path, ticked=frozenset())
+    assert ai.requests == []
+    assert run.late == {SectionKey.BUSINESS}
+    origin = section(database, update.report_id, "business")["origin"]
+    assert origin == {
+        "status": "late",
+        "written_at": created_at(database, base.report_id),
+        "from_report_id": base.report_id,
+        "why": "Its figures moved more than 10%",
+        "figures_as_of": (RUN_AT - timedelta(days=1)).date().isoformat(),
+    }
+    row = origin_rows(database, update.report_id)["business"]
+    assert (row["status"], row["why"]) == ("late", "Its figures moved more than 10%")
+
+
+def test_an_unticked_late_filing_is_labelled_and_costs_nothing(database, tmp_path):
+    _, update, ai = base_and_update(
+        database,
+        tmp_path,
+        data=NewQuarter(),
+        ticked=frozenset({SectionKey.NEWS}),
+        confirmed_at=CONFIRMED,
+    )
+    o = section(database, update.report_id, "results")["origin"]
+    late = "A new 10-Q came out on 20 Nov, after this refresh was confirmed"
+    assert o["status"] == "late" and o["why"] == late
+    rows = origin_rows(database, update.report_id)
+    assert {k: (r["status"], r["why"]) for k, r in rows.items() if r["status"] == "late"} == {
+        key: ("late", late) for key in ("risks", "results", "watch")
+    }
+    assert drafted(ai) == {"news"}
+    assert not any(r.accession == NEW_10Q.accession for r in ai.requests)
+    stored = database.conn.execute(
+        "SELECT json FROM step_outputs WHERE run_id = ? AND step = 'update'", (update.run_id,)
+    ).fetchone()[0]
+    assert json.loads(stored)["confirmed_at"] == CONFIRMED.isoformat()
+
+
+def test_a_section_out_of_date_at_the_confirm_and_left_unticked_is_carried_with_its_own_why(
+    database, tmp_path
+):
+    run_base(database, tmp_path)
+    run, update, _ = run_update(
+        database,
+        tmp_path,
+        data=NewQuarter(),
+        ticked=frozenset({SectionKey.NEWS}),
+        confirmed_at=datetime(2026, 11, 23, 15, tzinfo=UTC),  # after the 10-Q of 20 Nov
+    )
+    assert run.late == frozenset()
+    for key in ("risks", "results", "watch"):
+        origin = section(database, update.report_id, key)["origin"]
+        assert (origin["status"], origin["why"]) == ("carried", "New 10-Q on 20 Nov")
+        row = origin_rows(database, update.report_id)[key]
+        assert (row["status"], row["why"]) == ("carried", "New 10-Q on 20 Nov")
+
+
+@pytest.mark.parametrize(
+    ("confirmed_at", "late"),
+    [
+        (datetime(2026, 11, 20, 3, tzinfo=UTC), True),  # 19 Nov in New York
+        (datetime(2026, 11, 21, 2, tzinfo=UTC), False),  # 20 Nov in New York: the 10-Q's day
+        (None, False),  # not known (the CLI): nothing is late by its filing
+    ],
+)
+def test_a_filing_is_late_when_it_came_out_after_the_confirms_new_york_day(
+    database, tmp_path, confirmed_at, late
+):
+    run_base(database, tmp_path)
+    run, _, _ = run_update(
+        database,
+        tmp_path,
+        data=NewQuarter(),
+        ticked=frozenset({SectionKey.NEWS}),
+        confirmed_at=confirmed_at,
+    )
+    assert run.late == (
+        {SectionKey.RISKS, SectionKey.RESULTS, SectionKey.WATCH} if late else frozenset()
+    )
+
+
+NEW_10K = Doc(
+    "10-K",
+    "10-K",
+    "0001-26-000005",
+    "https://www.sec.gov/k2.htm",
+    "https://www.sec.gov/k2-index.htm",
+    date(2026, 11, 22),
+    ten_k(),
+)
+
+
+class NewYear(NewQuarter):
+    """The new quarter's data, with a newer 10-K too (filed 22 Nov 2026)."""
+
+    async def filing_documents(self, cik, *, today):
+        docs = await super().filing_documents(cik, today=today)
+        return [NEW_10K if d.role == "10-K" else d for d in docs]
+
+
+def test_the_newest_late_filing_names_the_why(database, tmp_path):
+    _, update, _ = base_and_update(
+        database,
+        tmp_path,
+        data=NewYear(),
+        ticked=frozenset({SectionKey.NEWS}),
+        confirmed_at=CONFIRMED,
+    )
+    rows = origin_rows(database, update.report_id)
+    late = "A new 10-K came out on 22 Nov, after this refresh was confirmed"
+    for key in ("business", "risks", "results", "trends", "watch"):
+        assert (rows[key]["status"], rows[key]["why"]) == ("late", late)

@@ -40,9 +40,9 @@ from tearsheet.data import sec as sec_data
 from tearsheet.data.analyst import consensus
 from tearsheet.data.articles import Allowlist, Skipped
 from tearsheet.data.prices import SPY_CIK, PriceStore, last_completed_session
-from tearsheet.extract import Extracted, extract_section, planned_calls
+from tearsheet.extract import Extracted, extract_section, planned_calls, saved_items
 from tearsheet.flags import insider_buying_note, red_flags
-from tearsheet.http import HTTPFailure, SECBlocked
+from tearsheet.http import EASTERN, HTTPFailure, SECBlocked
 from tearsheet.methodology import Methodology
 from tearsheet.metrics import Metric, compute_metrics, inputs_from, tax_rate
 from tearsheet.narrate import Draft, narrate_section
@@ -69,7 +69,9 @@ from tearsheet.section_refresh import (
     carry_sources,
     check,
     newest_version,
+    numbers_moved,
     open_flags,
+    role_label,
 )
 from tearsheet.sources import DataSource, Doc
 from tearsheet.text.compare import change_score
@@ -448,8 +450,16 @@ class Run:
         self.carry: dict[SectionKey, CarrySource] = {}
         self.statuses: dict[SectionKey, Status] = {}
         self.writes: frozenset[SectionKey] = frozenset(self.sections)
-        # Ticked sections only: those out of date but not ticked, carried with a label saying so.
+        # Ticked sections only: those found out of date after the refresh was confirmed (a
+        # filing out since, or figures that moved) but not ticked, carried with a label.
         self.late: frozenset[SectionKey] = frozenset()
+        # The why that replaces a section's Status why: found late, or sent to a rewrite by its
+        # figures or its check against the new rating (`_recheck_carried`).
+        self.whys: dict[SectionKey, str] = {}
+        # Carried sections checked again against today's rating, and passed; and the calls
+        # those checks made, for the call budget's projection.
+        self.rechecked: set[SectionKey] = set()
+        self._recheck_calls = 0
         # Where each AI section of an update comes from, as saved (its `origin` object).
         self.origins: dict[SectionKey, dict[str, Any]] = {}
 
@@ -488,15 +498,17 @@ class Run:
 
     def _choose_sources(self) -> None:
         """An update's first choices, right after step 1: the version it updates and the
-        version each AI section is carried from, saved as the `update` step output. News's
-        status needs no filing, so it is known now, before the link search would start."""
+        version each AI section is carried from, saved as the `update` step output with the plan
+        (its ticks and when it was confirmed), so a resume can rebuild it. News's status needs
+        no filing, so it is known now, before the link search would start."""
         self.carry = carry_sources(self.conn, self.cik)
         self.update_of = newest_version(self.conn, self.cik)
-        ticked = self.update.ticked
+        ticked, confirmed = self.update.ticked, self.update.confirmed_at
         output = {
             "base_report_id": self.update_of,
             "ticked": None if ticked is None else [k.value for k in FULL_SECTIONS if k in ticked],
             "sources": {k.value: source.report_id for k, source in self.carry.items()},
+            "confirmed_at": None if confirmed is None else confirmed.isoformat(),
         }
         with self.conn:
             self.conn.execute(
@@ -514,8 +526,11 @@ class Run:
     def _decide_writes(self, docs: list[Doc] | None) -> None:
         """Which AI sections the update rewrites, from today's documents as fetched (`docs`;
         None before the fetch, when only News's status is known). Whatever is out of date, or
-        exactly the ticked sections; then a section out of date but not ticked is late. It
-        needs no AI tool, so a run without one still knows each section's status."""
+        exactly the ticked sections; then a carried section left unticked is late when one of
+        its new filings came out after the refresh was confirmed (`_late_filing`). One that was
+        already out of date at the confirm is carried as it is. It needs no AI tool, so a run
+        without one still knows each section's status. The figures and the rating are checked
+        in step 9 (`_recheck_carried`)."""
         current = {
             d.role: SourceDoc(d.accession, d.filed)
             for d in docs or []
@@ -530,7 +545,132 @@ class Run:
             self.writes = out
         else:
             self.writes = frozenset(self.update.ticked)
-            self.late = out - self.writes
+            self.whys = {}
+            for key in self.sections:
+                if key not in out or key in self.writes or key not in self.carry:
+                    continue
+                why = self._late_filing(statuses[key], current)
+                if why is not None:
+                    self.whys[key] = why
+            self.late = frozenset(self.whys)
+
+    def _late_filing(self, status: Status, current: dict[str, SourceDoc]) -> str | None:
+        """Why a section left unticked is late: the newest of its new filings that came out
+        after the day the refresh was confirmed, in New York (SEC's filing dates are New York
+        days). None when there is none, or when the confirm's time isn't known."""
+        confirmed = self.update.confirmed_at
+        if confirmed is None:
+            return None
+        day = (confirmed if confirmed.tzinfo else confirmed.replace(tzinfo=UTC)).astimezone(EASTERN)
+        found = sorted(
+            (current[role].filed, role)
+            for role in status.new_docs
+            if role in current and current[role].filed > day.date()
+        )
+        if not found:
+            return None
+        filed, role = found[-1]
+        return wording.LATE_FILING.format(label=role_label(role), filed=filed)
+
+    async def _recheck_carried(self, rating: Rating) -> None:
+        """Step 9's start, in an update: the carried sections are checked again, now that
+        today's figures and rating are known.
+
+        1. Numbers. A section carried from a version that saved its templates, with a figure
+           that would now read more than 10% different or on the other side of zero
+           (`numbers_moved`), is rewritten; in a ticked refresh it is carried as late instead.
+        2. Rating. When today's rating differs from the one a carried section was checked
+           against, the skeptic checks it once against today's. One it flags (a sentence
+           removed or noted) is rewritten, in either mode (the confirm's "up to M"); one it
+           passes is carried as checked against today's rating.
+
+        It runs before step 9's link search and call budget projection, so a rewrite it adds
+        is searched for and counted there, and step 10 starts the reads that rewrite needs."""
+        if self.update is None:
+            return
+        writes, late = set(self.writes), set(self.late)
+        values = self.placeholders(self.rated[1], rating)
+        for key in self.sections:
+            source = self.carry.get(key)
+            if key in writes or source is None:
+                continue
+            if numbers_moved(source.templates, self._section_placeholders(key, values)):
+                self.whys.setdefault(key, wording.FIGURES_MOVED)  # a late filing's why stays
+                (writes if self.update.ticked is None else late).add(key)
+        keys = [
+            key
+            for key in self.sections
+            if key not in writes
+            and key in self.carry
+            and self.carry[key].checked_rating != rating.rating
+        ]
+        if keys and self.ai is not None:
+            self._recheck_calls = len(keys)
+            outcomes = await self._parallel(
+                [lambda key=key: self._check_carried(key) for key in keys]
+            )
+            for key, flagged in zip(keys, outcomes, strict=True):
+                if flagged:
+                    writes.add(key)
+                    self.whys[key] = wording.RECHECKED
+                elif flagged is False:
+                    self.rechecked.add(key)
+        self.writes = frozenset(writes)
+        self.late = frozenset(late - writes)
+
+    async def _check_carried(self, key: SectionKey) -> bool | None:
+        """One carried section's check against today's rating: its sentences as carried, the
+        paragraphs they cite and the evidence its sources' saved reads hold. True when the
+        skeptic flags a sentence, False when it passes them all, None when no check was made
+        (the call failed, or the AI steps had stopped)."""
+        source = self.carry[key]
+        stances = {c["sentence_id"]: c["stance"] for c in source.claims}
+        templates = (source.templates or {}).get("sentences") or {}
+        claims = []
+        for sentence in source.section["sentences"]:
+            filled = sentence.get("text") or ""
+            claims.append(
+                Claim(
+                    sentence["id"],
+                    key.value,
+                    templates.get(sentence["id"], filled),
+                    [c["id"] for c in sentence.get("citations") or []],
+                    stances.get(sentence["id"], "neutral"),
+                    filled=filled,
+                )
+            )
+        cited = list(dict.fromkeys(pid for c in claims for pid in c.citations))
+        rows = (
+            self.conn.execute(
+                "SELECT id, source_id, section, ordinal, text, marked FROM paragraphs"
+                f" WHERE id IN ({','.join('?' * len(cited))})",
+                cited,
+            ).fetchall()
+            if cited
+            else []
+        )
+        by_id = {r[0]: Paragraph(r[0], r[1], r[2], r[3], r[4], bool(r[5])) for r in rows}
+        # `_skeptic` records who checked a section only when its check was made.
+        self.checked_by.pop(key.value, None)
+        marks = await self._skeptic(key, claims, by_id, evidence=self._saved_evidence(key))
+        if key.value not in self.checked_by:
+            return None
+        result = decide(claims, skeptic=marks, rewrites_allowed=False)
+        return bool(result.removed) or any(c.note for c in result.kept)
+
+    def _saved_evidence(self, key: SectionKey) -> list[EvidenceItem]:
+        """A carried section's evidence from saved reads, as step 10 gives it: from each of
+        today's filing sections that feeds it, when the version that wrote it used that
+        filing. A read not saved adds nothing; nothing is read."""
+        filings = self.carry[key].filings
+        items: list[EvidenceItem] = []
+        for role, item_key, _, feeds in [*self.sources, *self.trend_sources, *self.press_sources]:
+            doc = self.docs_by_role.get(role)
+            if key not in feeds or doc is None or doc.accession not in filings:
+                continue
+            saved = saved_items(self.ai, self.conn, source_id=doc.accession, section=item_key)
+            items += self._fed(key, role, saved or [])
+        return items
 
     def _carries(self, section: SectionKey) -> bool:
         """Whether this update copies the section from an earlier version, not writing it."""
@@ -539,9 +679,10 @@ class Run:
     def _origin(self, key: SectionKey, created_at: str | None = None) -> dict[str, Any]:
         """Where an update's AI section comes from: rewritten now (at `created_at`, the new
         version's time), or carried with the date its text was first written. `figures_as_of`
-        is that date when a carried sentence quotes a figure (it has a digit)."""
+        is that date when a carried sentence quotes a figure (it has a digit). A section no
+        version can give (a confirmed error, or never written) and not late isn't updated."""
         status = self.statuses.get(key)
-        why = status.why if status is not None else ""
+        why = self.whys.get(key) or (status.why if status is not None else "")
         if key in self.writes:
             return {
                 "status": "rewritten",
@@ -551,9 +692,9 @@ class Run:
                 "figures_as_of": None,
             }
         source = self.carry.get(key)
-        if source is None:  # out of date, not ticked, and no version wrote it: nothing to show
+        if source is None:  # not ticked, and no version can give it: nothing to show
             return {
-                "status": "late",
+                "status": "late" if key in self.late else "not_updated",
                 "written_at": None,
                 "from_report_id": None,
                 "why": why,
@@ -586,7 +727,8 @@ class Run:
         created_at = self.conn.execute(
             "SELECT created_at FROM reports WHERE report_id = ?", (report_id,)
         ).fetchone()[0]
-        rating = self.rated[0].rating  # what a section written now was checked against
+        # What a section written now, or carried and checked again now, was checked against.
+        rating = self.rated[0].rating
         claims, origins = [], []
         for key, origin in self.origins.items():
             source = self.carry.get(key) if self._carries(key) else None
@@ -611,7 +753,7 @@ class Run:
                     origin["status"],
                     source.written_at.isoformat() if source else created_at,
                     source.written_report_id if source else report_id,
-                    source.checked_rating if source else rating,
+                    source.checked_rating if source and key not in self.rechecked else rating,
                     origin["why"],
                 )
             )
@@ -917,6 +1059,7 @@ class Run:
             self._save_valuation_inputs(rng)
             step = "news"
             self._step(step)
+            await self._recheck_carried(rating)
             news_paragraphs = await self.news(resolved, paragraphs)
             paragraphs.update(news_paragraphs)
             if self.press_sources:
@@ -1986,13 +2129,17 @@ class Run:
             if result is None:
                 continue
             for feed in feeds:
-                items = result.items
-                if feed == SectionKey.WATCH:
-                    items = [i for i in items if i.type in ("risk", "event")]
-                if feed == SectionKey.TRENDS and role == "10-K":
-                    items = [i for i in items if i.type == "trend"]
-                evidence[feed] += items
+                evidence[feed] += self._fed(feed, role, result.items)
         return evidence
+
+    @staticmethod
+    def _fed(feed: SectionKey, role: str, items: list[EvidenceItem]) -> list[EvidenceItem]:
+        """The items of a read of a `role` document that reach the section `feed`."""
+        if feed == SectionKey.WATCH:
+            return [i for i in items if i.type in ("risk", "event")]
+        if feed == SectionKey.TRENDS and role == "10-K":
+            return [i for i in items if i.type == "trend"]
+        return items
 
     def _read_early(self, docs: list[Doc]) -> None:
         """Parse these documents now and start step 10's reads of their sections, so the
@@ -2167,7 +2314,9 @@ class Run:
             self.notes.append("These inputs can't fetch articles, so section 7 has no news.")
             return out
         allowlist = Allowlist(self.method.allowlist_sites())
-        task = self._link_search  # `_stop_link_search` (at the end of the run) tidies it up
+        # `_stop_link_search` (at the end of the run) tidies it up. With none started after
+        # step 1 (an update that sent News to a rewrite only at this step's start), it starts now.
+        task = self._link_search
         found = await self._ai_call(
             "link search",
             self._answer_of(task) if task is not None else self._search_links(resolved, allowlist),
@@ -2186,11 +2335,12 @@ class Run:
             )
             self.empty_sections.add(SectionKey.NEWS)
             return out
-        # The call budget (Technical Plan §3). The projection: this link search, every filing
-        # read still to make, the articles, and for every section the run writes its draft,
-        # its check and room for one rewrite with its re-check. Over the budget, fewer
-        # articles are read, down to 5; still over, no section is rewritten.
-        fixed = 1 + self._planned_reads(paragraphs) + 2 * len(self.writes)
+        # The call budget (Technical Plan §3). The projection: this link search, an update's
+        # checks of its carried sections, every filing read still to make, the articles, and
+        # for every section the run writes (with any its checks added) its draft, its check
+        # and room for one rewrite with its re-check. Over the budget, fewer articles are
+        # read, down to 5; still over, no section is rewritten.
+        fixed = 1 + self._recheck_calls + self._planned_reads(paragraphs) + 2 * len(self.writes)
         rewrites = 2 * len(self.writes)
         cap = min(ARTICLE_CAP, max(ARTICLE_FLOOR, config.CALL_BUDGET - fixed - rewrites))
         links = found.kept[:cap]
@@ -2368,11 +2518,19 @@ class Run:
         return claims
 
     async def _skeptic(
-        self, section: SectionKey, claims: list[Claim], by_id
+        self,
+        section: SectionKey,
+        claims: list[Claim],
+        by_id,
+        *,
+        evidence: list[EvidenceItem] | None = None,
     ) -> dict[str, tuple[str, str]]:
         """The skeptic runs on the other AI tool when both are connected. If that call fails,
-        it falls back to a fresh session of the same tool, and the report says so."""
+        it falls back to a fresh session of the same tool, and the report says so. The
+        evidence is step 10's for the section unless given (a carried section's check, which
+        runs before step 10)."""
         passing = [c for c in claims if not c.guard_reasons and not c.citation_reason]
+        given = self.evidence.get(section, []) if evidence is None else evidence
 
         def check(client: AIClient):
             return skeptic_section(
@@ -2380,7 +2538,7 @@ class Run:
                 section=section.value,
                 claims=passing,
                 paragraphs=by_id,
-                evidence=self.evidence.get(section, []),
+                evidence=given,
                 rating_summary=self.rating_summary,
             )
 

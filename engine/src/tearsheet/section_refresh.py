@@ -86,6 +86,9 @@ class SourceDoc:
 @dataclass(frozen=True)
 class UpdatePlan:
     ticked: frozenset[SectionKey] | None = None  # None: whatever is out of date at its turn
+    # When the refresh was confirmed. A section left unticked is late only when a filing of its
+    # came out after this day, or its figures moved. None (the CLI): nothing is late by filing.
+    confirmed_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -330,7 +333,8 @@ def _new_docs(
     return new
 
 
-def _label(role: str) -> str:
+def role_label(role: str) -> str:
+    """A filing role as a section's why names it ("10-Q", "earnings release", "peer 10-K")."""
     return _LABELS["peer" if role.startswith("peer") else role]
 
 
@@ -382,7 +386,7 @@ def check(
             out, why = age > timedelta(days=NEWS_DAYS), f"{days} days old"
         elif new:
             out = True
-            why = "; ".join(f"New {_label(role)} on {doc.filed:%-d %b}" for role, doc in new)
+            why = "; ".join(f"New {role_label(role)} on {doc.filed:%-d %b}" for role, doc in new)
         elif key is SectionKey.TRENDS and age > timedelta(days=TRENDS_DAYS):
             out, why = True, f"{days} days old"
         else:

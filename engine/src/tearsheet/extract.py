@@ -194,6 +194,17 @@ def planned_calls(
     return len(chunk_paragraphs(paragraphs, MAX_SECTION_CHARS))
 
 
+def saved_items(
+    ai: AIClient, conn: sqlite3.Connection, *, source_id: str, section: str
+) -> list[EvidenceItem] | None:
+    """The evidence items a usable saved answer for this source holds, without reading it;
+    None when none is saved (an updated version's check of a carried section, pipeline.py)."""
+    prompt = load_prompt("extract")
+    key = cache_key(source_id, section, PARSER_VERSION, prompt.version, ai.model_for("extract"))
+    saved = _usable(_load(conn, key))
+    return None if saved is None else [EvidenceItem(**i) for i in saved["items"]]
+
+
 def _unknown_ids(answer: EvidenceList, by_id: dict[str, Paragraph]) -> list[str]:
     """The cited IDs that aren't in the source, in the answer's order, each once."""
     cited = [p for item in answer.items for p in item.paragraph_ids]

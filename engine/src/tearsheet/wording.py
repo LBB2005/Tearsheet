@@ -21,3 +21,10 @@ UPDATED_NOTE = "Updated version: {rewritten} of {sections} sections rewritten. "
 UPDATED_FROM = (
     "Updated from the report of {day}; the other sections are carried over with their dates."
 )
+
+# Why an updated version's section says what it does (its `origin`): a section left unticked
+# that a filing out after the refresh was confirmed dates; a carried section whose figures moved
+# (section_refresh.NUMBER_MOVE); one rewritten because its check against the new rating flagged it.
+LATE_FILING = "A new {label} came out on {filed:%-d %b}, after this refresh was confirmed"
+FIGURES_MOVED = "Its figures moved more than 10%"
+RECHECKED = "Checked again against the new rating"
