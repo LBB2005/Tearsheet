@@ -19,6 +19,7 @@ from tearsheet.data import sec as sec_data
 from tearsheet.data.membership import Refreshed, load_bundled
 from tearsheet.data.prices import FIRST_FILL_MONTHS, SPY_CIK, SPY_FILL_YEARS, PriceStore
 from tearsheet.resolve import sec_ticker_map, ticker_for
+from tearsheet.section_refresh import SourceDoc
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,14 @@ class DataSource(Protocol):
     async def submissions(self, cik: int) -> dict[str, Any]: ...
     async def company_facts(self, cik: int) -> dict[str, Any]: ...
     async def filing_documents(self, cik: int, *, today: date) -> list[Doc]: ...
+    async def current_sources(
+        self,
+        cik: int,
+        *,
+        today: date,
+        trend_peers: list[int],
+        predecessors: dict[int, tuple[int, ...]] | None = None,
+    ) -> dict[str, SourceDoc]: ...
     async def fill_prices(
         self, store: PriceStore, members: dict[int, str], *, end: date
     ) -> None: ...
@@ -88,6 +97,47 @@ def _release_filings(
         for _, f in sec_data.press_release_filings(filings, today, exclude=earnings)
     ]
     return out
+
+
+async def _current_sources(
+    filings_of,
+    cik: int,
+    *,
+    today: date,
+    trend_peers: list[int],
+    predecessors: dict[int, tuple[int, ...]] | None,
+) -> dict[str, SourceDoc]:
+    """Today's chosen filing for each role, from SEC's filing lists alone (no document is
+    downloaded). It picks by the rules `filing_documents` and `peer_documents` use, so a check
+    and a real fetch agree on which accession a role is. `filings_of(cik)` is one company's
+    filing list."""
+
+    async def listed(c: int) -> list[sec_data.Filing]:
+        found = []
+        for number in (c, *(predecessors or {}).get(c, ())):
+            found += await filings_of(number)
+        # A run never uses a filing dated after its day.
+        return [f for f in found if f.filed <= today]
+
+    def doc(filing: sec_data.Filing | None) -> SourceDoc | None:
+        # A filing with no primary document is never fetched (`_report_docs` skips it).
+        return (
+            SourceDoc(filing.accession, filing.filed)
+            if filing and filing.primary_document
+            else None
+        )
+
+    filings = await listed(cik)
+    chosen: dict[str, SourceDoc | None] = {
+        "10-K": doc(sec_data.latest(filings, "10-K")),
+        "10-Q": doc(sec_data.latest(filings, "10-Q")),
+    }
+    for role, filing in _release_filings(filings, today):
+        if role == "earnings 8-K":
+            chosen[role] = doc(filing)
+    for peer in trend_peers:
+        chosen[f"peer {peer}"] = doc(sec_data.latest(await listed(peer), "10-K"))
+    return {role: found for role, found in chosen.items() if found is not None}
 
 
 # --- stored (offline) ----------------------------------------------------------------------
@@ -242,6 +292,22 @@ class StoredData:
             if body is not None:
                 trades += sec_data.form4_trades(body, f.filed)
         return trades
+
+    async def current_sources(
+        self,
+        cik: int,
+        *,
+        today: date,
+        trend_peers: list[int],
+        predecessors: dict[int, tuple[int, ...]] | None = None,
+    ) -> dict[str, SourceDoc]:
+        async def filings_of(c: int) -> list[sec_data.Filing]:
+            subs = await self.submissions(c)
+            return sec_data.filings_from(subs.get("filings", {}).get("recent", {}), c)
+
+        return await _current_sources(
+            filings_of, cik, today=today, trend_peers=trend_peers, predecessors=predecessors
+        )
 
     async def peer_documents(
         self,
@@ -447,6 +513,23 @@ class LiveData:
         )
         found = value_on(series, day)
         return (found[0], found[1] / 100) if found else None
+
+    async def current_sources(
+        self,
+        cik: int,
+        *,
+        today: date,
+        trend_peers: list[int],
+        predecessors: dict[int, tuple[int, ...]] | None = None,
+    ) -> dict[str, SourceDoc]:
+        since = today - timedelta(days=sec_data.FILING_HISTORY_DAYS)
+
+        async def filings_of(c: int) -> list[sec_data.Filing]:
+            return await self.sec.filings(c, since=since)
+
+        return await _current_sources(
+            filings_of, cik, today=today, trend_peers=trend_peers, predecessors=predecessors
+        )
 
     async def peer_documents(
         self,

@@ -28,6 +28,7 @@ from tearsheet.data.membership import HoldingRow, Holdings, Refreshed
 from tearsheet.data.prices import SPY_CIK, sessions_between
 from tearsheet.methodology import load
 from tearsheet.pipeline import Run
+from tearsheet.section_refresh import SourceDoc
 from tearsheet.sources import Doc
 from tests.fakes.ai import FakeConnector, answer
 
@@ -209,6 +210,11 @@ class FakeData:
                 ten_q(),
             ),
         ]
+
+    async def current_sources(self, cik, *, today, trend_peers, predecessors=None):
+        """Today's chosen filing per role, from the documents `filing_documents` returns."""
+        docs = await self.filing_documents(cik, today=today)
+        return {d.role: SourceDoc(d.accession, d.filed) for d in docs}
 
     async def fill_prices(self, store, members, *, end):
         days = sessions_between(date(2025, 8, 1), date(2026, 11, 4))

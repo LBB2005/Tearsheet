@@ -59,7 +59,7 @@ from tearsheet.scoring import (
     momentum_scaling,
     score_group,
 )
-from tearsheet.section_refresh import SECTION_TITLES
+from tearsheet.section_refresh import RECORDED_PROMPTS, SECTION_TITLES
 from tearsheet.sources import DataSource, Doc
 from tearsheet.text.compare import change_score
 from tearsheet.text.parse import Paragraph, filing_sections, split_paragraphs
@@ -193,8 +193,6 @@ ARTICLE_FLOOR = 5
 LINKS_SHOWN = 8
 # The usual step times the app paces its progress by come from this many recent finished runs.
 TYPICAL_RUNS = 5
-# The prompts every run records the version of (runs.prompt_versions_json).
-RECORDED_PROMPTS = ("narrate", "extract", "skeptic", "news_search")
 
 
 def typical_seconds(conn: sqlite3.Connection, runs: int = TYPICAL_RUNS) -> dict[str, float] | None:

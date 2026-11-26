@@ -14,12 +14,21 @@ import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tearsheet import goal1
 from tearsheet.ai.schemas import SectionKey
+from tearsheet.data.membership import Holdings
+from tearsheet.methodology import Methodology
+from tearsheet.peers import build_peer_group
+from tearsheet.prompts import load_prompt
 from tearsheet.render import PLACEHOLDER, PlaceholderValue
 
+if TYPE_CHECKING:
+    from tearsheet.sources import DataSource
+
+# The prompts every run records the version of (runs.prompt_versions_json).
+RECORDED_PROMPTS = ("narrate", "extract", "skeptic", "news_search")
 NEWS_DAYS = 7
 TRENDS_DAYS = 90
 NUMBER_MOVE = 0.10
@@ -371,6 +380,37 @@ def check(
             out, why = False, _no_new(key)
         result[key] = Status(key, out, why, source.written_at, source.report_id, new_roles)
     return result
+
+
+async def check_company(
+    conn: sqlite3.Connection,
+    data: DataSource,
+    cik: int,
+    *,
+    method: Methodology,
+    holdings: Holdings,
+    now: datetime,
+) -> dict[SectionKey, Status]:
+    """Which of the company's carried sections are out of date today. It asks SEC for filing
+    lists only (reused the same day), downloads no document and makes no AI call."""
+    peers = build_peer_group(
+        holdings,
+        cik,
+        cap=int(method.peers["peer_cap"]),
+        trend=int(method.peers["trend_peers"]),
+    ).trend_peers
+    predecessors = {
+        int(k): tuple(int(c) for c in (v or ()))
+        for k, v in (method.aliases.get("predecessors") or {}).items()
+    }
+    current = await data.current_sources(
+        cik,
+        today=_aware(now).astimezone(UTC).date(),
+        trend_peers=peers,
+        predecessors=predecessors or None,
+    )
+    prompts = {name: load_prompt(name).version for name in RECORDED_PROMPTS}
+    return check(carry_sources(conn, cik), current, now=now, prompts=prompts)
 
 
 # --- The numbers check -------------------------------------------------------------------------

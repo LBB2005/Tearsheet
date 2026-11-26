@@ -3,6 +3,7 @@ out of Goal 1 and the typical figures. Every run here uses the fake data and the
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
@@ -14,6 +15,7 @@ from tearsheet.prompts import load_prompt
 from tearsheet.render import PlaceholderValue
 from tearsheet.section_refresh import (
     NEWS_DAYS,
+    RECORDED_PROMPTS,
     REPORT_ORDER,
     SECTION_PROMPTS,
     TRENDS_DAYS,
@@ -527,3 +529,178 @@ def test_an_error_on_the_writing_version_stops_a_carried_copy(database):
     src = carry_sources(conn, CIK)
     assert SectionKey.BUSINESS not in src
     assert len(src) == len(REPORT_ORDER) - 1
+
+
+# --- Today's sources, from SEC's filing lists alone ----------------------------------------------
+
+COMPANY_CIK = CIK
+TODAY = date(2026, 11, 26)
+
+
+def filing_list(*rows):
+    """A submissions block: (accession, form, filed, items) per filing."""
+    return {
+        "filings": {
+            "recent": {
+                "accessionNumber": [r[0] for r in rows],
+                "form": [r[1] for r in rows],
+                "filingDate": [r[2] for r in rows],
+                "items": [r[3] if len(r) > 3 else "" for r in rows],
+                "primaryDocument": ["doc.htm" for _ in rows],
+            }
+        }
+    }
+
+
+def stored_data(tmp_path, lists: dict[int, dict]):
+    """StoredData over recorded submissions only: no filing body is stored at all."""
+    from tearsheet import config
+    from tearsheet.data.sec import SUBMISSIONS_URL
+    from tearsheet.db import open_database
+    from tearsheet.rawstore import RawStore
+    from tearsheet.sources import StoredData
+
+    paths = config.Paths(tmp_path / "stored").ensure()
+    stored = open_database(paths.db)
+    raw = RawStore(paths.raw, stored.conn)
+    for cik, subs in lists.items():
+        raw.put(json.dumps(subs).encode(), SUBMISSIONS_URL.format(cik=cik), "sec", "x", "run-1")
+    stored.close()
+    return StoredData([tmp_path / "stored"], risk_free=0.04, risk_free_date=TODAY)
+
+
+COMPANY_FILINGS = filing_list(
+    ("K-old", "10-K", "2025-02-10"),
+    ("K-new", "10-K", "2026-02-15"),
+    ("Q-new", "10-Q", "2026-10-30"),
+    ("E-old", "8-K", "2026-07-30", "2.02,9.01"),
+    ("E-new", "8-K", "2026-10-29", "2.02,9.01"),
+    ("X-other", "8-K", "2026-11-10", "5.02"),
+    ("K-later", "10-K", "2027-02-15"),  # after today: never used
+)
+
+
+def current(data, **kwargs):
+    kwargs.setdefault("trend_peers", [])
+    return asyncio.run(data.current_sources(COMPANY_CIK, today=TODAY, **kwargs))
+
+
+def test_current_sources_name_the_latest_filing_for_each_role(tmp_path):
+    data = stored_data(
+        tmp_path,
+        {
+            COMPANY_CIK: COMPANY_FILINGS,
+            1001: filing_list(("P1-old", "10-K", "2025-02-20"), ("P1-new", "10-K", "2026-02-20")),
+            1002: filing_list(("P2", "10-K", "2026-03-01")),
+        },
+    )
+    found = current(data, trend_peers=[1001, 1002, 1003])  # 1003 has no filing list at all
+    assert found == {
+        "10-K": SourceDoc("K-new", date(2026, 2, 15)),
+        "10-Q": SourceDoc("Q-new", date(2026, 10, 30)),
+        "earnings 8-K": SourceDoc("E-new", date(2026, 10, 29)),
+        "peer 1001": SourceDoc("P1-new", date(2026, 2, 20)),
+        "peer 1002": SourceDoc("P2", date(2026, 3, 1)),
+    }
+
+
+def test_current_sources_agree_with_the_documents_a_fetch_would_choose(tmp_path):
+    from tearsheet.data import sec as sec_data
+    from tearsheet.sources import _release_filings
+
+    data = stored_data(tmp_path, {COMPANY_CIK: COMPANY_FILINGS})
+    filings = [
+        f
+        for f in sec_data.filings_from(COMPANY_FILINGS["filings"]["recent"], COMPANY_CIK)
+        if f.filed <= TODAY
+    ]
+    chosen = {
+        "10-K": sec_data.latest(filings, "10-K"),
+        "10-Q": sec_data.latest(filings, "10-Q"),
+        **{r: f for r, f in _release_filings(filings, TODAY) if r == "earnings 8-K"},
+    }
+    found = current(data)
+    assert {r: d.accession for r, d in found.items()} == {r: f.accession for r, f in chosen.items()}
+
+
+def test_a_predecessors_filings_count_too(tmp_path, database):
+    """The 10-K is filed only under the old CIK. Found there, a section written from it is
+    not out of date; looked up under the new CIK alone, it would read as missing."""
+    data = stored_data(
+        tmp_path,
+        {
+            COMPANY_CIK: filing_list(("Q-new", "10-Q", "2026-10-30")),
+            900: filing_list(("K-old-cik", "10-K", "2026-02-15")),
+        },
+    )
+    assert "10-K" not in current(data)
+    found = current(data, predecessors={COMPANY_CIK: (900,)})
+    assert found["10-K"] == SourceDoc("K-old-cik", date(2026, 2, 15))
+    seed_report(
+        database.conn,
+        created_at=DAY1,
+        filings=["K-old-cik", "Q-new"],
+        sections=FULL,
+        prompts={name: load_prompt(name).version for name in RECORDED_PROMPTS},
+    )
+    now = datetime(2026, 10, 2, 12, 0, tzinfo=UTC)
+    statuses = check(carry_sources(database.conn, CIK), found, now=now, prompts=current_prompts())
+    assert set(out_of_date(statuses)) <= {SectionKey.NEWS}
+
+
+def current_prompts():
+    return {name: load_prompt(name).version for name in RECORDED_PROMPTS}
+
+
+class NoDownloads:
+    """A data source that has only SEC's filing list: any other read is a failure."""
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.asked = []
+
+    async def current_sources(self, cik, **kwargs):
+        self.asked.append(cik)
+        return await self.inner.current_sources(cik, **kwargs)
+
+    async def filing_documents(self, cik, *, today):
+        raise AssertionError("a filing was downloaded")
+
+    async def peer_documents(self, ciks, **kwargs):
+        raise AssertionError("a peer filing was downloaded")
+
+
+def test_check_company_downloads_no_document(database, tmp_path):
+    from tearsheet.data.membership import HoldingRow, Holdings
+    from tearsheet.methodology import load
+    from tearsheet.section_refresh import check_company
+
+    rows = [HoldingRow("T0", COMPANY_CIK, "Company", "Industrials", 100.0)] + [
+        HoldingRow(f"T{i}", 1000 + i, f"Company {i}", "Industrials", float(100 - i))
+        for i in range(1, 8)
+    ]
+    holdings = Holdings(date(2026, 11, 3), "bundled", rows)
+    data = NoDownloads(
+        stored_data(
+            tmp_path,
+            {
+                COMPANY_CIK: COMPANY_FILINGS,
+                1001: filing_list(("P1", "10-K", "2026-02-20")),
+            },
+        )
+    )
+    seed_report(
+        database.conn,
+        created_at=DAY1,
+        filings=["K-new", "Q-new", "E-new", "P1"],
+        sections=FULL,
+        prompts=current_prompts(),
+    )
+    now = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
+    statuses = asyncio.run(
+        check_company(database.conn, data, COMPANY_CIK, method=load(), holdings=holdings, now=now)
+    )
+    assert data.asked == [COMPANY_CIK]
+    assert set(statuses) == set(REPORT_ORDER)
+    assert not statuses[SectionKey.BUSINESS].out_of_date
+    assert not statuses[SectionKey.RESULTS].out_of_date
