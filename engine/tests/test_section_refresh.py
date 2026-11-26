@@ -13,7 +13,7 @@ import pytest
 
 from tearsheet import batch, config, goal1, report_marks
 from tearsheet.ai.client import AIClient, CallRequest, ToolState
-from tearsheet.ai.schemas import SectionKey
+from tearsheet.ai.schemas import DraftSentence, SectionDraft, SectionKey
 from tearsheet.methodology import load
 from tearsheet.pipeline import FULL_SECTIONS, Run, RunResult, typical_seconds
 from tearsheet.prompts import load_prompt
@@ -34,7 +34,7 @@ from tearsheet.section_refresh import (
     open_flags,
 )
 from tearsheet.sources import Doc
-from tests.fakes.ai import FakeConnector
+from tests.fakes.ai import FakeConnector, answer
 from tests.test_pipeline import NOW as RUN_AT
 from tests.test_pipeline import (
     WithNews,
@@ -843,14 +843,14 @@ def _client(conn, connector) -> AIClient:
     return AIClient(connector, state, retry_wait_s=0)
 
 
-def run_base(database, tmp_path, *, age_days=21) -> RunResult:
-    """A full report on Base data, written by clean_ai and never logged, then dated `age_days`
-    before RUN_AT, when the update runs."""
+def run_base(database, tmp_path, *, age_days=21, fake=clean_ai) -> RunResult:
+    """A full report on Base data, written by `fake` (clean_ai) and never logged, then dated
+    `age_days` before RUN_AT, when the update runs."""
     conn = database.conn
     run = Run(
         conn,
         Base(),
-        _client(conn, FakeConnector(default=clean_ai)),
+        _client(conn, FakeConnector(default=fake)),
         load(),
         mode="full",
         now=RUN_AT,
@@ -1073,3 +1073,398 @@ def test_a_full_report_writes_every_section_and_records_no_update(database, tmp_
 def test_an_update_is_a_full_method_run(database):
     with pytest.raises(ValueError, match="full"):
         Run(database.conn, Base(), None, load(), mode="slice", update=UpdatePlan())
+
+
+# --- Saving an updated version -----------------------------------------------------------------
+
+# The day the base report is dated (base_and_update's age_days=21 before RUN_AT).
+base_day = (RUN_AT - timedelta(days=21)).date().isoformat()
+
+
+def section(database, report_id: str, key: str) -> dict:
+    """A stored section's JSON (key "report" is the whole report)."""
+    row = database.conn.execute(
+        "SELECT json FROM sections WHERE report_id = ? AND key = ?", (report_id, key)
+    ).fetchone()
+    return json.loads(row[0])
+
+
+def claim_count(database, report_id: str, key: str) -> int:
+    return database.conn.execute(
+        "SELECT COUNT(*) FROM claims WHERE report_id = ? AND section = ?", (report_id, key)
+    ).fetchone()[0]
+
+
+def claim_rows(database, report_id: str, key: str) -> list[dict]:
+    return [
+        dict(r)
+        for r in database.conn.execute(
+            "SELECT * FROM claims WHERE report_id = ? AND section = ? ORDER BY sentence_id",
+            (report_id, key),
+        )
+    ]
+
+
+def origin_rows(database, report_id: str) -> dict[str, dict]:
+    return {
+        r["key"]: dict(r)
+        for r in database.conn.execute(
+            "SELECT * FROM section_origins WHERE report_id = ?", (report_id,)
+        )
+    }
+
+
+def created_at(database, report_id: str) -> str:
+    return database.conn.execute(
+        "SELECT created_at FROM reports WHERE report_id = ?", (report_id,)
+    ).fetchone()[0]
+
+
+def templates_of(database, run_id: str) -> dict | None:
+    row = database.conn.execute(
+        "SELECT json FROM step_outputs WHERE run_id = ? AND step = 'templates'", (run_id,)
+    ).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def one_cut(request):
+    """clean_ai, with a fifth sentence in the business that the numeric guard removes."""
+    if request.task == "narrate" and "Section 4" in request.instructions:
+        ids = [s.id for s in request.sources]
+        return answer(
+            SectionDraft(
+                section="business",
+                sentences=[
+                    DraftSentence(
+                        text="Operating margin was {{metric:operating_margin}} over the past year.",
+                        citations=[ids[0]],
+                        stance="positive",
+                    ),
+                    DraftSentence(
+                        text="Demand for widgets grew in 2026.",
+                        citations=[ids[0]],
+                        stance="positive",
+                    ),
+                    DraftSentence(
+                        text="Competition is rising.", citations=[ids[-1]], stance="negative"
+                    ),
+                    DraftSentence(text="Costs are steady.", citations=[ids[-1]], stance="neutral"),
+                    DraftSentence(text="Revenue doubled.", citations=[ids[0]], stance="positive"),
+                ],
+            ),
+            model_id="fake-large",
+        )
+    return clean_ai(request)
+
+
+def test_carried_sections_are_copied_exactly(database, tmp_path):
+    base, update, _ = base_and_update(database, tmp_path, data=NewQuarter())
+    old, new = (
+        section(database, base.report_id, "business"),
+        section(database, update.report_id, "business"),
+    )
+    assert new["sentences"] == old["sentences"]
+    assert new["origin"]["status"] == "carried" and new["origin"]["written_at"].startswith(base_day)
+    assert claim_count(database, update.report_id, "business") == claim_count(
+        database, base.report_id, "business"
+    )
+    assert new["origin"] == {
+        "status": "carried",
+        "written_at": created_at(database, base.report_id),
+        "from_report_id": base.report_id,
+        "why": "No new 10-K",
+        "figures_as_of": base_day,  # its sentences quote figures
+    }
+    assert "origin" not in old
+    # Only a claim's ID and report change; its checks, citations and stance are the base's.
+    for key in ("business", "trends"):
+        before, after = (
+            claim_rows(database, base.report_id, key),
+            claim_rows(database, update.report_id, key),
+        )
+        assert [r["claim_id"] for r in after] == [
+            f"{update.report_id}:{r['sentence_id']}" for r in before
+        ]
+        assert [
+            {k: v for k, v in r.items() if k not in ("claim_id", "report_id")} for r in after
+        ] == [{k: v for k, v in r.items() if k not in ("claim_id", "report_id")} for r in before]
+    # The report JSON's copy of the section says the same.
+    report = section(database, update.report_id, "report")
+    [business] = [s for s in report["sections"] if s["key"] == "business"]
+    assert business == new
+    row = origin_rows(database, update.report_id)["business"]
+    assert row == {
+        "report_id": update.report_id,
+        "key": "business",
+        "status": "carried",
+        "written_at": created_at(database, base.report_id),
+        "written_report_id": base.report_id,
+        "checked_rating": base.rating,
+        "why": "No new 10-K",
+    }
+
+
+def test_a_carried_sections_removed_claims_come_with_it(database, tmp_path):
+    base = run_base(database, tmp_path, fake=one_cut)
+    _, update, _ = run_update(database, tmp_path, data=NewQuarter())
+    old = section(database, base.report_id, "report")
+    [cut] = [e for e in old["removed"] if e["id"].startswith("business.")]
+    report = section(database, update.report_id, "report")
+    assert cut in report["removed"]
+    assert report["direction_split"].get("positive") == 1  # the cut sentence's stance
+    removed = [r for r in claim_rows(database, update.report_id, "business") if r["removed"]]
+    assert [r["sentence_id"] for r in removed] == [cut["id"]]
+
+
+def test_rewritten_sections_say_so(database, tmp_path):
+    base, update, _ = base_and_update(database, tmp_path, data=NewQuarter())
+    written = created_at(database, update.report_id)
+    results = section(database, update.report_id, "results")
+    assert results["origin"] == {
+        "status": "rewritten",
+        "written_at": written,
+        "from_report_id": None,
+        "why": "New 10-Q on 20 Nov",
+        "figures_as_of": None,
+    }
+    assert [s["id"] for s in results["sentences"]] == [f"results.{n}" for n in range(1, 5)]
+    rows = origin_rows(database, update.report_id)
+    assert rows["results"] == {
+        "report_id": update.report_id,
+        "key": "results",
+        "status": "rewritten",
+        "written_at": written,
+        "written_report_id": update.report_id,
+        "checked_rating": update.rating,
+        "why": "New 10-Q on 20 Nov",
+    }
+    # One row per AI section.
+    assert {k: r["status"] for k, r in rows.items()} == {
+        "business": "carried",
+        "risks": "rewritten",
+        "results": "rewritten",
+        "news": "rewritten",
+        "trends": "carried",
+        "watch": "rewritten",
+    }
+    report = section(database, update.report_id, "report")
+    assert (
+        report["mode_note"] == "Updated version: 4 of 6 sections rewritten. No prediction logged."
+    )
+    assert (
+        "Updated from the report of 15 Oct 2026; the other sections are carried over with their dates."
+        in report["methodology"]
+    )
+    # The code-written sections carry no origin: they are always today's.
+    assert [s["key"] for s in report["sections"] if "origin" not in s] == [
+        "rating",
+        "score",
+        "valuation",
+    ]
+
+
+def test_risks_and_watch_keep_todays_code_lines(database, tmp_path):
+    base = run_base(database, tmp_path)
+    conn = database.conn
+    # The base's code lines read differently, so a copy of them would show.
+    for key in ("risks", "watch", "trends", "news"):
+        body = section(database, base.report_id, key)
+        body["paragraphs"] = [f"A {key} line from the base."]
+        if key == "news":
+            body["links"] = [
+                {"title": "Old coverage", "url": "https://example.com/a", "publisher": "Ex"}
+            ]
+        with conn:
+            conn.execute(
+                "UPDATE sections SET json = ? WHERE report_id = ? AND key = ?",
+                (json.dumps(body), base.report_id, key),
+            )
+    run, update, ai = run_update(database, tmp_path, ticked=frozenset())  # rewrites nothing
+    assert ai.requests_after_base() == []
+    render = json.loads(
+        conn.execute(
+            "SELECT json FROM step_outputs WHERE run_id = ? AND step = 'render'", (update.run_id,)
+        ).fetchone()[0]
+    )
+    risks, watch, trends, news = (
+        section(database, update.report_id, k) for k in ("risks", "watch", "trends", "news")
+    )
+    assert {s["origin"]["status"] for s in (risks, watch, trends)} == {"carried"}
+    assert risks["paragraphs"] == render["risk_lines"] == run._risk_lines()
+    assert watch["paragraphs"] == render["triggers"] and watch["paragraphs"]
+    assert watch["sentences"] == section(database, base.report_id, "watch")["sentences"]
+    assert trends["paragraphs"] == [
+        "Economic series (FRED): UNRATE 4.3% (1 Oct 2026); DGS10 4.2% (4 Nov 2026)."
+    ]
+    # News is copied whole: its paragraphs and links are the base's.
+    assert news["paragraphs"] == ["A news line from the base."]
+    assert news["links"] == [
+        {"title": "Old coverage", "url": "https://example.com/a", "publisher": "Ex"}
+    ]
+    assert news["origin"]["status"] == "late"  # 21 days old, but not ticked
+
+
+def test_an_open_flag_follows_its_sentence(database, tmp_path):
+    base = run_base(database, tmp_path)
+    conn = database.conn
+    old = f"{base.report_id}:business.1"
+    goal1.add_review(
+        conn, report_id=base.report_id, claim_id=old, origin="reader_flag", label="open"
+    )
+    settled = goal1.add_review(
+        conn,
+        report_id=base.report_id,
+        claim_id=f"{base.report_id}:business.2",
+        origin="reader_flag",
+        label="open",
+    )
+    goal1.add_review(
+        conn,
+        report_id=base.report_id,
+        claim_id=f"{base.report_id}:business.2",
+        origin="reader_flag",
+        label="not_an_error",
+        resolves=settled,
+    )
+    # Risks is rewritten: its old sentence isn't in the new version, so neither is its flag.
+    goal1.add_review(
+        conn,
+        report_id=base.report_id,
+        claim_id=f"{base.report_id}:risks.1",
+        origin="reader_flag",
+        label="open",
+    )
+    _, update, _ = run_update(database, tmp_path, data=NewQuarter())
+    flags = open_flags(conn, update.report_id)
+    assert [(f["claim_id"], f["note"]) for f in flags] == [
+        (f"{update.report_id}:business.1", f"Carried from {old}")
+    ]
+    assert (flags[0]["origin"], flags[0]["label"]) == ("reader_flag", "open")
+    # The base keeps its own flags.
+    assert {f["claim_id"] for f in open_flags(conn, base.report_id)} == {
+        old,
+        f"{base.report_id}:risks.1",
+    }
+
+
+@pytest.mark.parametrize(("data", "age_days", "rewritten"), [(NewQuarter, 21, 4), (Base, 1, 0)])
+def test_the_update_counts_as_complete_with_its_carried_sections(
+    database, tmp_path, data, age_days, rewritten
+):
+    _, update, _ = base_and_update(database, tmp_path, data=data(), age_days=age_days)
+    assert update.status == "done"
+    row = database.conn.execute(
+        "SELECT r.narrative_complete, u.status FROM reports r JOIN runs u ON u.run_id = r.run_id"
+        " WHERE r.report_id = ?",
+        (update.report_id,),
+    ).fetchone()
+    assert tuple(row) == (1, "done")
+    report = section(database, update.report_id, "report")
+    assert report["mode_note"].startswith(f"Updated version: {rewritten} of 6 sections rewritten.")
+    assert not any(
+        "couldn't be written" in p for s in report["sections"] for p in s.get("paragraphs", [])
+    )
+
+
+def test_a_twice_carried_section_keeps_its_first_written_date(database, tmp_path):
+    base, first, _ = base_and_update(database, tmp_path, data=NewQuarter())
+    _, second, ai = run_update(database, tmp_path / "second", data=NewQuarter())
+    assert ai.requests_after_base() == []  # nothing is out of date after the first update
+    business = section(database, second.report_id, "business")
+    assert business["origin"]["from_report_id"] == first.report_id
+    assert business["origin"]["written_at"].startswith(base_day)
+    assert business["origin"]["figures_as_of"] == base_day
+    assert business["sentences"] == section(database, base.report_id, "business")["sentences"]
+    rows = origin_rows(database, second.report_id)
+    assert rows["business"]["written_report_id"] == base.report_id
+    assert rows["business"]["written_at"] == created_at(database, base.report_id)
+    # A section the first update rewrote keeps that update's date.
+    first_day = created_at(database, first.report_id)
+    risks = section(database, second.report_id, "risks")["origin"]
+    assert (risks["status"], risks["written_at"], risks["from_report_id"]) == (
+        "carried",
+        first_day,
+        first.report_id,
+    )
+    assert risks["figures_as_of"] == first_day[:10]
+    assert rows["risks"]["written_report_id"] == first.report_id
+    # Its claims came along twice, under each version's own IDs.
+    assert claim_count(database, second.report_id, "business") == claim_count(
+        database, base.report_id, "business"
+    )
+
+
+def test_templates_are_saved_for_the_numbers_check(database, tmp_path):
+    base, update, _ = base_and_update(database, tmp_path, data=NewQuarter())
+    saved, base_saved = templates_of(database, update.run_id), templates_of(database, base.run_id)
+    # A full report saves them too, from this build on: its sections can be carried later.
+    assert set(base_saved) == set(saved) == {k.value for k in REPORT_ORDER}
+    risks = saved["risks"]
+    assert risks["sentences"] == {
+        "risks.1": "Operating margin was {{metric:operating_margin}} over the past year.",
+        "risks.2": "Demand for widgets grew in 2026.",
+        "risks.3": "Competition is rising.",
+        "risks.4": "Costs are steady.",
+    }
+    kind, margin = risks["values"]["metric:operating_margin"]
+    assert kind == "percent" and isinstance(margin, float)
+    assert section(database, update.report_id, "risks")["sentences"][0]["text"] == (
+        f"Operating margin was {margin * 100:.1f}% over the past year."
+    )
+    # Carried sections pass on the templates of the version they come from.
+    assert saved["business"] == base_saved["business"]
+    assert saved["trends"] == base_saved["trends"]
+    assert "macro:UNRATE" in saved["trends"]["values"]
+
+    # The numbers check reads this shape.
+    def now(value):
+        return {
+            "metric:operating_margin": PlaceholderValue("metric:operating_margin", "percent", value)
+        }
+
+    assert not numbers_moved(risks, now(margin))
+    assert numbers_moved(risks, now(margin * 1.2))
+    cik = database.conn.execute(
+        "SELECT cik FROM runs WHERE run_id = ?", (update.run_id,)
+    ).fetchone()[0]
+    assert carry_sources(database.conn, cik)[SectionKey.RISKS].templates == risks
+
+
+def test_a_full_report_saves_no_origins(database, tmp_path):
+    _, result = run_full(database, tmp_path)
+    conn = database.conn
+    for (body,) in conn.execute(
+        "SELECT json FROM sections WHERE report_id = ?", (result.report_id,)
+    ):
+        body = json.loads(body)
+        assert "origin" not in body
+        assert all("origin" not in s for s in body.get("sections", []))
+    assert origin_rows(database, result.report_id) == {}
+    report = section(database, result.report_id, "report")
+    assert report["mode_note"] == "Full-method report. No prediction logged."
+    assert not any(line.startswith("Updated from") for line in report["methodology"])
+
+
+def test_a_confirmed_error_is_not_carried_even_when_left_unticked(database, tmp_path):
+    base = run_base(database, tmp_path)
+    goal1.add_review(
+        database.conn,
+        report_id=base.report_id,
+        claim_id=f"{base.report_id}:business.1",
+        origin="spot_check",
+        citation_index=0,
+        label="wrong",
+    )
+    _, update, ai = run_update(database, tmp_path, ticked=frozenset({SectionKey.NEWS}))
+    assert {r.task_section for r in ai.requests if r.task == "narrate"} == {"news"}
+    business = section(database, update.report_id, "business")
+    assert business["sentences"] == []  # no version has it without the error
+    assert business["origin"] == {
+        "status": "late",
+        "written_at": None,
+        "from_report_id": None,
+        "why": "An error was confirmed in it",
+        "figures_as_of": None,
+    }
+    assert claim_count(database, update.report_id, "business") == 0
+    assert origin_rows(database, update.report_id)["business"]["status"] == "late"

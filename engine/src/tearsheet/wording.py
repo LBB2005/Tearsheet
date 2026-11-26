@@ -14,3 +14,10 @@ PRICES_LINE = "Prices from Massive, for your own use."
 
 # Under Dig deeper's AI take, in its Next move box (Liam, 17 Nov 2026).
 TAKE_LINE = "The Buy price is the report’s, worked out by code. The AI never sets a price."
+
+# An updated version of a report (a section refresh): its mode note, before the line saying
+# whether a prediction was logged, and its line in the methodology.
+UPDATED_NOTE = "Updated version: {rewritten} of {sections} sections rewritten. "
+UPDATED_FROM = (
+    "Updated from the report of {day}; the other sections are carried over with their dates."
+)

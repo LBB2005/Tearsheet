@@ -26,7 +26,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from tearsheet import ENGINE_VERSION, METHOD_CODE_VERSION, config, report_levels
+from tearsheet import ENGINE_VERSION, METHOD_CODE_VERSION, config, goal1, report_levels, wording
 from tearsheet.ai.client import (
     AIAuthError,
     AIBudgetExhausted,
@@ -69,6 +69,7 @@ from tearsheet.section_refresh import (
     carry_sources,
     check,
     newest_version,
+    open_flags,
 )
 from tearsheet.sources import DataSource, Doc
 from tearsheet.text.compare import change_score
@@ -449,6 +450,8 @@ class Run:
         self.writes: frozenset[SectionKey] = frozenset(self.sections)
         # Ticked sections only: those out of date but not ticked, carried with a label saying so.
         self.late: frozenset[SectionKey] = frozenset()
+        # Where each AI section of an update comes from, as saved (its `origin` object).
+        self.origins: dict[SectionKey, dict[str, Any]] = {}
 
     # --- bookkeeping ------------------------------------------------------------------------
 
@@ -528,6 +531,141 @@ class Run:
         else:
             self.writes = frozenset(self.update.ticked)
             self.late = out - self.writes
+
+    def _carries(self, section: SectionKey) -> bool:
+        """Whether this update copies the section from an earlier version, not writing it."""
+        return self.update is not None and section not in self.writes and section in self.carry
+
+    def _origin(self, key: SectionKey, created_at: str | None = None) -> dict[str, Any]:
+        """Where an update's AI section comes from: rewritten now (at `created_at`, the new
+        version's time), or carried with the date its text was first written. `figures_as_of`
+        is that date when a carried sentence quotes a figure (it has a digit)."""
+        status = self.statuses.get(key)
+        why = status.why if status is not None else ""
+        if key in self.writes:
+            return {
+                "status": "rewritten",
+                "written_at": created_at,
+                "from_report_id": None,
+                "why": why,
+                "figures_as_of": None,
+            }
+        source = self.carry.get(key)
+        if source is None:  # out of date, not ticked, and no version wrote it: nothing to show
+            return {
+                "status": "late",
+                "written_at": None,
+                "from_report_id": None,
+                "why": why,
+                "figures_as_of": None,
+            }
+        figures = any(re.search(r"\d", s.get("text") or "") for s in source.section["sentences"])
+        return {
+            "status": "late" if key in self.late else "carried",
+            "written_at": source.written_at.isoformat(),
+            "from_report_id": source.report_id,
+            "why": why,
+            "figures_as_of": source.written_at.date().isoformat() if figures else None,
+        }
+
+    def _carried_section(self, key: SectionKey, code_paragraphs: list[str]) -> dict[str, Any]:
+        """A section this update copies from an earlier version: its sentences exactly, with
+        their citations; for News also its paragraphs and links. The code-written lines (the
+        red flags, the triggers, the FRED line) are always today's."""
+        body = {k: v for k, v in self.carry[key].section.items() if k != "origin"}
+        if key is not SectionKey.NEWS:
+            body["paragraphs"] = list(code_paragraphs)
+        body["origin"] = self._origin(key)
+        return body
+
+    def _save_carried(self, report_id: str) -> None:
+        """Inside save()'s transaction: the carried sections' claims under the new version (kept
+        and removed, with their checks; only the claim and report IDs change), and one
+        section_origins row per AI section. Sentence IDs start with their section's key
+        (narrate.py), so a copied claim can't take a rewritten section's ID."""
+        created_at = self.conn.execute(
+            "SELECT created_at FROM reports WHERE report_id = ?", (report_id,)
+        ).fetchone()[0]
+        rating = self.rated[0].rating  # what a section written now was checked against
+        claims, origins = [], []
+        for key, origin in self.origins.items():
+            source = self.carry.get(key) if self._carries(key) else None
+            if source is not None:
+                claims += [
+                    (
+                        f"{report_id}:{c['sentence_id']}",
+                        report_id,
+                        c["section"],
+                        c["sentence_id"],
+                        c["stance"],
+                        c["citations_json"],
+                        c["check_results_json"],
+                        c["removed"],
+                    )
+                    for c in source.claims
+                ]
+            origins.append(
+                (
+                    report_id,
+                    key.value,
+                    origin["status"],
+                    source.written_at.isoformat() if source else created_at,
+                    source.written_report_id if source else report_id,
+                    source.checked_rating if source else rating,
+                    origin["why"],
+                )
+            )
+        self.conn.executemany(
+            "INSERT INTO claims (claim_id, report_id, section, sentence_id, stance,"
+            " citations_json, check_results_json, removed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            claims,
+        )
+        self.conn.executemany(
+            "INSERT INTO section_origins (report_id, key, status, written_at, written_report_id,"
+            " checked_rating, why) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            origins,
+        )
+
+    def _carry_flags(self, report_id: str) -> None:
+        """After save()'s transaction: each open reader flag on a carried sentence follows it
+        into the new version, as a new flag on its new claim ID (claim_reviews is add-only)."""
+        moved = {
+            c["claim_id"]: f"{report_id}:{c['sentence_id']}"
+            for key, source in self.carry.items()
+            if self._carries(key)
+            for c in source.claims
+        }
+        for source_id in dict.fromkeys(
+            s.report_id for k, s in self.carry.items() if self._carries(k)
+        ):
+            for flag in open_flags(self.conn, source_id):
+                if flag["claim_id"] in moved:
+                    goal1.add_review(
+                        self.conn,
+                        report_id=report_id,
+                        claim_id=moved[flag["claim_id"]],
+                        origin="reader_flag",
+                        label="open",
+                        note=f"Carried from {flag['claim_id']}",
+                    )
+
+    def _templates(self, claims, drafts) -> dict[str, Any]:
+        """The `templates` step output: each written section's kept sentences before their
+        figures were filled in, and those figures, so a later update can tell whether they have
+        moved (section_refresh.numbers_moved). A carried section passes on its source's."""
+        out: dict[str, Any] = {}
+        for key in self.sections:
+            if self._carries(key):
+                if self.carry[key].templates is not None:
+                    out[key.value] = self.carry[key].templates
+            elif key in drafts:
+                out[key.value] = {
+                    "sentences": {c.sentence_id: c.text for c in claims.get(key, [])},
+                    "values": {
+                        name: [p.kind, p.value] for name, p in drafts[key].placeholders.items()
+                    },
+                }
+        return out
 
     def _factor_order(self) -> dict[str, int]:
         # Fixed in code: a run's stored methodology copy keeps no key order.
@@ -831,7 +969,7 @@ class Run:
                 step, {"report_id": report_id, "html": str(html_path) if html_path else None}
             )
             complete = self.ai_stopped is None and all(
-                s in drafts and not drafts[s].failed
+                (s in drafts and not drafts[s].failed) or self._carries(s)
                 for s in self.sections
                 if s not in self.empty_sections
             )
@@ -2590,9 +2728,16 @@ class Run:
                 "sentences": sentences,
             }
 
-        sections.append(ai_section(SectionKey.BUSINESS, 4, "The business"))
+        def written_or_carried(
+            key: SectionKey, number: int | None, title: str, extra: list[str] | None = None
+        ) -> dict[str, Any]:
+            if self._carries(key):
+                return self._carried_section(key, list(extra or []))
+            return ai_section(key, number, title, extra)
+
+        sections.append(written_or_carried(SectionKey.BUSINESS, 4, "The business"))
         sections.append(
-            ai_section(
+            written_or_carried(
                 SectionKey.RISKS,
                 5,
                 "Risks",
@@ -2608,13 +2753,10 @@ class Run:
                     f"{label} trigger: {format_value('price', value) if isinstance(value, float) else value} (holding the score and the peer value gaps fixed)."
                 )
         if SectionKey.RESULTS in self.sections:
-            sections.append(ai_section(SectionKey.RESULTS, 6, "Recent results"))
+            sections.append(written_or_carried(SectionKey.RESULTS, 6, "Recent results"))
         if SectionKey.TRENDS in self.sections:
-            trends = ai_section(SectionKey.TRENDS, 8, "Industry trends")
-            if SectionKey.TRENDS in self.empty_sections:
-                trends["paragraphs"] = ["The trends section has no peer filings in this run."]
-            elif self.macro:
-                trends["paragraphs"] = [
+            fred = (
+                [
                     "Economic series (FRED): "
                     + "; ".join(
                         f"{sid} {format_value(kind, value)} ({format_value('date', day)})"
@@ -2622,8 +2764,22 @@ class Run:
                     )
                     + "."
                 ]
+                if self.macro
+                else []
+            )
+            if self._carries(SectionKey.TRENDS):
+                trends = self._carried_section(SectionKey.TRENDS, fred)
+            else:
+                trends = ai_section(SectionKey.TRENDS, 8, "Industry trends")
+                if SectionKey.TRENDS in self.empty_sections:
+                    trends["paragraphs"] = ["The trends section has no peer filings in this run."]
+                elif fred:
+                    trends["paragraphs"] = fred
             sections.append(trends)
-        if SectionKey.NEWS in self.sections:
+        if SectionKey.NEWS in self.sections and self._carries(SectionKey.NEWS):
+            # Copied whole: what it says about its articles and links is about that version's.
+            sections.append(self._carried_section(SectionKey.NEWS, []))
+        elif SectionKey.NEWS in self.sections:
             news = ai_section(SectionKey.NEWS, 7, "News and views")
             if self.reading_articles is False:
                 listed = (
@@ -2667,10 +2823,30 @@ class Run:
                 for link in self.unread_links
             ]
             sections.append(news)
-        sections.append(ai_section(SectionKey.WATCH, None, "What to watch", watch_lines))
+        sections.append(written_or_carried(SectionKey.WATCH, None, "What to watch", watch_lines))
         # Report order: sections 1-8, then the What to watch block just before section 9.
         sections.sort(key=lambda s: s["number"] if s["number"] is not None else 8.5)
         self._record_render(sections, watch_lines)
+        created_at = _now().isoformat()
+        removed_entries = [
+            {"id": c.sentence_id, "text": c.text, "reasons": c.reasons} for c in removed
+        ]
+        if self.update is not None:
+            # Where each AI section comes from; a carried one brings its removed sentences.
+            ai_keys = {k.value: k for k in self.sections}
+            for s in sections:
+                if s["key"] in ai_keys:
+                    key = ai_keys[s["key"]]
+                    if "origin" not in s:  # a carried section has its own already
+                        s["origin"] = self._origin(key, created_at)
+                    self.origins[key] = s["origin"]
+            split = dict(split)
+            for key in self.sections:
+                if self._carries(key):
+                    removed_entries += self.carry[key].removed
+                    for c in self.carry[key].claims:
+                        if c["removed"]:
+                            split[c["stance"]] = split.get(c["stance"], 0) + 1
 
         methodology = [
             RATING_DEFINITION,
@@ -2693,6 +2869,17 @@ class Run:
                 )
                 + "."
             )
+        if self.update is not None and self.update_of is not None:
+            base_at = self.conn.execute(
+                "SELECT created_at FROM reports WHERE report_id = ?", (self.update_of,)
+            ).fetchone()
+            if base_at:
+                methodology.insert(
+                    4,
+                    wording.UPDATED_FROM.format(
+                        day=format_value("date", datetime.fromisoformat(base_at[0]).date())
+                    ),
+                )
         methodology += self.notes
         if self.dropped:
             methodology.append("Dropped: " + "; ".join(self.dropped) + ".")
@@ -2702,16 +2889,21 @@ class Run:
             "run_at": self.now.strftime("%-d %b %Y %H:%M UTC"),
             "mode_note": "Thin-slice report (Phase 1a)."
             if self.mode == "slice"
-            else "Full-method report. "
+            else (
+                "Full-method report. "
+                if self.update is None
+                else wording.UPDATED_NOTE.format(
+                    rewritten=sum(o["status"] == "rewritten" for o in self.origins.values()),
+                    sections=len(self.sections),
+                )
+            )
             + (
                 "Logged as an official prediction."
                 if self.prediction_id
                 else "No prediction logged."
             ),
             "sections": sections,
-            "removed": [
-                {"id": c.sentence_id, "text": c.text, "reasons": c.reasons} for c in removed
-            ],
+            "removed": removed_entries,
             "direction_split": split,
             "checks": ["numeric guard", "citation check"]
             + (["skeptic"] if self.mode == "full" and self.ai is not None else []),
@@ -2728,13 +2920,14 @@ class Run:
         ).fetchone()[0]
         if earlier:
             report_id = f"{report_id}-r{earlier}"  # a resumed run's later report
+        # A carried section of an update is complete: it was written complete before.
         complete = self.ai_stopped is None and all(
-            s in drafts for s in self.sections if s not in self.empty_sections
+            s in drafts or self._carries(s) for s in self.sections if s not in self.empty_sections
         )
         with self.conn:
             self.conn.execute(
                 "INSERT INTO reports (report_id, run_id, created_at, narrative_complete, goal1_round) VALUES (?, ?, ?, ?, ?)",
-                (report_id, self.run_id, _now().isoformat(), int(complete), self._goal1_round()),
+                (report_id, self.run_id, created_at, int(complete), self._goal1_round()),
             )
             self.conn.executemany(
                 "INSERT INTO sections (report_id, key, json) VALUES (?, ?, ?)",
@@ -2779,6 +2972,14 @@ class Run:
                 for c in removed
             ]
             self.conn.executemany("INSERT INTO claims VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            if self.update is not None:
+                self._save_carried(report_id)
+            if self.mode == "full":
+                # Not through `_save_step`, and replay doesn't compare it (replay.COMPARED_STEPS).
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO step_outputs (run_id, step, json) VALUES (?, 'templates', ?)",
+                    (self.run_id, json.dumps(self._templates(claims, drafts), default=str)),
+                )
             # The report's levels as numbers, for the watchlist (report_levels.py): the
             # rating's own floats, showing what sections 1-3 and the watch lines show.
             report_levels.insert(
@@ -2799,6 +3000,8 @@ class Run:
                     withheld=bool(self.withheld),
                 ),
             )
+        if self.update is not None:
+            self._carry_flags(report_id)
         html_path = None
         if self.out_dir is not None:
             self.out_dir.mkdir(parents=True, exist_ok=True)
