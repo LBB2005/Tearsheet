@@ -141,6 +141,46 @@ def cmd_lockdown_check(args: argparse.Namespace) -> int:
     return 0 if report.passed else 1
 
 
+def update_plan(sections: str | None):
+    """The `--sections` list as an update's plan: none given means whatever is out of date,
+    "" the numbers only, and "risks,news" exactly those. ValueError names an unknown section."""
+    from tearsheet.ai.schemas import SectionKey
+    from tearsheet.section_refresh import UpdatePlan
+
+    if sections is None:
+        return UpdatePlan(ticked=None)
+    valid = {k.value: k for k in SectionKey}
+    names = [n.strip().lower() for n in sections.split(",") if n.strip()]
+    unknown = [n for n in names if n not in valid]
+    if unknown:
+        raise ValueError(
+            f"Unknown section {', '.join(unknown)}. The sections are: {', '.join(valid)}."
+        )
+    return UpdatePlan(ticked=frozenset(valid[n] for n in names))
+
+
+async def _has_report_to_update(conn, data, method, query: str) -> bool:
+    """Whether the company has a version an update could start from. Resolves the company the
+    way a run does, so the CLI can refuse before the run quietly becomes a full report."""
+    from tearsheet.resolve import NotCovered, resolve
+    from tearsheet.section_refresh import newest_version
+
+    tickers = await data.sec_tickers()
+    refreshed = await data.holdings(tickers, today=datetime.now(UTC).date())
+    aliases = {str(k).lower(): int(v) for k, v in (method.aliases.get("aliases") or {}).items()}
+    try:
+        found = resolve(
+            query,
+            tickers,
+            refreshed.holdings,
+            aliases=aliases,
+            member_ciks=[c.cik for c in refreshed.holdings.companies()],
+        )
+    except NotCovered:
+        return True  # the run itself reports what it couldn't find
+    return newest_version(conn, found.cik) is not None
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     from pathlib import Path
 
@@ -148,6 +188,22 @@ def cmd_run(args: argparse.Namespace) -> int:
     from tearsheet.pipeline import Run, new_run_id
     from tearsheet.rawstore import RawStore
     from tearsheet.sources import LiveData, StoredData
+
+    update = None
+    if args.update:
+        if not args.full:
+            print(
+                "--update needs --full: an update is a version of a full report.", file=sys.stderr
+            )
+            return 2
+        try:
+            update = update_plan(args.sections)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+    elif args.sections is not None:
+        print("--sections needs --update.", file=sys.stderr)
+        return 2
 
     paths, database = _open(args, "run")
     ai = checker = None
@@ -177,7 +233,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                 print(f"  {step} ...", flush=True)
 
         kind = "full method" if args.full else "thin slice, Phase 1a"
-        print(f"Report on {args.ticker} ({kind}){' with no AI' if ai is None else ''}.")
+        what = "Update of" if update else "Report on"
+        print(f"{what} {args.ticker} ({kind}){' with no AI' if ai is None else ''}.")
         if args.stored:
             today = datetime.now(UTC).date()
             data = StoredData(
@@ -195,7 +252,13 @@ def cmd_run(args: argparse.Namespace) -> int:
                 progress=progress,
                 run_id=run_id,
                 checker=checker,
+                update=update,
             )
+            if update and not asyncio.run(
+                _has_report_to_update(database.conn, data, method, args.ticker)
+            ):
+                print(f"{args.ticker} has no report to update.", file=sys.stderr)
+                return 2
             result = asyncio.run(_closing(run.run(args.ticker), ai, checker))
         else:
             from tearsheet.http import HttpClient
@@ -224,10 +287,18 @@ def cmd_run(args: argparse.Namespace) -> int:
                         # Live full-method runs log official predictions (item 35).
                         log_predictions=args.full,
                         backup_dir=config.backup_folder(settings),
+                        update=update,
                     )
+                    if update and not await _has_report_to_update(
+                        database.conn, data, method, args.ticker
+                    ):
+                        return None
                     return await _closing(run.run(args.ticker), ai, checker)
 
             result = asyncio.run(go())
+            if result is None:
+                print(f"{args.ticker} has no report to update.", file=sys.stderr)
+                return 2
     finally:
         for client in (ai, checker):
             if client is not None:
@@ -820,6 +891,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument(
         "--risk-free", type=float, default=4.25, help="with --stored: the 10-year yield, in percent"
+    )
+    run.add_argument(
+        "--update",
+        action="store_true",
+        help="with --full: write an updated version of the company's newest report, rewriting "
+        "only its out-of-date AI sections and carrying the rest",
+    )
+    run.add_argument(
+        "--sections",
+        metavar="LIST",
+        help="with --update: rewrite exactly these sections (business, risks, results, news, "
+        'trends, watch; comma-separated); "" rewrites none, only the numbers are worked again',
     )
     run.set_defaults(handler=cmd_run)
 

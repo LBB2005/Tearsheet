@@ -112,6 +112,104 @@ def test_run_offline_with_no_ai(monkeypatch, tmp_path, capsys):
     assert "Rating: Hold" in out and "a note" in out and "r.html" in out
 
 
+def _update_setup(monkeypatch, tmp_path, *, base=True):
+    """A data folder holding one full base report on the fake company (written a day before the
+    update, from Base data and the fake AI tool), with the clock and StoredData faked so the
+    update reads the same data at the same moment, offline."""
+    from tearsheet import pipeline, sources
+    from tests.test_pipeline import NOW
+    from tests.test_section_refresh import Base, run_base
+
+    monkeypatch.setattr(pipeline, "_now", lambda: NOW)
+    monkeypatch.setattr(sources, "StoredData", lambda *args, **kwargs: Base())
+    folder = tmp_path / "data"
+    database = open_database(config.Paths(folder).ensure().db)
+    try:
+        if base:
+            run_base(database, tmp_path, age_days=1)
+    finally:
+        database.close()
+    return folder
+
+
+def _update_argv(folder, tmp_path, *extra):
+    return [
+        "--data-dir",
+        str(folder),
+        "run",
+        "T0",
+        "--full",
+        "--update",
+        "--no-ai",
+        "--stored",
+        str(tmp_path),
+        *extra,
+    ]
+
+
+def test_run_update_with_stored_data_and_no_ai_carries_every_section(monkeypatch, tmp_path, capsys):
+    folder = _update_setup(monkeypatch, tmp_path)
+    assert cli.main(_update_argv(folder, tmp_path)) == 0
+    assert "Update of T0 (full method)" in capsys.readouterr().out
+    database = open_database(config.Paths(folder).db)
+    try:
+        conn = database.conn
+        [report_id] = [
+            r[0]
+            for r in conn.execute(
+                "SELECT r.report_id FROM reports r JOIN runs u ON u.run_id = r.run_id"
+                " WHERE u.updates_report_id IS NOT NULL"
+            )
+        ]
+        origins = dict(
+            conn.execute(
+                "SELECT key, status FROM section_origins WHERE report_id = ?", (report_id,)
+            ).fetchall()
+        )
+        assert set(origins) == {"business", "risks", "results", "news", "trends", "watch"}
+        # Nothing was out of date (same filings, a day old, current prompts), so no section was
+        # rewritten and none fell back to old text: all six are carried.
+        assert set(origins.values()) == {"carried"}
+        assert conn.execute("SELECT COUNT(*) FROM predictions").fetchone()[0] == 0
+    finally:
+        database.close()
+
+
+def test_run_update_refuses_without_full(monkeypatch, tmp_path, capsys):
+    folder = _update_setup(monkeypatch, tmp_path)
+    argv = [a for a in _update_argv(folder, tmp_path) if a != "--full"]
+    assert cli.main(argv) == 2
+    assert "--update needs --full" in capsys.readouterr().err
+
+
+def test_run_update_refuses_a_company_with_no_report(monkeypatch, tmp_path, capsys):
+    folder = _update_setup(monkeypatch, tmp_path, base=False)
+    assert cli.main(_update_argv(folder, tmp_path)) == 2
+    assert "T0 has no report to update." in capsys.readouterr().err
+
+
+def test_run_update_refuses_an_unknown_section(monkeypatch, tmp_path, capsys):
+    folder = _update_setup(monkeypatch, tmp_path)
+    assert cli.main(_update_argv(folder, tmp_path, "--sections", "risks,gossip")) == 2
+    err = capsys.readouterr().err
+    assert "gossip" in err and "business, risks, results, news, trends, watch" in err
+
+
+def test_run_sections_needs_update(monkeypatch, tmp_path, capsys):
+    folder = _update_setup(monkeypatch, tmp_path)
+    argv = [a for a in _update_argv(folder, tmp_path) if a != "--update"]
+    assert cli.main([*argv, "--sections", "risks"]) == 2
+    assert "--sections needs --update" in capsys.readouterr().err
+
+
+def test_run_update_sections_make_a_ticked_plan(monkeypatch, tmp_path):
+    from tearsheet.ai.schemas import SectionKey
+
+    assert cli.update_plan("").ticked == frozenset()
+    assert cli.update_plan(None).ticked is None
+    assert cli.update_plan("risks, news").ticked == {SectionKey.RISKS, SectionKey.NEWS}
+
+
 def test_news_sites_with_nothing_read_yet(tmp_path, capsys):
     assert cli.main(["--data-dir", str(tmp_path), "news-sites"]) == 0
     assert "No articles have been read or skipped yet." in capsys.readouterr().out
