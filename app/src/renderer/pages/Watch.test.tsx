@@ -187,6 +187,8 @@ describe('queue, compare and alerts', () => {
     expect(bridge.planLine).toHaveBeenCalledWith(expect.any(Array), { existing: 'update' })
     expect(screen.queryByRole('button', { name: 'Add to the line' })).toBeNull()
     expect(bridge.addToLine).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'OK' }))
+    expect(screen.queryByText(/are up to date/)).toBeNull()
   })
 
   test('Queue reports asks the line first, then adds on Yes', async () => {
@@ -330,15 +332,29 @@ describe('the rest of the page', () => {
 
   test('a company can be queued from its panel, and the strip opens a company', async () => {
     const line = (await bridge.getLine()).result!
-    bridge.planLine.mockResolvedValue({ ok: true, result: { items: [{ ticker: 'MU', name: 'Micron', official: false }], skipped: [], line } })
+    bridge.planLine.mockResolvedValue({ ok: true, result: { items: [{ ticker: 'MU', name: 'Micron', official: false, kind: 'update', calls: 8 }], skipped: [], line } })
     const { user } = await openWatch_()
     await user.click(within(screen.getByRole('region', { name: 'Needs a look' })).getByRole('button', { name: /^MU/ }))
     await waitFor(() => expect(detail()).toHaveTextContent('Micron Technology'))
     await user.click(within(detail()).getByRole('button', { name: 'Queue an update' }))
-    expect(await screen.findByText(/^1 (update|full report)\./)).toBeInTheDocument()
+    expect(await screen.findByText(/^1 update\. About 8 AI calls/)).toBeInTheDocument()
     expect(bridge.planLine).toHaveBeenCalledWith(['MU'], { existing: 'update' })
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByText(/^1 (update|full report)\./)).toBeNull()
+    expect(screen.queryByText(/^1 update\./)).toBeNull()
+  })
+
+  test('a company with no report is planned and added as a full report', async () => {
+    const page = (await bridge.getWatchlist()).result!
+    bridge.getWatchlist.mockResolvedValue({ ok: true, result: { ...page, rows: page.rows.map((r) => (r.ticker === 'LULU' ? { ...r, queued: null } : r)) } })
+    const line = (await bridge.getLine()).result!
+    bridge.planLine.mockResolvedValue({ ok: true, result: { items: [{ ticker: 'LULU', name: 'Lululemon', official: true, kind: 'full' }], skipped: [], line } })
+    const { user } = await openWatch_()
+    await user.click(screen.getAllByRole('button', { name: /^LULU/ })[0])
+    await user.click(await within(detail()).findByRole('button', { name: 'Queue a report' }))
+    expect(await screen.findByText(/LULU: an official prediction/)).toBeInTheDocument()
+    expect(bridge.planLine).toHaveBeenCalledWith(['LULU'], { existing: 'full' })
+    await user.click(screen.getByRole('button', { name: 'Add to the line' }))
+    expect(bridge.addToLine).toHaveBeenCalledWith(['LULU'], { existing: 'full' })
   })
 })
 

@@ -5,8 +5,8 @@
 
 import type { LinePlan, WatchList, WatchPage, WatchReason, WatchRow } from '../../shared/protocol'
 import { dayOf } from '../dig/dig'
-import { skipGroups } from '../home/line'
-import { dayText, shortDate } from '../nav'
+import { skipGroups, slotsOpen } from '../home/line'
+import { dayText } from '../nav'
 
 // An engine sentence with its dates as the app writes them: "the 7 Nov 2026 report" reads "the
 // Nov 7 report" (nav.ts dayText), so the strip and the panel match the rest of the window.
@@ -134,7 +134,7 @@ export function toQueue(rows: WatchRow[]): WatchRow[] {
 // card's wording instead of claiming everything is up to date.
 export function nothingToQueue(plan: LinePlan, n: number, now: Date = new Date()): string {
   const next = plan.next_slots?.[0]
-  const slot = next ? ` The next official slot opens ${shortDate(next.day, now)}.` : ''
+  const slot = next ? ` ${slotsOpen(next, now)}` : ''
   const skips = plan.skipped
   if (skips.length === 0) return 'Nothing to queue.'
   if (skips.every((s) => s.kind === 'up_to_date')) {

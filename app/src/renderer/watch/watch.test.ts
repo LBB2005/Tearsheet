@@ -97,7 +97,8 @@ describe('nothing to queue', () => {
   const NOW = new Date('2026-11-28T12:00:00')
   const eleven = Array.from({ length: 11 }, (_, i) => skip(`T${i}`, 'up_to_date'))
   test('says every company is up to date, and when the next slot opens', () => {
-    expect(nothingToQueue(plan(eleven, [{ day: '2026-12-09', count: 3 }]), 11, NOW)).toBe('All 11 are up to date. The next official slot opens Dec 9.')
+    expect(nothingToQueue(plan(eleven, [{ day: '2026-12-09', count: 3 }]), 11, NOW)).toBe('All 11 are up to date. The next 3 official slots open Dec 9.')
+    expect(nothingToQueue(plan(eleven, [{ day: '2026-12-09', count: 1 }]), 11, NOW)).toBe('All 11 are up to date. The next official slot opens Dec 9.')
   })
   test('ends after "up to date." without a slot', () => {
     expect(nothingToQueue(plan(eleven), 11, NOW)).toBe('All 11 are up to date.')

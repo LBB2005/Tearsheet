@@ -111,6 +111,7 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
   const [nameText, setNameText] = useState('')
   const [adding, setAdding] = useState('')
   const [busy, setBusy] = useState(false)
+  const queueing = useRef(false) // an Add to the line is on its way (a double click sends one)
   const [lists, setListsOpen] = useState(false)
   const [newFor, setNewFor] = useState(false)
   const [queueAsk, setQueueAsk] = useState<{ tickers: string[]; text: string; existing: 'update' | 'full' } | null>(null)
@@ -344,8 +345,11 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
     })
   }
   const queue = async () => {
-    if (!queueAsk) return
-    const r = await window.tearsheet.addToLine(queueAsk.tickers, { existing: queueAsk.existing })
+    if (!queueAsk || queueing.current) return
+    queueing.current = true
+    const r = await window.tearsheet.addToLine(queueAsk.tickers, { existing: queueAsk.existing }).finally(() => {
+      queueing.current = false
+    })
     setQueueAsk(null)
     if (!r.ok) return onNotify('Couldn’t add to the report line', why(r), 'stop')
     onNotify(`Added ${queueAsk.tickers.length} to the report line`, 'They’re written one after another; the sidebar shows progress.')
@@ -618,7 +622,7 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
             </button>
           </span>
         ) : (
-          <button className="btn2 sm" disabled={queueN === 0} onClick={() => void askQueue()} title="Every company not in the line: an update when it has a report and something is out of date, a full report when it has none">
+          <button className="btn2 sm" disabled={queueN === 0} onClick={() => void askQueue()} title={queueN === 0 ? 'Every company here is already in the report line.' : 'Every company not in the line: an update when it has a report and something is out of date, a full report when it has none'}>
             Queue{queueN ? ` ${queueN}` : ''}
           </button>
         )}
