@@ -640,3 +640,8 @@ def test_protocol_version_is_13():
     assert {SectionStatus, Updated, PlanProgress} <= set(ALL_MODELS)
     # The plan checks ask SEC for each company's filing list: off the request loop.
     assert {"plan_line", "add_to_line"} <= OFF_LOOP
+    # Their own TypeScript names, apart from the plan's `sections` list (R17).
+    defs = schema()["$defs"]
+    assert defs["Updated"]["properties"]["sections"]["title"] == "SectionCount"
+    assert defs["LineItem"]["properties"]["sections"]["title"] == "LineSections"
+    assert defs["LineItem"]["properties"]["kind"]["title"] == "LineKind"

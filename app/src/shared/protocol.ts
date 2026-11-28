@@ -524,7 +524,7 @@ export type Footer = string;
 export type FileName1 = string;
 export type DataBase641 = string;
 export type Rewritten1 = number;
-export type Sections1 = number;
+export type SectionCount = number;
 export type ReportId15 = string;
 export type RunId5 = string;
 export type Cik21 = number | null;
@@ -693,7 +693,7 @@ export type Code4 = string | null;
 export type Message2 = string | null;
 export type Resumable1 = boolean | null;
 export type LineKind = "full" | "update";
-export type Sections2 = ("business" | "risks" | "results" | "news" | "trends" | "watch")[] | null;
+export type LineSections = ("business" | "risks" | "results" | "news" | "trends" | "watch")[] | null;
 export type Statuses = SectionStatus[] | null;
 export type Calls1 = number | null;
 export type CallsMax = number | null;
@@ -2035,7 +2035,7 @@ export interface Rows5 {
  */
 export interface Updated {
   rewritten: Rewritten1;
-  sections: Sections1;
+  sections: SectionCount;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2408,7 +2408,7 @@ export interface LineItem {
   message?: Message2;
   resumable?: Resumable1;
   kind?: LineKind;
-  sections?: Sections2;
+  sections?: LineSections;
   statuses?: Statuses;
   calls?: Calls1;
   calls_max?: CallsMax;

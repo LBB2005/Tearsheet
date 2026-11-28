@@ -784,7 +784,8 @@ class Updated(Strict):
     were carried from an earlier version)."""
 
     rewritten: int
-    sections: int
+    # Its own title, so the generated TypeScript name doesn't read as a list of sections.
+    sections: int = Field(title="SectionCount")
 
 
 class ReportSummary(Strict):
@@ -1305,8 +1306,8 @@ class LineItem(Strict):
     # the generated TypeScript names of the other `kind` fields stay put.
     kind: Literal["full", "update"] = Field(default="full", title="LineKind")
     # An update's sections to rewrite, exactly ([] = the numbers only); None rewrites whatever
-    # is out of date when its turn comes.
-    sections: list[SectionName] | None = None
+    # is out of date when its turn comes. Its own title, as `kind`'s.
+    sections: list[SectionName] | None = Field(default=None, title="LineSections")
     # An update's sections as the plan's SEC check found them, in report order.
     statuses: list[SectionStatus] | None = None
     # About how many AI calls the update takes, and the most it could take: with one skeptic

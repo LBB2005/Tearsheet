@@ -351,6 +351,9 @@ class Server:
         # plan_line and add_to_line, one at a time: off the loop, two adds could otherwise both
         # plan a company before either adds it.
         self._plan_lock = asyncio.Lock()
+        # While an add_to_line waits for its SEC check: the tickers taken out of the line
+        # meanwhile, which it then leaves out. None when no add is waiting.
+        self._removed_while_adding: set[str] | None = None
         self._massive_limiter = None
         self._sec_limiter = None
         self.active = None  # the Run in progress
@@ -1562,12 +1565,24 @@ class Server:
 
     async def m_add_to_line(self, p) -> dict[str, Any]:
         """Plan the companies as plan_line does, then add them to the line. Answered off the
-        loop (OFF_LOOP), one plan at a time."""
+        loop (OFF_LOOP), one plan at a time. Liam's requests while it asks SEC still count: after
+        a Cancel all nothing is added (it is refused with LINE_CLEARED_WHILE_CHECKING), and a
+        company taken out of the line meanwhile is left out."""
+        from tearsheet import wording
         from tearsheet.batch import REOPENED, Skip
 
         async with self._plan_lock:
             entries, skipped = self._line_plan(p)
-            await self._check_updates(entries, p.existing, self._ticks(p, entries))
+            round_ = self.line.round
+            self._removed_while_adding = set()
+            try:
+                await self._check_updates(entries, p.existing, self._ticks(p, entries))
+            finally:
+                removed, self._removed_while_adding = self._removed_while_adding, None
+            if self.line.round != round_:
+                # Cancel all came during the check: it stands, and nothing starts.
+                raise ValueError(wording.LINE_CLEARED_WHILE_CHECKING)
+            entries = [e for e in entries if e.ticker not in removed]
             # Planned before the SEC check: a company put back in the line meanwhile (Carry
             # on puts back one that couldn't start) isn't added twice.
             taken = {e.cik for e in self.line.waiting} | (
@@ -1593,6 +1608,8 @@ class Server:
         return self._line_state()
 
     async def m_remove_from_line(self, p) -> dict[str, Any]:
+        if self._removed_while_adding is not None:
+            self._removed_while_adding.add(p.ticker)  # an add waiting for SEC leaves it out
         if self.line.remove(p.ticker):
             self._line_changed()
         return self._line_state()

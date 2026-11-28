@@ -26,19 +26,23 @@ def fake_list(monkeypatch):
 
 
 class CountedBase(Base):
-    """Base data that counts its SEC filing-list checks."""
+    """Base data that counts its SEC filing-list checks. While `gate` is set and not yet open,
+    each check waits for it, as a slow SEC would."""
 
     asked: list[int] = []
+    gate: asyncio.Event | None = None
 
     async def current_sources(self, cik, **kwargs):
         CountedBase.asked.append(cik)
+        if CountedBase.gate is not None:
+            await CountedBase.gate.wait()
         return await super().current_sources(cik, **kwargs)
 
 
 def refresh_server(tmp_path, *, base_age_days: int = 21) -> tuple[Harness, str]:
     """A Server on Base data with the fake AI tool, and one stored base report on T0 written
     `base_age_days` before the server's day. Gives the harness and the base's report ID."""
-    CountedBase.asked = []
+    CountedBase.asked, CountedBase.gate = [], None
     h = Harness(tmp_path, data_cls=CountedBase)
     # As the section-refresh tests' database has it.
     config.Settings(h.server.db.conn).set("news_articles", "on")
@@ -267,4 +271,67 @@ def test_plan_line_answers_off_the_loop_and_sends_progress(tmp_path):
         {"done": 12, "total": 12},
         {"done": 1, "total": 1},
     ]
+    h.server.close()
+
+
+async def _add_held_by_sec(h: Harness, queries: list[str], meanwhile) -> dict:
+    """An update add_to_line whose SEC check waits until `meanwhile` (a request) has been
+    answered. Gives the add's reply."""
+    CountedBase.gate = asyncio.Event()
+    await h.server.start()
+    await h.server.handle(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "add_to_line",
+                "params": {"queries": queries, "existing": "update"},
+            }
+        )
+    )
+    await asyncio.sleep(0.02)
+    assert not [m for m in h.messages if m.get("id") == 1], "the add didn't wait for SEC"
+    await meanwhile()
+    CountedBase.gate.set()
+    added = await reply_to(h, 1)
+    await h.server.wait_for_line()
+    return added
+
+
+def test_a_cancel_all_during_an_adds_sec_check_adds_nothing(tmp_path):
+    from tearsheet import wording
+
+    h, _ = refresh_server(tmp_path)
+
+    async def go():
+        async def cancel_all():
+            await h.call("clear_line", {}, id_=2)
+
+        return await _add_held_by_sec(h, ["T0", "T1"], cancel_all)
+
+    added = run(go())
+    assert added["error"]["message"] == wording.LINE_CLEARED_WHILE_CHECKING
+    line = h.server.line
+    assert line.waiting == [] and line.writing is None and line.finished == []
+    # No report started: the base is still the only run.
+    assert h.notes("report_ready") == []
+    assert h.server.db.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+    h.server.close()
+
+
+def test_a_company_taken_out_during_an_adds_sec_check_stays_out(tmp_path):
+    h, _ = refresh_server(tmp_path)
+
+    async def go():
+        async def take_out_t0():
+            await h.call("remove_from_line", {"ticker": "T0"}, id_=2)
+
+        return await _add_held_by_sec(h, ["T0", "T1"], take_out_t0)
+
+    added = run(go())
+    assert [i["ticker"] for i in added["result"]["items"]] == ["T1"]
+    finished = _line_notes(h)[-1]["finished"]
+    assert [(i["ticker"], i["outcome"], i["kind"]) for i in finished] == [("T1", "ready", "full")]
+    # Only T1's report ran: the base and one more.
+    assert h.server.db.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 2
     h.server.close()

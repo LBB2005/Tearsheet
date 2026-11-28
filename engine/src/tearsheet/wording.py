@@ -32,3 +32,9 @@ RECHECKED = "Checked again against the new rating"
 # with no sentence left (or couldn't be written), or the run stopped before drafting it.
 KEPT_OLD = "Couldn't be updated on {today:%-d %b}; this is the {written:%-d %b} text."
 NOT_UPDATED_YET = "Not updated yet: the run stopped. This is the {written:%-d %b} text."
+
+# add_to_line's answer when Cancel all came while it was asking SEC what is out of date: the
+# companies it was checking aren't added (server.m_add_to_line).
+LINE_CLEARED_WHILE_CHECKING = (
+    "The line was cleared while this was being checked, so nothing was added."
+)
