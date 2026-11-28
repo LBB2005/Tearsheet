@@ -12,6 +12,7 @@ export type Motion = boolean;
 export type Limit = number;
 export type Offset = number;
 export type Hidden = boolean;
+export type Cik = number | null;
 export type ClaimId = string;
 export type Note = string | null;
 export type Accession = string;
@@ -62,7 +63,7 @@ export type AppVersion = string | null;
  * @maxItems 1000
  */
 export type ReportIds = [string, ...string[]];
-export type Cik = number;
+export type Cik1 = number;
 export type Pinned = boolean;
 export type Queries = string[];
 export type Group = ("all" | "sector" | "rest") | null;
@@ -71,9 +72,9 @@ export type SkipRecent = boolean;
 export type Existing = "full" | "update";
 export type Sections = ("business" | "risks" | "results" | "news" | "trends" | "watch")[] | null;
 export type LineTicker = string;
-export type Cik1 = number | null;
+export type Cik2 = number | null;
 export type Limit2 = number;
-export type Cik2 = number;
+export type Cik3 = number;
 export type Since1 = string;
 export type WatchName = string;
 export type ListId = number;
@@ -96,7 +97,7 @@ export type ListId3 = number;
  * @maxItems 1000
  */
 export type Ciks1 = [number, ...number[]];
-export type Cik3 = number;
+export type Cik4 = number;
 export type Position = number;
 export type AddedAt = string;
 export type AddedAs = string;
@@ -106,7 +107,7 @@ export type ListId4 = number;
  * @maxItems 1000
  */
 export type Items = [WatchItemBack, ...WatchItemBack[]];
-export type Cik4 = number;
+export type Cik5 = number;
 export type Note1 = string;
 /**
  * @minItems 1
@@ -118,8 +119,8 @@ export type Trigger = boolean | null;
 export type Move = number | null;
 export type Age = boolean | null;
 export type Ciks3 = number[] | null;
-export type Cik5 = number;
 export type Cik6 = number;
+export type Cik7 = number;
 export type Tool2 = ("claude" | "codex") | null;
 /**
  * @minItems 1
@@ -201,7 +202,7 @@ export type BuyTrigger = number | null;
 export type SellTrigger = number | null;
 export type Key3 = string;
 export type Label2 = string;
-export type Cik7 = number;
+export type Cik8 = number;
 export type Ticker1 = string;
 export type Name = string;
 export type Sector = string | null;
@@ -265,7 +266,7 @@ export type Neutral = number;
 export type Negative = number;
 export type Unknown = number;
 export type Source1 = string;
-export type Cik8 = number;
+export type Cik9 = number;
 export type Ticker2 = string;
 export type Name1 = string;
 export type IsCompany = boolean;
@@ -313,13 +314,13 @@ export type Name2 = string;
 export type State8 = "ok" | "stale" | "off" | "down";
 export type AsOf7 = string | null;
 export type SnapshotId = string;
-export type Cik9 = number;
+export type Cik10 = number;
 export type CreatedAt = string;
 export type CloseDate1 = string | null;
 export type ReportId8 = string | null;
 export type RunId2 = string | null;
 export type Sources = DigSource[];
-export type Cik10 = number;
+export type Cik11 = number;
 export type Ticker3 = string;
 export type Name3 = string;
 export type HasReport = boolean;
@@ -346,7 +347,7 @@ export type Id3 = string;
 export type Text2 = string;
 export type Reasons = string[];
 export type TakeId = string;
-export type Cik11 = number;
+export type Cik12 = number;
 export type SnapshotId1 = string;
 export type ReportId9 = string | null;
 export type CreatedAt1 = string;
@@ -358,24 +359,24 @@ export type Removed = DigTakeRemoved[];
 export type Rewritten = boolean;
 export type Notes = string[];
 export type TakeId1 = string;
-export type Cik12 = number;
+export type Cik13 = number;
 export type Ticker4 = string;
 export type Step = "refreshing" | "writing" | "checking" | "rewriting" | "saving";
-export type Cik13 = number;
+export type Cik14 = number;
 export type Takes = DigTake[];
 export type Blocked = string | null;
 export type TakeId2 = string;
-export type Cik14 = number;
-export type TakeId3 = string;
 export type Cik15 = number;
+export type TakeId3 = string;
+export type Cik16 = number;
 export type Step1 = "refreshing" | "writing" | "checking" | "rewriting" | "saving";
 export type TakeId4 = string;
-export type Cik16 = number;
+export type Cik17 = number;
 export type Saved = boolean;
 export type Code1 = string | null;
 export type Message = string | null;
 export type ResetAt = string | null;
-export type Cik17 = number;
+export type Cik18 = number;
 export type Name4 = string;
 export type Ticker5 = string;
 export type RunId3 = string;
@@ -412,13 +413,13 @@ export type Source2 = string;
 export type ReportId10 = string;
 export type RunId4 = string;
 export type Ticker7 = string;
-export type Cik18 = number | null;
+export type Cik19 = number | null;
 export type Name7 = string | null;
 export type CreatedAt2 = string;
 export type NarrativeComplete = boolean;
 export type Kept = number | null;
 export type Html = string;
-export type Cik19 = number;
+export type Cik20 = number;
 export type Ticker8 = string;
 export type Name8 = string;
 export type ReportId11 = string;
@@ -436,7 +437,7 @@ export type Pinned1 = boolean;
 export type Ticker9 = string;
 export type Name9 = string;
 export type Sector3 = string | null;
-export type Cik20 = number;
+export type Cik21 = number;
 export type ReportId12 = string | null;
 export type ReportDate4 = string | null;
 export type PeerRule = string | null;
@@ -527,7 +528,7 @@ export type Rewritten1 = number;
 export type SectionCount = number;
 export type ReportId15 = string;
 export type RunId5 = string;
-export type Cik21 = number | null;
+export type Cik22 = number | null;
 export type Ticker12 = string | null;
 export type Name13 = string | null;
 export type CreatedAt4 = string;
@@ -549,7 +550,7 @@ export type CompanyReturn = number | null;
 export type EndDate = string | null;
 export type InsideRange = boolean | null;
 export type PredictionId = string;
-export type Cik22 = number;
+export type Cik23 = number;
 export type Ticker13 = string;
 export type RunAt = string;
 export type Rating5 = string;
@@ -566,7 +567,7 @@ export type Uncertainty1 = string | null;
 export type ReportId16 = string | null;
 export type Price2 = number | null;
 export type PriceDate3 = string | null;
-export type Cik23 = number;
+export type Cik24 = number;
 export type Total2 = (number | null)[];
 export type Dates2 = string[];
 export type Spy3 = (number | null)[];
@@ -733,7 +734,7 @@ export type Age1 = boolean;
 export type Kind3 =
   "outside" | "trigger" | "near_trigger" | "moved" | "slot_open" | "no_report" | "stale" | "left_index";
 export type Text6 = string;
-export type Cik24 = number;
+export type Cik25 = number;
 export type WatchTicker = string;
 export type WatchCompany = string;
 export type WatchSector = string | null;
@@ -768,7 +769,7 @@ export type PricesNote = string | null;
 export type Query3 = string;
 export type Reason2 = string;
 export type Kind4 = "unknown" | "twice" | "in_list";
-export type Cik25 = number;
+export type Cik26 = number;
 export type WatchTicker1 = string;
 export type WatchCompany1 = string;
 export type Note14 = string | null;
@@ -778,10 +779,10 @@ export type Removed1 = WatchItemBack[];
 export type ListId6 = number;
 export type Leaving = number[];
 export type WithNotes = number[];
-export type Cik26 = number;
+export type Cik27 = number;
 export type NoteAt = string;
 export type EventId = number;
-export type Cik27 = number;
+export type Cik28 = number;
 export type WatchTicker2 = string;
 export type Kind5 = "range" | "trigger_buy" | "trigger_sell" | "move" | "age";
 export type Side2 = string;
@@ -837,6 +838,7 @@ export interface ListReportsParams {
   limit?: Limit;
   offset?: Offset;
   hidden?: Hidden;
+  cik?: Cik;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -962,7 +964,7 @@ export interface ReportIdsParams {
  * via the `definition` "PinParams".
  */
 export interface PinParams {
-  cik: Cik;
+  cik: Cik1;
   pinned: Pinned;
 }
 /**
@@ -989,7 +991,7 @@ export interface TickerParams {
  * via the `definition` "WatchEventsParams".
  */
 export interface WatchEventsParams {
-  cik?: Cik1;
+  cik?: Cik2;
   limit?: Limit2;
 }
 /**
@@ -999,7 +1001,7 @@ export interface WatchEventsParams {
  * via the `definition` "WatchPricesParams".
  */
 export interface WatchPricesParams {
-  cik: Cik2;
+  cik: Cik3;
   since: Since1;
 }
 /**
@@ -1052,7 +1054,7 @@ export interface WatchCiksParams {
  * via the `definition` "WatchItemBack".
  */
 export interface WatchItemBack {
-  cik: Cik3;
+  cik: Cik4;
   position: Position;
   added_at: AddedAt;
   added_as: AddedAs;
@@ -1070,7 +1072,7 @@ export interface WatchRestoreParams {
  * via the `definition` "WatchNoteParams".
  */
 export interface WatchNoteParams {
-  cik: Cik4;
+  cik: Cik5;
   note: Note1;
 }
 /**
@@ -1098,7 +1100,7 @@ export interface WatchSeenParams {
  * via the `definition` "DigParams".
  */
 export interface DigParams {
-  cik: Cik5;
+  cik: Cik6;
 }
 /**
  * Dig deeper's AI take on one company, on the chosen AI tool (else the usual one).
@@ -1107,7 +1109,7 @@ export interface DigParams {
  * via the `definition` "TakeParams".
  */
 export interface TakeParams {
-  cik: Cik6;
+  cik: Cik7;
   tool?: Tool2;
 }
 /**
@@ -1269,7 +1271,7 @@ export interface DigColumn {
  * via the `definition` "DigHeader".
  */
 export interface DigHeader {
-  cik: Cik7;
+  cik: Cik8;
   ticker: Ticker1;
   name: Name;
   sector: Sector;
@@ -1394,7 +1396,7 @@ export interface DigTone {
  * via the `definition` "DigPeerRow".
  */
 export interface DigPeerRow {
-  cik: Cik8;
+  cik: Cik9;
   ticker: Ticker2;
   name: Name1;
   is_company: IsCompany;
@@ -1496,7 +1498,7 @@ export interface DigSource {
  */
 export interface DigSnapshot {
   snapshot_id: SnapshotId;
-  cik: Cik9;
+  cik: Cik10;
   created_at: CreatedAt;
   close_date: CloseDate1;
   report_id: ReportId8;
@@ -1522,7 +1524,7 @@ export interface Versions {
  * via the `definition` "DigPage".
  */
 export interface DigPage {
-  cik: Cik10;
+  cik: Cik11;
   ticker: Ticker3;
   name: Name3;
   has_report: HasReport;
@@ -1588,7 +1590,7 @@ export interface DigTakeRemoved {
  */
 export interface DigTake {
   take_id: TakeId;
-  cik: Cik11;
+  cik: Cik12;
   snapshot_id: SnapshotId1;
   report_id: ReportId9;
   created_at: CreatedAt1;
@@ -1615,7 +1617,7 @@ export interface DirectionSplit {
  */
 export interface TakeRunning {
   take_id: TakeId1;
-  cik: Cik12;
+  cik: Cik13;
   ticker: Ticker4;
   step: Step;
 }
@@ -1627,7 +1629,7 @@ export interface TakeRunning {
  * via the `definition` "TakeList".
  */
 export interface TakeList {
-  cik: Cik13;
+  cik: Cik14;
   takes: Takes;
   running: TakeRunning | null;
   blocked: Blocked;
@@ -1638,7 +1640,7 @@ export interface TakeList {
  */
 export interface TakeStarted {
   take_id: TakeId2;
-  cik: Cik14;
+  cik: Cik15;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -1646,7 +1648,7 @@ export interface TakeStarted {
  */
 export interface TakeProgress {
   take_id: TakeId3;
-  cik: Cik15;
+  cik: Cik16;
   step: Step1;
 }
 /**
@@ -1657,7 +1659,7 @@ export interface TakeProgress {
  */
 export interface TakeDone {
   take_id: TakeId4;
-  cik: Cik16;
+  cik: Cik17;
   saved: Saved;
   code: Code1;
   message: Message;
@@ -1668,7 +1670,7 @@ export interface TakeDone {
  * via the `definition` "Candidate".
  */
 export interface Candidate {
-  cik: Cik17;
+  cik: Cik18;
   name: Name4;
   ticker: Ticker5;
 }
@@ -1763,7 +1765,7 @@ export interface ReportResult {
   report_id: ReportId10;
   run_id: RunId4;
   ticker: Ticker7;
-  cik: Cik18;
+  cik: Cik19;
   name: Name7;
   created_at: CreatedAt2;
   narrative_complete: NarrativeComplete;
@@ -1777,7 +1779,7 @@ export interface ReportResult {
  * via the `definition` "CompanyRow".
  */
 export interface CompanyRow {
-  cik: Cik19;
+  cik: Cik20;
   ticker: Ticker8;
   name: Name8;
   report_id: ReportId11;
@@ -1801,7 +1803,7 @@ export interface SearchHit {
   ticker: Ticker9;
   name: Name9;
   sector: Sector3;
-  cik: Cik20;
+  cik: Cik21;
   report_id: ReportId12;
   report_date: ReportDate4;
   peer_rule?: PeerRule;
@@ -2044,7 +2046,7 @@ export interface Updated {
 export interface ReportSummary {
   report_id: ReportId15;
   run_id: RunId5;
-  cik: Cik21;
+  cik: Cik22;
   ticker: Ticker12;
   name: Name13;
   created_at: CreatedAt4;
@@ -2099,7 +2101,7 @@ export interface Grade {
  */
 export interface PredictionSummary {
   prediction_id: PredictionId;
-  cik: Cik22;
+  cik: Cik23;
   ticker: Ticker13;
   run_at: RunAt;
   rating: Rating5;
@@ -2122,7 +2124,7 @@ export interface PredictionSummary {
  * via the `definition` "PriceLine".
  */
 export interface PriceLine1 {
-  cik: Cik23;
+  cik: Cik24;
   total: Total2;
 }
 /**
@@ -2542,7 +2544,7 @@ export interface WatchReason {
  * via the `definition` "WatchRow".
  */
 export interface WatchRow {
-  cik: Cik24;
+  cik: Cik25;
   ticker: WatchTicker;
   name: WatchCompany;
   sector?: WatchSector;
@@ -2604,7 +2606,7 @@ export interface WatchSkip {
  * via the `definition` "WatchAdded".
  */
 export interface WatchAdded {
-  cik: Cik25;
+  cik: Cik26;
   ticker: WatchTicker1;
   name: WatchCompany1;
   note?: Note14;
@@ -2639,7 +2641,7 @@ export interface WatchDeleted {
  * via the `definition` "WatchNoteSaved".
  */
 export interface WatchNoteSaved {
-  cik: Cik26;
+  cik: Cik27;
   note_at: NoteAt;
 }
 /**
@@ -2648,7 +2650,7 @@ export interface WatchNoteSaved {
  */
 export interface WatchEvent {
   event_id: EventId;
-  cik: Cik27;
+  cik: Cik28;
   ticker: WatchTicker2;
   kind: Kind5;
   side: Side2;

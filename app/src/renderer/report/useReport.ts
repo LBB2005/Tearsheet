@@ -122,6 +122,9 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
   const [chart, setChart] = useState<'closed' | 'open' | 'closing'>('closed')
   const [split, setSplitState] = useState<Split | null>(null)
   const [list, setList] = useState<ReportSummary[]>([])
+  // The shown company's own reports, all of them: the sidebar's list is capped, so a company's
+  // oldest versions would fall out of the date menu.
+  const [company, setCompany] = useState<ReportSummary[]>([])
   const [flag, setFlag] = useState<FlagRequest | null>(null)
   const [numbersVersion, setNumbersVersion] = useState(0)
   // The panel and its views' memory belong to one report. Another report starts on the price
@@ -208,6 +211,19 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
       live = false
     }
   }, [active, reportId, refresh])
+
+  // The shown company's every version, for the date menu.
+  const shownCik = report?.cik ?? null
+  useEffect(() => {
+    if (!active || !reportId || shownCik === null) return
+    let live = true
+    void window.tearsheet.listReports(undefined, false, shownCik).then((r) => {
+      if (live && r.ok && r.result) setCompany(r.result)
+    })
+    return () => {
+      live = false
+    }
+  }, [active, reportId, shownCik, refresh])
 
   // A Flag link in the frame. The sheet names the claim by the report on show.
   const html = useRef<string | undefined>(undefined)
@@ -329,7 +345,7 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
     panel: mine.panel,
     memory: mine.memory,
     numbersVersion,
-    others: report ? otherReports(list, report.cik, report.report_id) : [],
+    others: report ? otherReports(company, report.cik, report.report_id) : [],
     flag,
     show,
     setSide,

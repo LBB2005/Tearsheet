@@ -54,9 +54,20 @@ describe('otherReports', () => {
 })
 
 describe('reportChoice', () => {
-  it('names a report by its date, with its rating', () => {
-    expect(reportChoice(summary('rep-old', '2026-11-03T12:30:00+00:00'), NOW)).toEqual({ label: 'Report of Nov 3', note: 'Hold' })
-    expect(reportChoice(summary('rep-old', '2026-11-03T12:30:00+00:00', 1045810, null), NOW)).toEqual({ label: 'Report of Nov 3', note: 'No rating' })
+  it('names a report by its date, with its rating, and says it is a full one', () => {
+    expect(reportChoice(summary('rep-old', '2026-11-03T12:30:00+00:00'), NOW)).toEqual({ label: 'Report of Nov 3 · full', note: 'Hold' })
+    expect(reportChoice(summary('rep-old', '2026-11-03T12:30:00+00:00', 1045810, null), NOW)).toEqual({ label: 'Report of Nov 3 · full', note: 'No rating' })
+    expect(reportChoice({ ...summary('rep-old', '2026-11-03T12:30:00+00:00'), updated: null }, NOW).label).toBe('Report of Nov 3 · full')
+  })
+
+  it('an updated version says how much was rewritten', () => {
+    const row = { ...summary('rep-up', '2026-11-26T09:00:00Z'), updated: { rewritten: 4, sections: 6 } }
+    expect(reportChoice(row, NOW)).toEqual({ label: 'Nov 26 · updated (4 of 6 sections)', note: 'Hold' })
+    expect(reportChoice({ ...row, updated: { rewritten: 0, sections: 6 } }, NOW).label).toBe('Nov 26 · updated (0 of 6 sections)')
+  })
+
+  it('adds the year to an older date, as shortDate does', () => {
+    expect(reportChoice(summary('rep-old', '2025-11-03T12:30:00+00:00'), NOW).label).toBe('Report of Nov 3, 2025 · full')
   })
 })
 

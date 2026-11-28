@@ -124,13 +124,13 @@ describe('the report page', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Nov 5' }))
     const others = within(screen.getByRole('menu', { name: 'Other reports' }))
-    expect(others.getByRole('menuitem', { name: /Report of Oct 1\s*Hold/ })).toHaveFocus()
+    expect(others.getByRole('menuitem', { name: /Report of Oct 1 · full\s*Hold/ })).toHaveFocus()
     await user.keyboard('{ArrowDown}{Escape}')
     expect(screen.queryByRole('menu')).toBeNull()
     expect(screen.getByRole('button', { name: 'Nov 5' })).toHaveFocus()
 
     await user.click(screen.getByRole('button', { name: 'Nov 5' }))
-    await user.click(screen.getByRole('menuitem', { name: /Report of Oct 1/ }))
+    await user.click(screen.getByRole('menuitem', { name: /Report of Oct 1 · full/ }))
     await waitFor(() => expect(bridge.getReport).toHaveBeenLastCalledWith('r-aapl-1', expect.anything()))
     await waitFor(() => expect(frameHeading()).toBe('AAPL summary text'))
     expect(await screen.findByRole('button', { name: 'Oct 1' })).toBeInTheDocument()

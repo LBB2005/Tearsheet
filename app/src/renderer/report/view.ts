@@ -41,9 +41,14 @@ export function otherReports(list: ReportSummary[], cik: number | null, currentI
     .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
 }
 
-// One row of that menu.
+// One row of that menu: "Report of Nov 5 · full", or for an updated version "Nov 26 · updated
+// (4 of 6 sections)" (dates month first, as the app writes them: shortDate).
 export function reportChoice(report: ReportSummary, now: Date = new Date()): { label: string; note: string } {
-  return { label: `Report of ${shortDate(report.created_at, now)}`, note: report.rating ?? 'No rating' }
+  const date = shortDate(report.created_at, now)
+  const label = report.updated
+    ? `${date} · updated (${report.updated.rewritten} of ${report.updated.sections} sections)`
+    : `Report of ${date} · full`
+  return { label, note: report.rating ?? 'No rating' }
 }
 
 // What a frame asks the engine for: the layout that follows the frame's own width (column

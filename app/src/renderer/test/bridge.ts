@@ -419,7 +419,7 @@ function makeBridge(): FakeBridge {
     openTheme: vi.fn<TearsheetApi['openTheme']>(async () => ({ ok: false as const, cancelled: true as const })),
     saveTheme: vi.fn<TearsheetApi['saveTheme']>(async () => ({ ok: false as const, cancelled: true as const })),
     onMenu: vi.fn<TearsheetApi['onMenu']>(listen(listeners.menu)),
-    listReports: vi.fn<TearsheetApi['listReports']>(async (_limit?: number, hidden?: boolean) => ok(m.reports(Boolean(hidden)))),
+    listReports: vi.fn<TearsheetApi['listReports']>(async (_limit?: number, hidden?: boolean, cik?: number) => ok(m.reports(Boolean(hidden)).filter((r) => cik === undefined || r.cik === cik))),
     hideReports: vi.fn<TearsheetApi['hideReports']>(async (ids: string[]) => {
       const found = ids.filter((id) => REPORTS.some((r) => r.report_id === id) && !m.erased.has(id))
       found.forEach((id) => m.hidden.add(id))

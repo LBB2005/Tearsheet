@@ -335,3 +335,42 @@ def test_a_company_taken_out_during_an_adds_sec_check_stays_out(tmp_path):
     # Only T1's report ran: the base and one more.
     assert h.server.db.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 2
     h.server.close()
+
+
+def test_list_reports_with_a_cik_gives_every_version_of_that_company(tmp_path):
+    h = Harness(tmp_path)
+    conn = h.server.db.conn
+    target, other = 7001, 7002
+    sections = {"business": ["s1"]}
+
+    def seed(cik, days_ago, **kw):
+        return seed_report(
+            conn,
+            cik=cik,
+            created_at=NOW - timedelta(days=days_ago),
+            filings=["K1"],
+            sections=sections,
+            **kw,
+        )
+
+    oldest = seed(target, 400)
+    hidden = seed(target, 200, hidden=True)
+    newest = seed(target, 1)
+    for i in range(60):  # more than the default limit of 50, all newer than the oldest
+        seed(other, 2 + i)
+
+    async def go():
+        await h.server.start()
+        plain = await h.call("list_reports", {}, id_=2)
+        own = await h.call("list_reports", {"cik": target}, id_=3)
+        capped = await h.call("list_reports", {"cik": target, "limit": 1}, id_=4)
+        hidden_own = await h.call("list_reports", {"cik": target, "hidden": True}, id_=5)
+        return plain["result"], own["result"], capped["result"], hidden_own["result"]
+
+    plain, own, capped, hidden_own = run(go())
+    assert len(plain) == 50 and oldest not in {r["report_id"] for r in plain}  # as before
+    assert [r["report_id"] for r in own] == [newest, oldest]  # newest first, hidden left out
+    assert {r["cik"] for r in own} == {target}
+    assert [r["report_id"] for r in capped] == [newest]  # an explicit limit still applies
+    assert [r["report_id"] for r in hidden_own] == [hidden]
+    h.server.close()

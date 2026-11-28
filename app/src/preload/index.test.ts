@@ -77,6 +77,8 @@ describe('the calls', () => {
     ['listReports', [500], ['tearsheet:call', 'listReports', { limit: 500 }]],
     ['listReports', [undefined, true], ['tearsheet:call', 'listReports', { hidden: true }]],
     ['listReports', [50, false], ['tearsheet:call', 'listReports', { limit: 50 }]],
+    ['listReports', [undefined, false, 320193], ['tearsheet:call', 'listReports', { cik: 320193 }]],
+    ['listReports', [50, true, 320193], ['tearsheet:call', 'listReports', { limit: 50, hidden: true, cik: 320193 }]],
     ['hideReports', [['r1', 'r2']], ['tearsheet:call', 'hideReports', { report_ids: ['r1', 'r2'] }]],
     ['showReports', [['r1']], ['tearsheet:call', 'showReports', { report_ids: ['r1'] }]],
     ['eraseReports', [['r1']], ['tearsheet:call', 'eraseReports', { report_ids: ['r1'] }]],

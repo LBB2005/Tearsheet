@@ -108,8 +108,9 @@ export interface TearsheetApi {
   onDownload(fn: (note: import('../main/downloads').DownloadNote) => void): () => void
   showDownload(path: string): Promise<boolean>
   // Newest first; `limit` defaults to the engine's 50. `hidden`: only the reports hidden from
-  // the sidebar, for its Hidden group; otherwise those are left out.
-  listReports(limit?: number, hidden?: boolean): Promise<CallResult<import('../shared/protocol').ReportSummary[]>>
+  // the sidebar, for its Hidden group; otherwise those are left out. `cik`: only that company's
+  // reports, and with no `limit` every one of them (the report page's date menu).
+  listReports(limit?: number, hidden?: boolean, cik?: number): Promise<CallResult<import('../shared/protocol').ReportSummary[]>>
   // Deleting from the sidebar (engine report_marks.py): hide at once, bring back on Undo, and
   // erase once the undo has passed. Official and reviewed reports are only ever hidden.
   hideReports(reportIds: string[]): Promise<CallResult<import('../shared/protocol').HideResult>>

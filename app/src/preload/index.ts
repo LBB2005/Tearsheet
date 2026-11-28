@@ -69,7 +69,8 @@ contextBridge.exposeInMainWorld('tearsheet', {
   setLook: (look: { zoom: number; background: string }) => ipcRenderer.invoke('tearsheet:setLook', look),
   openTheme: () => ipcRenderer.invoke('tearsheet:openTheme'),
   saveTheme: (name: string, text: string) => ipcRenderer.invoke('tearsheet:saveTheme', name, text),
-  listReports: (limit?: number, hidden?: boolean) => call('listReports', { ...(limit === undefined ? {} : { limit }), ...(hidden ? { hidden: true } : {}) }),
+  listReports: (limit?: number, hidden?: boolean, cik?: number) =>
+    call('listReports', { ...(limit === undefined ? {} : { limit }), ...(hidden ? { hidden: true } : {}), ...(cik === undefined ? {} : { cik }) }),
   hideReports: (reportIds: string[]) => call('hideReports', { report_ids: reportIds }),
   showReports: (reportIds: string[]) => call('showReports', { report_ids: reportIds }),
   eraseReports: (reportIds: string[]) => call('eraseReports', { report_ids: reportIds }),

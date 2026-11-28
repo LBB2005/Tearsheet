@@ -2417,13 +2417,17 @@ class Server:
 
         holdings = membership.load_bundled()
         which = "IN" if p.hidden else "NOT IN"
+        # One company's list (the report page's date menu) is every version of it unless a limit
+        # is given: SQLite's LIMIT -1 is no limit. Without a cik the default limit stands.
+        limit = -1 if p.cik is not None and "limit" not in p.model_fields_set else p.limit
         rows = self.db.conn.execute(
             "SELECT r.report_id, r.run_id, r.created_at, r.narrative_complete, u.cik, c.name,"
             " u.updates_report_id FROM reports r"
             " JOIN runs u ON u.run_id = r.run_id LEFT JOIN companies c ON c.cik = u.cik"
             f" WHERE r.report_id {which} (SELECT report_id FROM hidden_reports)"
+            " AND (? IS NULL OR u.cik = ?)"
             " ORDER BY r.created_at DESC LIMIT ? OFFSET ?",
-            (p.limit, p.offset),
+            (p.cik, p.cik, limit, p.offset),
         ).fetchall()
         out = []
         for r in rows:

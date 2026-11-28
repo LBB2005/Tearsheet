@@ -113,6 +113,9 @@ class ListReportsParams(Strict):
     offset: int = 0
     # True: only the reports hidden from the sidebar (report_marks.py), for its Hidden group.
     hidden: bool = False
+    # One company's reports (every non-hidden one, newest first), for the report page's date menu.
+    # With a cik, an unstated `limit` means no limit; without one, nothing changes.
+    cik: int | None = None
 
 
 class NoParams(Strict):
