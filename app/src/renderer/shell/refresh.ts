@@ -17,7 +17,7 @@ import type { SectionName } from '../../preload/api'
 import type { LineItem, LinePlan, LineSkip, LineState } from '../../shared/protocol'
 import { ALWAYS_REDONE, EACH_AT_ITS_TURN } from '../../shared/wording'
 import { aboutLong, callsPerReportOf, joinNames, lineTime, officialNote, perReportOf, plural, usualReport } from '../home/line'
-import { localDate, localDay } from '../nav'
+import { dayFirstToMonthFirst, localDate, localDay } from '../nav'
 
 // What the confirm asks the line for (useRun.refresh, the engine's add_to_line): a full report, or
 // an updated version. `sections`, for one company's update: exactly the ones to rewrite, in report
@@ -78,7 +78,7 @@ export function sectionRows(item: LineItem, now: Date = new Date()): SectionRow[
     key: s.key,
     title: s.title,
     written: s.written_at ? localDate(s.written_at, now) : '—',
-    why: s.why,
+    why: dayFirstToMonthFirst(s.why, now),
     ticked: s.out_of_date
   }))
 }

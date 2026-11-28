@@ -281,11 +281,11 @@ describe('sectionRows', () => {
   it('gives each section its title, the day it was written (month first), why, and a tick when out of date', () => {
     expect(sectionRows(update('AAPL'), NOW)).toEqual([
       { key: 'business', title: 'The business', written: 'Nov 5', why: 'No new 10-K', ticked: false },
-      { key: 'risks', title: 'Risks', written: 'Nov 5', why: 'New 10-Q on 30 Oct', ticked: true },
-      { key: 'results', title: 'Recent results', written: 'Nov 5', why: 'New 10-Q on 30 Oct', ticked: true },
+      { key: 'risks', title: 'Risks', written: 'Nov 5', why: 'New 10-Q on Oct 30', ticked: true },
+      { key: 'results', title: 'Recent results', written: 'Nov 5', why: 'New 10-Q on Oct 30', ticked: true },
       { key: 'news', title: 'News and views', written: 'Nov 5', why: '21 days old', ticked: true },
       { key: 'trends', title: 'Industry trends', written: 'Nov 5', why: 'No new peer 10-K', ticked: false },
-      { key: 'watch', title: 'What to watch', written: 'Nov 5', why: 'New 10-Q on 30 Oct', ticked: true }
+      { key: 'watch', title: 'What to watch', written: 'Nov 5', why: 'New 10-Q on Oct 30', ticked: true }
     ])
   })
 
@@ -301,6 +301,12 @@ describe('sectionRows', () => {
   it('marks a section never written with a dash, and a year that isn’t this one', () => {
     const rows = sectionRows(update('AAPL', { statuses: [{ ...STATUSES[0], written_at: null }, { ...STATUSES[1], written_at: '2025-12-30T12:00:00+00:00' }] }), NOW)
     expect(rows.map((r) => r.written)).toEqual(['—', 'Dec 30, 2025'])
+  })
+
+  it('writes a date inside a reason month first, and leaves the other reasons alone', () => {
+    const whys = ['New 10-Q on 30 Oct', 'New earnings release on 2 Nov', 'New peer 10-K on 15 Feb', 'No new 10-K', '21 days old', 'Written with an older prompt']
+    const rows = sectionRows(update('AAPL', { statuses: whys.map((why, i) => ({ ...STATUSES[0], key: STATUSES[i].key, why })) }), NOW)
+    expect(rows.map((r) => r.why)).toEqual(['New 10-Q on Oct 30', 'New earnings release on Nov 2', 'New peer 10-K on Feb 15', 'No new 10-K', '21 days old', 'Written with an older prompt'])
   })
 
   it('has none for a full report', () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { CompanyRow, SearchHit } from '../shared/protocol'
 import type { LockdownState } from '../shared/protocol'
-import { dayText, freshHits, localDate, localDay, nextCompany, peerRule, safetyFailed, safetyUnfinished, shortDate, statusLine } from './nav'
+import { dayText, dayFirstToMonthFirst, freshHits, localDate, localDay, nextCompany, peerRule, safetyFailed, safetyUnfinished, shortDate, statusLine } from './nav'
 import { safetyStarted, type SafetyState } from './setup/state/safety'
 
 const row = (ticker: string): CompanyRow => ({
@@ -257,5 +257,30 @@ describe('dayText', () => {
     expect(dayText('2026-11-06', now)).toBe('Nov 6')
     expect(dayText('not stored', now)).toBe('not stored')
     expect(dayText('6 Foo 2026', now)).toBe('6 Foo 2026')
+  })
+})
+
+describe('dayFirstToMonthFirst', () => {
+  const now = new Date(2026, 10, 28)
+
+  it('turns an engine-written day-first date inside a reason into the app’s month-first form', () => {
+    expect(dayFirstToMonthFirst('New 10-Q on 30 Oct', now)).toBe('New 10-Q on Oct 30')
+    expect(dayFirstToMonthFirst('New earnings release on 2 Nov', now)).toBe('New earnings release on Nov 2')
+    expect(dayFirstToMonthFirst('New peer 10-K on 15 Feb', now)).toBe('New peer 10-K on Feb 15')
+  })
+
+  it('follows shortDate’s year rule when a year is written', () => {
+    expect(dayFirstToMonthFirst('New 10-K on 30 Oct 2026', now)).toBe('New 10-K on Oct 30')
+    expect(dayFirstToMonthFirst('New 10-K on 30 Oct 2025', now)).toBe('New 10-K on Oct 30, 2025')
+  })
+
+  it('leaves a reason with no date as it is', () => {
+    for (const t of ['No new 10-K', '21 days old', 'Written with an older prompt', 'An error was confirmed in it', 'Not written in any version yet', 'Its figures moved more than 10%', 'Checked again against the new rating']) {
+      expect(dayFirstToMonthFirst(t, now)).toBe(t)
+    }
+  })
+
+  it('does not touch a number before a word that is not a month', () => {
+    expect(dayFirstToMonthFirst('3 Octopus 2026', now)).toBe('3 Octopus 2026')
   })
 })

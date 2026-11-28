@@ -198,11 +198,11 @@ describe('the per-section confirm', () => {
     const rows = table.getAllByRole('row').slice(1)
     expect(rows.map((row) => within(row).getAllByRole('cell').map((cell) => cell.textContent))).toEqual([
       ['The business', 'Nov 5', 'No new 10-K', ''],
-      ['Risks', 'Nov 5', 'New 10-Q on 30 Oct', ''],
-      ['Recent results', 'Nov 5', 'New 10-Q on 30 Oct', ''],
+      ['Risks', 'Nov 5', 'New 10-Q on Oct 30', ''],
+      ['Recent results', 'Nov 5', 'New 10-Q on Oct 30', ''],
       ['News and views', 'Nov 5', '21 days old', ''],
       ['Industry trends', 'Nov 5', 'No new peer 10-K', ''],
-      ['What to watch', 'Nov 5', 'New 10-Q on 30 Oct', '']
+      ['What to watch', 'Nov 5', 'New 10-Q on Oct 30', '']
     ])
     const ticked = table.getAllByRole('checkbox').map((box) => (box as HTMLInputElement).checked)
     expect(ticked).toEqual([false, true, true, true, false, true])

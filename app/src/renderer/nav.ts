@@ -59,6 +59,17 @@ export function dayText(text: string, now: Date = new Date()): string {
   return shortDate(`${m[3]}-${String(month).padStart(2, '0')}-${m[1].padStart(2, '0')}`, now)
 }
 
+// The engine writes the dates inside its reasons day first ("New 10-Q on 30 Oct", "… 15 Feb 2025").
+// The app writes them month first ("Oct 30"), with the year when it isn't this one (shortDate).
+// Every other word of the text stays as it was.
+export function dayFirstToMonthFirst(text: string, now: Date = new Date()): string {
+  return text.replace(/\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b(?: (\d{4})\b)?/g, (all, d: string, mon: string, year?: string) => {
+    const month = MONTHS.indexOf(mon) + 1
+    if (!year) return `${mon} ${Number(d)}`
+    return shortDate(`${year}-${String(month).padStart(2, '0')}-${d.padStart(2, '0')}`, now)
+  })
+}
+
 export interface StatusInput {
   // A report being written: the company's ticker and its step states so far.
   // A report being written: its ticker, how far it has got (0–1) and "about 3 min left".
