@@ -219,10 +219,20 @@ def _lower_first(text: str) -> str:
     return text[:1].lower() + text[1:]
 
 
+def _local_day(value: Any) -> date | None:
+    """The day of an ISO date or datetime on the Mac's clock, as the PDF footer reads it. A
+    bare date, or a time with no zone, is already that day."""
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return (moment.astimezone() if moment.tzinfo else moment).date()
+
+
 def version_year(report: dict[str, Any]) -> int | None:
     """The year of the version a page shows (its run date), for dating its sections' lines."""
-    match = re.match(r"\d{4}", str(report.get("run_at") or ""))
-    return int(match.group()) if match else None
+    day = _local_day(report.get("run_at"))
+    return day.year if day else None
 
 
 def origin_line(
@@ -237,9 +247,8 @@ def origin_line(
     status = origin.get("status")
 
     def day(value: Any) -> str | None:
-        try:
-            d = datetime.fromisoformat(str(value)).date()
-        except ValueError:
+        d = _local_day(value)
+        if d is None:
             return None
         return f"{d.day} {d:%b}" + (f" {d.year}" if year is not None and d.year != year else "")
 

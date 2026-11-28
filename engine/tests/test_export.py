@@ -510,3 +510,17 @@ def test_a_full_reports_sections_have_no_date_line(tmp_path):
     d = _load(h, ready["report_id"])
     assert all(s.origin is None for s in d.sections)
     h.server.close()
+
+
+def test_the_pdf_key_points_never_print_two_full_stops(database, tmp_path):
+    from dataclasses import replace
+
+    from tests.test_section_refresh import base_and_update
+
+    _, update, _ = base_and_update(database, tmp_path, ticked={"risks"})
+    d = export_data.load(database.conn, update.report_id)
+    label = "Couldn't be updated on 26 Nov; this is the 5 Nov text."
+    d.sections = [replace(x, origin=label) if x.claims else x for x in d.sections]
+    page = html.unescape(pdf.render(d))
+    assert f"<small>{label}</small>" in page
+    assert f"{label}." not in page

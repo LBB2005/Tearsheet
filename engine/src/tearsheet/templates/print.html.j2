@@ -104,7 +104,7 @@ svg text { font-family: var(--ui); }
 <ol class="kp">
 {%- for s in d.sections if s.claims %}
 {%- set c = s.claims[0] %}
-<li><b>{{ s.title }}.</b>{% if s.origin %} <small>{{ s.origin }}.</small>{% endif %} {{ c.text }}{% if c.notes %}<sup>{{ c.notes|join(",") }}</sup>{% endif %}</li>
+<li><b>{{ s.title }}.</b>{% if s.origin %} <small>{{ s.origin }}{% if not s.origin.endswith(".") %}.{% endif %}</small>{% endif %} {{ c.text }}{% if c.notes %}<sup>{{ c.notes|join(",") }}</sup>{% endif %}</li>
 {%- else %}
 <li>No claim passed the checks in this report.</li>
 {%- endfor %}

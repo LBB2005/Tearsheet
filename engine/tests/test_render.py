@@ -1069,3 +1069,22 @@ def test_an_updated_reports_headings_carry_their_line_in_the_html():
     r["sections"][0]["origin"] = _origin("carried", "2025-12-05T10:00:00+00:00", "No new 10-K")
     html = render_html(r, mode="file")
     assert "Written 5 Dec 2025 · no new 10-K since" in html
+
+
+@pytest.mark.parametrize(
+    ("zone", "line"),
+    [("America/Los_Angeles", "Updated 27 Nov"), ("UTC", "Updated 28 Nov")],
+)
+def test_dates_are_the_local_day(monkeypatch, zone, line):
+    import time
+
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    try:
+        o = _origin("rewritten", "2026-11-28T06:02:00+00:00", "21 days old")
+        assert origin_line(o, sentences=[{"text": "Plain."}]) == line
+        bare = _origin("rewritten", "2026-11-28", "21 days old")
+        assert origin_line(bare, sentences=[{"text": "Plain."}]) == "Updated 28 Nov"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
