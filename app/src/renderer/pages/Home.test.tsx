@@ -485,10 +485,10 @@ describe('a report being written', () => {
     await user.click(box.getByRole('button', { name: 'Start again' }))
     expect(bridge.resume).not.toHaveBeenCalled()
     const sheet = within(await screen.findByRole('dialog'))
-    expect(bridge.planLine).toHaveBeenCalledWith(['NVDA'])
+    expect(bridge.planLine).toHaveBeenCalledWith(['NVDA'], { existing: 'update' })
     expect(bridge.addToLine).not.toHaveBeenCalled()
     await user.click(await sheet.findByRole('button', { name: /^Write/ }))
-    expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA'])
+    expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA'], { existing: 'full' })
   })
 
   test('a stopped run still offers Resume', async () => {

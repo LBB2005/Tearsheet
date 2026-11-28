@@ -33,6 +33,10 @@ RECHECKED = "Checked again against the new rating"
 KEPT_OLD = "Couldn't be updated on {today:%-d %b}; this is the {written:%-d %b} text."
 NOT_UPDATED_YET = "Not updated yet: the run stopped. This is the {written:%-d %b} text."
 
+# The app's Refresh confirm, under its sections (app/src/shared/wording.ts): an updated version
+# rewrites only the sections ticked, and code works out the rest again.
+ALWAYS_REDONE = "Rating, range, score and valuation are always worked out again from today’s data."
+
 # add_to_line's answer when Cancel all came while it was asking SEC what is out of date: the
 # companies it was checking aren't added (server.m_add_to_line).
 LINE_CLEARED_WHILE_CHECKING = (

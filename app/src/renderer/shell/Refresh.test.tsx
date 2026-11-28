@@ -3,11 +3,17 @@
 // latest report is and whether the new one will be an official prediction (the engine's check,
 // plan_line); then the companies go into the line (add_to_line), and the old reports stay.
 
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, test } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, test, vi } from 'vitest'
 
+import type { SectionName } from '../../preload/api'
+import type { LineItem, SectionStatus } from '../../shared/protocol'
+import { ALWAYS_REDONE } from '../../shared/wording'
+import { RefreshSheet } from '../overlays/RefreshSheet'
 import { openReport, renderApp } from '../test/app'
 import { bridge, emit, fail, line, lineItem, ok } from '../test/bridge'
+import type { RefreshAsk } from './refresh'
 
 const side = () => within(screen.getByRole('complementary', { name: 'Sidebar' }))
 const rowOf = (ticker: string) => side().getByRole('button', { name: new RegExp(`^${ticker}\\b`) })
@@ -23,13 +29,13 @@ describe('Refresh from the sidebar', () => {
   test('asks first, saying how old the report is and that it will be official, then adds it to the line', async () => {
     const { user } = await renderApp()
     await refreshFromMenu(user, 'AAPL')
-    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL'])
+    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL'], { existing: 'update' })
     expect(await confirm().findByText(/^Your latest AAPL report is from Nov 5/)).toBeInTheDocument()
     expect(confirm().getByText('It will be a new official prediction in your log.')).toBeInTheDocument()
     expect(confirm().getByText('Your old report stays. Switch between them from the report’s date at the top.')).toBeInTheDocument()
     expect(bridge.addToLine).not.toHaveBeenCalled()
     await user.click(confirm().getByRole('button', { name: 'Write a new report' }))
-    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL'])
+    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL'], { existing: 'full' })
     expect(await screen.findByText('Refreshing AAPL')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     // No report was hidden or deleted: the old one stays.
@@ -53,13 +59,13 @@ describe('Refresh from the sidebar', () => {
     await user.keyboard('{/Meta}')
     fireEvent.contextMenu(rowOf('MSFT'), { clientX: 40, clientY: 300 })
     await user.click(screen.getByRole('menuitem', { name: 'Refresh 2 selected…' }))
-    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL', 'MSFT'])
+    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL', 'MSFT'], { existing: 'update' })
     const ages = within(await confirm().findByRole('list', { name: 'Latest reports' }))
     expect(ages.getByText('AAPL').closest('li')).toHaveTextContent(/AAPL from Nov 5/)
     expect(ages.getByText('MSFT').closest('li')).toHaveTextContent(/MSFT from Nov 3/)
     expect(confirm().getByText('1 of these will be a new official prediction in your log. MSFT was rated in the last 30 days, so it won’t be.')).toBeInTheDocument()
     await user.click(confirm().getByRole('button', { name: 'Write 2 new reports' }))
-    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL', 'MSFT'])
+    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL', 'MSFT'], { existing: 'update' })
     expect(await screen.findByText('Refreshing 2 reports')).toBeInTheDocument()
     // The selection is put away.
     expect(side().queryByRole('toolbar', { name: 'Selected reports' })).toBeNull()
@@ -76,7 +82,7 @@ describe('Refresh from the sidebar', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Refresh 2 selected…' }))
     expect(within(await confirm().findByRole('list', { name: 'Left out' })).getByText('MSFT is already in the line.')).toBeInTheDocument()
     await user.click(confirm().getByRole('button', { name: 'Write a new report' }))
-    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL'])
+    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL'], { existing: 'update' })
   })
 
   test('while a report is being written, says it waits its turn', async () => {
@@ -119,7 +125,7 @@ describe('Refresh on the report page', () => {
     const { user } = await renderApp()
     await openReport(user, 'AAPL')
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
-    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL'])
+    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL'], { existing: 'update' })
     expect(await confirm().findByText(/^Your latest AAPL report is from Nov 5/)).toBeInTheDocument()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -127,7 +133,7 @@ describe('Refresh on the report page', () => {
 
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
     await user.click(await confirm().findByRole('button', { name: 'Write a new report' }))
-    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL'])
+    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL'], { existing: 'full' })
     // You stay on the report you were reading.
     expect(document.querySelector('.win')).toHaveClass('on-report')
   })
@@ -140,9 +146,169 @@ describe('a second Refresh while the confirm is open', () => {
     expect(await confirm().findByText(/^Your latest AAPL report is from Nov 5/)).toBeInTheDocument()
     // The sidebar stays clickable beside the sheet (its scrim covers the page only).
     await refreshFromMenu(user, 'MSFT')
-    await waitFor(() => expect(bridge.planLine).toHaveBeenLastCalledWith(['MSFT']))
+    await waitFor(() => expect(bridge.planLine).toHaveBeenLastCalledWith(['MSFT'], { existing: 'update' }))
     expect(await confirm().findByText(/^Your latest MSFT report is from Nov 3/)).toBeInTheDocument()
     await user.click(confirm().getByRole('button', { name: 'Write a new report' }))
-    expect(bridge.addToLine).toHaveBeenCalledWith(['MSFT'])
+    expect(bridge.addToLine).toHaveBeenCalledWith(['MSFT'], { existing: 'full' })
+  })
+})
+
+// ---------- the per-section confirm (spec section 2): a company with a finished report ----------
+
+// plan_line with existing "update", as the engine answers for AAPL: four of its six sections out
+// of date, each with the calls its rewrite takes (19 in all, at most 27 if the rating changes).
+const WRITTEN = '2026-11-05T12:00:00+00:00'
+const status = (key: SectionName, title: string, out: boolean, why: string, calls = 3): SectionStatus => ({
+  key,
+  title,
+  written_at: WRITTEN,
+  out_of_date: out,
+  why,
+  from_report_id: 'r-aapl-2',
+  calls
+})
+const STATUSES: SectionStatus[] = [
+  status('business', 'The business', false, 'No new 10-K'),
+  status('risks', 'Risks', true, 'New 10-Q on 30 Oct', 5),
+  status('results', 'Recent results', true, 'New 10-Q on 30 Oct', 5),
+  status('news', 'News and views', true, '21 days old', 4),
+  status('trends', 'Industry trends', false, 'No new peer 10-K'),
+  status('watch', 'What to watch', true, 'New 10-Q on 30 Oct', 5)
+]
+const updateItem = (ticker: string, over: Partial<LineItem> = {}): LineItem => lineItem(ticker, { kind: 'update', statuses: STATUSES, calls: 19, calls_max: 27, ...over })
+const updatePlan = (items: LineItem[] = [updateItem('AAPL')]) => ok({ items, skipped: [], line: line() })
+
+// The sheet on its own, as App opens it for AAPL.
+function openConfirm() {
+  bridge.planLine.mockResolvedValueOnce(updatePlan())
+  const onStart = vi.fn<(ask: RefreshAsk) => Promise<string | null>>(async () => null)
+  const onClose = vi.fn()
+  const user = userEvent.setup()
+  render(<RefreshSheet asked={[{ ticker: 'AAPL', created_at: WRITTEN }]} busy={false} onStart={onStart} onClose={onClose} />)
+  return { user, onStart, onClose }
+}
+const sections = async () => within(await confirm().findByRole('table', { name: 'Sections' }))
+
+describe('the per-section confirm', () => {
+  test('the confirm ticks the out-of-date sections and sends exactly those', async () => {
+    const { user, onStart } = openConfirm()
+    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL'], { existing: 'update' })
+    const table = await sections()
+    // One row per section: its title, the day it was written, why, and the tick box.
+    const rows = table.getAllByRole('row').slice(1)
+    expect(rows.map((row) => within(row).getAllByRole('cell').map((cell) => cell.textContent))).toEqual([
+      ['The business', 'Nov 5', 'No new 10-K', ''],
+      ['Risks', 'Nov 5', 'New 10-Q on 30 Oct', ''],
+      ['Recent results', 'Nov 5', 'New 10-Q on 30 Oct', ''],
+      ['News and views', 'Nov 5', '21 days old', ''],
+      ['Industry trends', 'Nov 5', 'No new peer 10-K', ''],
+      ['What to watch', 'Nov 5', 'New 10-Q on 30 Oct', '']
+    ])
+    const ticked = table.getAllByRole('checkbox').map((box) => (box as HTMLInputElement).checked)
+    expect(ticked).toEqual([false, true, true, true, false, true])
+    expect(confirm().getByText(/^Your latest AAPL report is from Nov 5/)).toBeInTheDocument()
+    expect(confirm().getByText(ALWAYS_REDONE)).toBeInTheDocument()
+    expect(confirm().getByText('About 19 AI calls (up to 27 if the rating changes), about a minute.')).toBeInTheDocument()
+    expect(confirm().getByText('It will be a new official prediction in your log.')).toBeInTheDocument()
+    await user.click(confirm().getByRole('button', { name: 'Rewrite 4 sections' }))
+    expect(onStart).toHaveBeenCalledWith({ tickers: ['AAPL'], existing: 'update', sections: ['risks', 'results', 'news', 'watch'] })
+  })
+
+  test('a tick goes on or off by click, by its title or by Space, and the cost follows; Return starts nothing', async () => {
+    const { user, onStart } = openConfirm()
+    const table = await sections()
+    await user.click(table.getByRole('checkbox', { name: 'Risks' }))
+    expect(confirm().getByRole('button', { name: 'Rewrite 3 sections' })).toBeInTheDocument()
+    // The title is the box's label.
+    await user.click(table.getByText('The business'))
+    expect(table.getByRole('checkbox', { name: 'The business' })).toBeChecked()
+    // 3 + 5 + 4 + 5, and at most Risks' and Industry trends' check and rewrite.
+    expect(confirm().getByText('About 17 AI calls (up to 27 if the rating changes), about a minute.')).toBeInTheDocument()
+    table.getByRole('checkbox', { name: 'Industry trends' }).focus()
+    await user.keyboard(' ')
+    expect(table.getByRole('checkbox', { name: 'Industry trends' })).toBeChecked()
+    await user.keyboard('{Enter}')
+    expect(onStart).not.toHaveBeenCalled()
+    // Sent in report order, whatever order they were ticked in.
+    await user.click(confirm().getByRole('button', { name: 'Rewrite 5 sections' }))
+    expect(onStart).toHaveBeenCalledWith({ tickers: ['AAPL'], existing: 'update', sections: ['business', 'results', 'news', 'trends', 'watch'] })
+  })
+
+  test('unticking everything offers the numbers only', async () => {
+    const { user, onStart } = openConfirm()
+    const table = await sections()
+    for (const name of ['Risks', 'Recent results', 'News and views', 'What to watch']) await user.click(table.getByRole('checkbox', { name }))
+    expect(confirm().queryByRole('button', { name: /^Rewrite/ })).toBeNull()
+    // Each carried section may still be checked against a changed rating, and rewritten.
+    expect(confirm().getByText('No AI calls (up to 31 if the rating changes).')).toBeInTheDocument()
+    await user.click(confirm().getByRole('button', { name: 'Update the numbers only' }))
+    expect(onStart).toHaveBeenCalledWith({ tickers: ['AAPL'], existing: 'update', sections: [] })
+  })
+
+  test('a full report is still one click away', async () => {
+    const { user, onStart } = openConfirm()
+    await user.click(await confirm().findByRole('button', { name: 'Write a full report instead' }))
+    expect(onStart).toHaveBeenCalledWith({ tickers: ['AAPL'], existing: 'full' })
+    expect(onStart).toHaveBeenCalledTimes(1)
+  })
+
+  test('while it starts, nothing can be clicked twice; when it can’t, it says why and stays open', async () => {
+    const { user, onStart, onClose } = openConfirm()
+    let answer: (why: string | null) => void = () => {}
+    onStart.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    const table = await sections()
+    await user.click(confirm().getByRole('button', { name: 'Rewrite 4 sections' }))
+    expect(confirm().getByRole('button', { name: 'Starting…' })).toBeDisabled()
+    expect(confirm().getByRole('button', { name: 'Write a full report instead' })).toBeDisabled()
+    expect(table.getByRole('checkbox', { name: 'Risks' })).toBeDisabled()
+    answer('The line is full.')
+    expect(await confirm().findByText('The line is full.')).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(table.getByRole('checkbox', { name: 'Risks' })).toBeEnabled()
+  })
+})
+
+describe('Refresh in the app, section by section', () => {
+  test('from the sidebar, the update goes into the line with the ticked sections', async () => {
+    bridge.planLine.mockResolvedValueOnce(updatePlan())
+    const { user } = await renderApp()
+    await refreshFromMenu(user, 'AAPL')
+    const table = await sections()
+    await user.click(table.getByRole('checkbox', { name: 'News and views' }))
+    await user.click(confirm().getByRole('button', { name: 'Rewrite 3 sections' }))
+    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL'], { existing: 'update', sections: ['risks', 'results', 'watch'] })
+    expect(await screen.findByText('Refreshing AAPL')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  test('Write a full report instead adds a full report', async () => {
+    bridge.planLine.mockResolvedValueOnce(updatePlan())
+    const { user } = await renderApp()
+    await openReport(user, 'AAPL')
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    await user.click(await confirm().findByRole('button', { name: 'Write a full report instead' }))
+    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL'], { existing: 'full' })
+    expect(await screen.findByText('Refreshing AAPL')).toBeInTheDocument()
+  })
+
+  test('several selected: each says what it rewrites, with the total, and each rewrites what is out of date', async () => {
+    const numbersOnly = STATUSES.map((s) => ({ ...s, out_of_date: false }))
+    bridge.planLine.mockResolvedValueOnce(updatePlan([updateItem('AAPL'), updateItem('MSFT', { official: false, statuses: numbersOnly, calls: 0, calls_max: 31 })]))
+    const { user } = await renderApp()
+    await user.keyboard('{Meta>}')
+    await user.click(rowOf('AAPL'))
+    await user.click(rowOf('MSFT'))
+    await user.keyboard('{/Meta}')
+    fireEvent.contextMenu(rowOf('MSFT'), { clientX: 40, clientY: 300 })
+    await user.click(screen.getByRole('menuitem', { name: 'Refresh 2 selected…' }))
+    const ages = within(await confirm().findByRole('list', { name: 'Latest reports' }))
+    expect(ages.getByText('AAPL').closest('li')).toHaveTextContent(/^AAPL from Nov 5, .* · 4 sections$/)
+    expect(ages.getByText('MSFT').closest('li')).toHaveTextContent(/^MSFT from Nov 3, .* · Numbers only$/)
+    // No tick boxes for several: each company rewrites whatever is out of date at its turn.
+    expect(confirm().queryByRole('table')).toBeNull()
+    expect(confirm().getByText('About 19 AI calls (up to 58 if the rating changes), about a minute in all.')).toBeInTheDocument()
+    await user.click(confirm().getByRole('button', { name: 'Write 2 new reports' }))
+    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL', 'MSFT'], { existing: 'update' })
+    expect(await screen.findByText('Refreshing 2 reports')).toBeInTheDocument()
   })
 })

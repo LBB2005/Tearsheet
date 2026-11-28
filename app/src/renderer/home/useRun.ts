@@ -27,7 +27,7 @@ import type { Page } from '../nav'
 import type { Notice } from '../overlays/Toast'
 import type { ToolKind } from '../../shared/tools'
 import type { SafetyState } from '../setup/state/safety'
-import { refreshNote } from '../shell/refresh'
+import { refreshNote, type RefreshAsk } from '../shell/refresh'
 import { lineGoing, newlyUnstarted, PAUSES, REOPENED } from './line'
 import { freshNotes, refusal, withNote, type RunNotes, type RunState } from './run'
 
@@ -263,12 +263,13 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
     return null
   }
 
-  // Refresh (shell/refresh.ts): companies written again through the line, after the confirm.
-  // You stay on the page you're on; a note says they started, or are waiting their turn. `fresh`:
-  // none had a report yet (a stock's right-click menu, Write a report…).
-  const refresh = async (tickers: string[], fresh = false): Promise<string | null> => {
+  // Refresh (shell/refresh.ts): companies written again through the line, after the confirm, as
+  // full reports or updated versions (with one company's ticked sections). You stay on the page
+  // you're on; a note says they started, or are waiting their turn. `fresh`: none had a report yet
+  // (a stock's right-click menu, Write a report…).
+  const refresh = async (ask: RefreshAsk, fresh = false): Promise<string | null> => {
     const busy = isBusy()
-    const reply = await window.tearsheet.addToLine(tickers)
+    const reply = await window.tearsheet.addToLine(ask.tickers, { existing: ask.existing, ...(ask.sections ? { sections: ask.sections } : {}) })
     if (!reply.ok || !reply.result) return reply.error?.message || 'The reports didn’t start.'
     const added = reply.result.items
     if (added.length === 0) return reply.result.skipped[0]?.reason ?? 'None of these could be added.'

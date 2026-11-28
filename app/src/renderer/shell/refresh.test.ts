@@ -2,13 +2,45 @@
 
 import { describe, expect, it } from 'vitest'
 
-import type { LineItem, LinePlan } from '../../shared/protocol'
-import { ageText, CALLS_PER_REPORT, refreshNote, refreshText } from './refresh'
+import type { SectionName } from '../../preload/api'
+import type { LineItem, LinePlan, LineTypical, SectionStatus } from '../../shared/protocol'
+import { ALWAYS_REDONE } from '../../shared/wording'
+import { CALLS_PER_REPORT } from '../home/line'
+import { ageText, refreshNote, refreshText, sectionRows, updateCost } from './refresh'
 
 const NOW = new Date(2026, 10, 8, 15, 0)
 
 const item = (ticker: string, official = true): LineItem => ({ ticker, name: `${ticker} Inc.`, official, run_id: null, outcome: null, report_id: null, code: null, message: null })
-const plan = (items: LineItem[], skipped: LinePlan['skipped'] = []): LinePlan => ({ items, skipped, line: { waiting: items, writing: null, finished: [], paused: null, typical: null } })
+const plan = (items: LineItem[], skipped: LinePlan['skipped'] = [], typical: LineTypical | null = null): LinePlan => ({
+  items,
+  skipped,
+  line: { waiting: items, writing: null, finished: [], paused: null, typical }
+})
+
+// A company with a report, as plan_line's SEC check finds it with existing "update": four of its
+// six sections out of date (the spec's drawing), each with the calls its rewrite takes.
+const WRITTEN = '2026-11-05T12:00:00+00:00'
+const status = (key: SectionName, title: string, out: boolean, why: string, calls = 3, from: string | null = 'r-aapl-2'): SectionStatus => ({
+  key,
+  title,
+  written_at: WRITTEN,
+  out_of_date: out,
+  why,
+  from_report_id: from,
+  calls
+})
+const STATUSES: SectionStatus[] = [
+  status('business', 'The business', false, 'No new 10-K'),
+  status('risks', 'Risks', true, 'New 10-Q on 30 Oct', 5),
+  status('results', 'Recent results', true, 'New 10-Q on 30 Oct', 5),
+  status('news', 'News and views', true, '21 days old', 4),
+  status('trends', 'Industry trends', false, 'No new peer 10-K'),
+  status('watch', 'What to watch', true, 'New 10-Q on 30 Oct', 5)
+]
+const OUT: SectionName[] = ['risks', 'results', 'news', 'watch']
+// The engine's own estimate for the out-of-date ones: 5 + 5 + 4 + 5, and the two carried
+// sections' check and rewrite (1 + 3 each) at most.
+const update = (ticker: string, over: Partial<LineItem> = {}): LineItem => ({ ...item(ticker), kind: 'update', statuses: STATUSES, calls: 19, calls_max: 27, ...over })
 
 describe('ageText', () => {
   it('counts whole days on the calendar, not 24-hour spans', () => {
@@ -46,6 +78,14 @@ describe('refreshText for one company', () => {
     ])
     expect(t.ages).toEqual([])
     expect(t.start).toBe('Write a new report')
+    expect(t.sections).toEqual([])
+    expect(t.full).toBeNull()
+    expect(t.ask).toEqual({ tickers: ['AAPL'], existing: 'full' })
+  })
+
+  it('counts a full report’s calls as the line’s own finished reports went', () => {
+    const t = refreshText(asked, plan([item('AAPL')], [], { seconds: 240, ai_calls: 31, runs: 5 }), { busy: false, now: NOW })
+    expect(t.lines[1]).toBe('A new full report takes about 4 min and about 31 AI calls.')
   })
 
   it('says it won’t be official inside 30 days, and that it waits when a report is being written', () => {
@@ -80,16 +120,40 @@ describe('refreshText for several companies', () => {
     const t = refreshText(asked, plan([item('AAPL'), item('MSFT', false), item('JPM')]), { busy: false, now: NOW, perReport: 300 })
     expect(t.title).toBe('Refresh 3 reports?')
     expect(t.ages).toEqual([
-      { ticker: 'AAPL', text: 'from Aug 2, 98 days ago' },
-      { ticker: 'MSFT', text: 'from Nov 5, 3 days ago' },
-      { ticker: 'JPM', text: 'from Oct 1, 38 days ago' }
+      { ticker: 'AAPL', text: 'from Aug 2, 98 days ago · Full report' },
+      { ticker: 'MSFT', text: 'from Nov 5, 3 days ago · Full report' },
+      { ticker: 'JPM', text: 'from Oct 1, 38 days ago · Full report' }
     ])
     expect(t.lines).toEqual([
-      `Written one after another: about 15 min in all, and about ${3 * CALLS_PER_REPORT} AI calls.`,
+      `About ${3 * CALLS_PER_REPORT} AI calls, about 15 min in all.`,
       '2 of these will be new official predictions in your log. MSFT was rated in the last 30 days, so it won’t be.',
       'Your old reports stay.'
     ])
     expect(t.start).toBe('Write 3 new reports')
+    // Each one with a report is updated with whatever is out of date at its turn; the engine writes
+    // a full report for any without one.
+    expect(t.ask).toEqual({ tickers: ['AAPL', 'MSFT', 'JPM'], existing: 'update' })
+  })
+
+  it('says what each update rewrites, and adds up the calls and the time', () => {
+    const items = [
+      update('AAPL'),
+      update('MSFT', { official: false, statuses: STATUSES.map((s) => ({ ...s, out_of_date: s.key === 'news' })), calls: 4, calls_max: 30 }),
+      update('JPM', { statuses: STATUSES.map((s) => ({ ...s, out_of_date: false })), calls: 0, calls_max: 31 }),
+      item('LULU')
+    ]
+    const t = refreshText([...asked, { ticker: 'LULU', created_at: null }], plan(items, [], { seconds: 300, ai_calls: 30, runs: 5 }), { busy: false, now: NOW })
+    expect(t.title).toBe('Refresh 4 reports?')
+    expect(t.ages).toEqual([
+      { ticker: 'AAPL', text: 'from Aug 2, 98 days ago · 4 sections' },
+      { ticker: 'MSFT', text: 'from Nov 5, 3 days ago · 1 section' },
+      { ticker: 'JPM', text: 'from Oct 1, 38 days ago · Numbers only' },
+      { ticker: 'LULU', text: 'Full report' }
+    ])
+    // 19 + 4 + 0 + a full report's 30 calls, at most 27 + 30 + 31 + 30; 10 s a call for the
+    // updates and the typical 300 s for the full report: 230 + 300 s.
+    expect(t.lines[0]).toBe('About 53 AI calls (up to 118 if the rating changes), about 9 min in all.')
+    expect(t.ask).toEqual({ tickers: ['AAPL', 'MSFT', 'JPM', 'LULU'], existing: 'update' })
   })
 
   it('keeps the ones left out, and only counts the ones that will be written', () => {
@@ -120,6 +184,7 @@ describe('refreshText for a company with no report yet (a stock menu’s Write a
     expect(t.title).toBe('Write a LULU report?')
     expect(t.lines).toEqual(['There’s no LULU report yet.', `A full report takes about 5 min and about ${CALLS_PER_REPORT} AI calls.`, 'It will be an official prediction in your log.'])
     expect(t.start).toBe('Write the report')
+    expect(t.ask).toEqual({ tickers: ['LULU'], existing: 'full' })
   })
 
   it('inside 30 days it won’t be official, and while busy it waits its turn', () => {
@@ -134,6 +199,105 @@ describe('refreshText for a company with no report yet (a stock menu’s Write a
 
   it('once in the line, has no old report to keep', () => {
     expect(refreshNote([item('LULU')], { busy: false, paused: false, fresh: true })).toEqual({ title: 'Writing LULU', text: 'It’s under “writing…” in the sidebar.' })
+  })
+})
+
+describe('refreshText for one company with a report: an updated version, section by section', () => {
+  const asked = [{ ticker: 'AAPL', created_at: '2026-11-05T14:00:00' }]
+
+  it('lists each section with its date and why, ticks the out-of-date ones, and says what they cost', () => {
+    const t = refreshText(asked, plan([update('AAPL')]), { busy: false, now: NOW })
+    expect(t.title).toBe('Refresh AAPL?')
+    expect(t.lines).toEqual(['Your latest AAPL report is from Nov 5, 3 days ago.'])
+    expect(t.sections).toEqual(sectionRows(update('AAPL'), NOW))
+    expect(t.sections.filter((r) => r.ticked).map((r) => r.key)).toEqual(OUT)
+    expect(t.after).toEqual([
+      ALWAYS_REDONE,
+      // 19 calls at the engine's 4 s a call before a typical report is known.
+      'About 19 AI calls (up to 27 if the rating changes), about a minute.',
+      'It will be a new official prediction in your log.',
+      'Your old report stays. Switch between them from the report’s date at the top.'
+    ])
+    expect(t.start).toBe('Rewrite 4 sections')
+    expect(t.full).toBe('Write a full report instead')
+    expect(t.ask).toEqual({ tickers: ['AAPL'], existing: 'update', sections: OUT })
+  })
+
+  it('follows the ticks, in report order, down to the numbers only', () => {
+    const one = refreshText(asked, plan([update('AAPL')]), { busy: false, now: NOW, ticked: ['news'] })
+    expect(one.sections.filter((r) => r.ticked).map((r) => r.key)).toEqual(['news'])
+    expect(one.start).toBe('Rewrite 1 section')
+    // News's 4, and at most a check and a rewrite for each of the five carried: 4 + 4 + 6 + 6 + 4 + 6.
+    expect(one.after[1]).toBe('About 4 AI calls (up to 30 if the rating changes), about 15 s.')
+    expect(one.ask).toEqual({ tickers: ['AAPL'], existing: 'update', sections: ['news'] })
+
+    const two = refreshText(asked, plan([update('AAPL')]), { busy: false, now: NOW, ticked: ['watch', 'business'] })
+    expect(two.ask?.sections).toEqual(['business', 'watch'])
+    expect(two.start).toBe('Rewrite 2 sections')
+
+    const none = refreshText(asked, plan([update('AAPL')]), { busy: false, now: NOW, ticked: [] })
+    expect(none.start).toBe('Update the numbers only')
+    expect(none.after[1]).toBe('No AI calls (up to 31 if the rating changes).')
+    expect(none.ask).toEqual({ tickers: ['AAPL'], existing: 'update', sections: [] })
+  })
+
+  it('times the calls as the line’s typical report went', () => {
+    const t = refreshText(asked, plan([update('AAPL')], [], { seconds: 300, ai_calls: 30, runs: 5 }), { busy: false, now: NOW })
+    expect(t.after[1]).toBe('About 19 AI calls (up to 27 if the rating changes), about 3 min.')
+  })
+
+  it('leaves out the rating’s maximum when no unticked section could be checked again', () => {
+    const fresh = STATUSES.map((s) => (s.out_of_date ? s : { ...s, from_report_id: null }))
+    const t = refreshText(asked, plan([update('AAPL', { statuses: fresh })]), { busy: false, now: NOW })
+    expect(t.after[1]).toBe('About 19 AI calls, about a minute.')
+    const none = refreshText(asked, plan([update('AAPL', { statuses: fresh.map((s) => ({ ...s, from_report_id: null })) })]), { busy: false, now: NOW, ticked: [] })
+    expect(none.after[1]).toBe('No AI calls.')
+  })
+
+  it('inside 30 days it won’t be official, and while busy it waits its turn', () => {
+    const t = refreshText(asked, plan([update('AAPL', { official: false })]), { busy: true, now: NOW })
+    expect(t.after.slice(2, 4)).toEqual(['It won’t be an official prediction: AAPL was rated in the last 30 days.', 'It starts once the reports before it are done.'])
+  })
+})
+
+describe('sectionRows', () => {
+  it('gives each section its title, the day it was written (month first), why, and a tick when out of date', () => {
+    expect(sectionRows(update('AAPL'), NOW)).toEqual([
+      { key: 'business', title: 'The business', written: 'Nov 5', why: 'No new 10-K', ticked: false },
+      { key: 'risks', title: 'Risks', written: 'Nov 5', why: 'New 10-Q on 30 Oct', ticked: true },
+      { key: 'results', title: 'Recent results', written: 'Nov 5', why: 'New 10-Q on 30 Oct', ticked: true },
+      { key: 'news', title: 'News and views', written: 'Nov 5', why: '21 days old', ticked: true },
+      { key: 'trends', title: 'Industry trends', written: 'Nov 5', why: 'No new peer 10-K', ticked: false },
+      { key: 'watch', title: 'What to watch', written: 'Nov 5', why: 'New 10-Q on 30 Oct', ticked: true }
+    ])
+  })
+
+  it('marks a section never written with a dash, and a year that isn’t this one', () => {
+    const rows = sectionRows(update('AAPL', { statuses: [{ ...STATUSES[0], written_at: null }, { ...STATUSES[1], written_at: '2025-12-30T12:00:00+00:00' }] }), NOW)
+    expect(rows.map((r) => r.written)).toEqual(['—', 'Dec 30, 2025'])
+  })
+
+  it('has none for a full report', () => {
+    expect(sectionRows(item('AAPL'))).toEqual([])
+  })
+})
+
+describe('updateCost', () => {
+  it('adds up the ticked sections’ calls', () => {
+    expect(updateCost(update('AAPL'), OUT).calls).toBe(19)
+    expect(updateCost(update('AAPL'), ['business']).calls).toBe(3)
+    expect(updateCost(update('AAPL'), []).calls).toBe(0)
+  })
+
+  it('updateCost adds a check and a rewrite per carried section to the maximum', () => {
+    // As the engine's update_estimate: the out-of-date ticks give its calls and calls_max.
+    expect(updateCost(update('AAPL'), OUT)).toEqual({ calls: 19, max: 27 })
+    // News alone: the other five are carried, each a check (1) and a rewrite (its calls).
+    expect(updateCost(update('AAPL'), ['news'])).toEqual({ calls: 4, max: 4 + (1 + 3) + (1 + 5) + (1 + 5) + (1 + 3) + (1 + 5) })
+    // A section with nowhere to carry it from can't be checked again, so unticked it adds nothing.
+    const statuses = STATUSES.map((s) => (s.key === 'trends' ? { ...s, from_report_id: null } : s))
+    expect(updateCost(update('AAPL', { statuses }), OUT)).toEqual({ calls: 19, max: 23 })
+    expect(updateCost(item('AAPL'), [])).toEqual({ calls: 0, max: 0 })
   })
 })
 

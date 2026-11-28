@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import { ADVICE_LINE, ADVICE_SHORT, TAKE_LINE } from './wording'
+import { ADVICE_LINE, ADVICE_SHORT, ALWAYS_REDONE, TAKE_LINE } from './wording'
 
 const ROOT = join(__dirname, '..', '..', '..')
 
@@ -17,6 +17,13 @@ test('the app and the engine use the same "not advice" words', () => {
 test('the app and the engine use the same line under Dig deeper’s AI take', () => {
   const py = readFileSync(join(ROOT, 'engine/src/tearsheet/wording.py'), 'utf8')
   expect(py).toContain(`TAKE_LINE = "${TAKE_LINE}"`)
+})
+
+test('the confirm wording matches the engine', () => {
+  // The Refresh confirm's line under its sections (shell/refresh.ts), kept in wording.py too.
+  const py = readFileSync(join(ROOT, 'engine/src/tearsheet/wording.py'), 'utf8')
+  expect(py.match(/^ALWAYS_REDONE = \(?\s*"([^"]+)"/m)?.[1]).toBe(ALWAYS_REDONE)
+  expect(ALWAYS_REDONE).toBe('Rating, range, score and valuation are always worked out again from today’s data.')
 })
 
 test('no older "not advice" wording is left in the app, the engine, the README or the release notes', () => {

@@ -1,17 +1,31 @@
-// Refresh: write a company's report again, as a new full report through the line (home/line.ts,
-// the engine's batch.py), Liam's pick of 8 Nov 2026. The old report stays, and the report page's
-// date menu switches between them. Before anything starts, a small confirm says how old the
-// latest report is, what a new one costs, and whether it will be a new official prediction: the
-// engine's check (plan_line) says, by the same 30-day rule as any report. Several companies
-// selected in the sidebar go into the line together. A stock's right-click menu asks the same
-// confirm for a company with no report yet ("Write a report…"): then there is no latest report.
+// Refresh: write a company's report again through the line (home/line.ts, the engine's
+// batch.py), Liam's pick of 8 Nov 2026. The old report stays, and the report page's date menu
+// switches between them. Before anything starts, a small confirm says how old the latest report
+// is, what the new one costs, and whether it will be a new official prediction: the engine's
+// check (plan_line) says, by the same 30-day rule as any report.
+//
+// A company with a finished report gets an updated version (spec 2026-11-26 section refresh, §2):
+// the confirm lists its sections, each with the day it was written and why it would be rewritten,
+// and ticks the out-of-date ones. Exactly the ticked ones are rewritten; none ticked updates the
+// numbers only; a full report is one click away. Several companies selected in the sidebar go
+// into the line together, each rewriting whatever is out of date at its turn (a full report for
+// one with none yet). A stock's right-click menu asks the same confirm for a company with no
+// report yet ("Write a report…"): then there is no latest report.
 
-import type { LineItem, LinePlan, LineSkip } from '../../shared/protocol'
-import { joinNames, lineTime, officialNote, usualReport } from '../home/line'
+import type { SectionName } from '../../preload/api'
+import type { LineItem, LinePlan, LineSkip, LineState } from '../../shared/protocol'
+import { ALWAYS_REDONE } from '../../shared/wording'
+import { aboutLong, callsPerReportOf, joinNames, lineTime, officialNote, perReportOf, plural, usualReport } from '../home/line'
 import { shortDate } from '../nav'
 
-// About how many AI calls a full report makes, a little over the 34 of Liam’s runs (the line says his own: home/line.ts).
-export const CALLS_PER_REPORT = 40
+// What the confirm asks the line for (useRun.refresh, the engine's add_to_line): a full report, or
+// an updated version. `sections`, for one company's update: exactly the ones to rewrite, in report
+// order ([]: the numbers only); left out, each update rewrites whatever is out of date at its turn.
+export interface RefreshAsk {
+  tickers: string[]
+  existing: 'full' | 'update'
+  sections?: SectionName[]
+}
 
 // A company to refresh, with the date of its latest report (null: it has none yet).
 export interface Refreshing {
@@ -43,32 +57,113 @@ export function ageText(iso: string, now: Date = new Date()): string {
   return `${days} days ago`
 }
 
+// The local day of a timestamp as the app writes dates, month first: "Nov 5" (nav.shortDate).
+function dayText(iso: string, now: Date): string {
+  const day = localDay(iso)
+  if (!day) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return shortDate(`${day[0]}-${pad(day[1])}-${pad(day[2])}`, now)
+}
+
 // "from Aug 2, 98 days ago", or "from today".
 function fromText(iso: string, now: Date): string {
-  const day = localDay(iso)
-  if (!day) return `from ${iso}`
+  if (!localDay(iso)) return `from ${iso}`
   const age = ageText(iso, now)
   if (age === 'today') return 'from today'
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `from ${shortDate(`${day[0]}-${pad(day[1])}-${pad(day[2])}`, now)}, ${age}`
+  return `from ${dayText(iso, now)}, ${age}`
+}
+
+// Whether the line will write an updated version of the company (it has a finished report).
+const isUpdate = (item: LineItem) => item.kind === 'update' && Array.isArray(item.statuses)
+
+// The sections an update rewrites when nothing is ticked by hand: the out-of-date ones, in report order.
+const outOfDate = (item: LineItem): SectionName[] => (item.statuses ?? []).filter((s) => s.out_of_date).map((s) => s.key)
+
+export interface SectionRow {
+  key: SectionName
+  title: string
+  // The day its text was first written ("Nov 5"), or a dash for a section never written.
+  written: string
+  why: string
+  // Ticked to be rewritten: the out-of-date ones, until Liam ticks them otherwise.
+  ticked: boolean
+}
+
+// One row per section of an update, in report order, as the confirm lists them.
+export function sectionRows(item: LineItem, now: Date = new Date()): SectionRow[] {
+  return (item.statuses ?? []).map((s) => ({
+    key: s.key,
+    title: s.title,
+    written: s.written_at ? dayText(s.written_at, now) : '—',
+    why: s.why,
+    ticked: s.out_of_date
+  }))
+}
+
+// What an update with these ticks costs, by the engine's rule (batch.update_estimate): `calls`
+// adds up the ticked sections' rewrites; `max` adds, for each section left unticked that has a
+// version to carry it from, one skeptic check against a changed rating and the rewrite it may
+// send the section to. One with nothing to carry it from can't be checked, so it adds nothing.
+export function updateCost(item: LineItem, ticked: SectionName[]): { calls: number; max: number } {
+  const on = new Set(ticked)
+  let calls = 0
+  let carried = 0
+  for (const s of item.statuses ?? []) {
+    if (on.has(s.key)) calls += s.calls
+    else if (s.from_report_id) carried += 1 + s.calls
+  }
+  return { calls, max: calls + carried }
+}
+
+// The seconds an AI call takes, as the engine times an update (batch.update_estimate): the line's
+// typical report over its calls, or 4 s a call (SECONDS_PER_CALL) before one is known.
+export const SECONDS_PER_CALL = 4
+export const secondsPerCall = (line: LineState | null) => (line?.typical && line.typical.ai_calls > 0 ? line.typical.seconds / line.typical.ai_calls : SECONDS_PER_CALL)
+
+// "About 14 AI calls (up to 22 if the rating changes), about a minute.", the parenthesis only
+// when the most is more; "No AI calls." for the numbers only. `inAll`: several companies' total.
+export function costText(cost: { calls: number; max: number; seconds: number }, inAll = false): string {
+  const upTo = cost.max > cost.calls ? ` (up to ${cost.max.toLocaleString('en-US')} if the rating changes)` : ''
+  if (cost.calls === 0) return `No AI calls${upTo}.`
+  const calls = `About ${cost.calls.toLocaleString('en-US')} AI ${cost.calls === 1 ? 'call' : 'calls'}`
+  return `${calls}${upTo}, ${aboutLong(cost.seconds)}${inAll ? ' in all' : ''}.`
+}
+
+// What an update in a several-company refresh rewrites, in a word or two.
+function whatText(item: LineItem): string {
+  if (!isUpdate(item)) return 'Full report'
+  const n = (item.sections ?? outOfDate(item)).length
+  return n === 0 ? 'Numbers only' : plural(n, 'section', 'sections')
 }
 
 export interface RefreshText {
   title: string
-  // For several companies: each one's latest report, by age.
+  // For several companies: each one's latest report, by age, and what it rewrites.
   ages: { ticker: string; text: string }[]
   lines: string[]
+  // One company's update: its sections, with their ticks, and the lines under them.
+  sections: SectionRow[]
+  after: string[]
   // Those the engine's check left out, and why (several companies only).
   skipped: LineSkip[]
   // The Start button's words, or null when nothing can be written.
   start: string | null
+  // The second choice under it, for one company's update: "Write a full report instead".
+  full: string | null
+  // What Start asks the line for, or null when nothing can be written.
+  ask: RefreshAsk | null
 }
 
+// The parts a confirm without them leaves empty.
+const nothing = (): Pick<RefreshText, 'ages' | 'sections' | 'after' | 'skipped' | 'full'> => ({ ages: [], sections: [], after: [], skipped: [], full: null })
+
 // What the confirm says. `busy`: a report is being written, or the line has more to come, so
-// these wait their turn.
-export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: boolean; now?: Date; perReport?: number }): RefreshText {
+// these wait their turn. `ticked`: one company's update, the sections ticked so far (the
+// out-of-date ones until then).
+export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: boolean; now?: Date; perReport?: number; ticked?: SectionName[] }): RefreshText {
   const now = opts.now ?? new Date()
-  const perReport = opts.perReport ?? usualReport()
+  const perReport = perReportOf(plan.line, opts.perReport ?? usualReport())
+  const perFull = callsPerReportOf(plan.line)
   const items = plan.items
   const n = items.length
   const dateOf = (ticker: string) => asked.find((a) => a.ticker === ticker)?.created_at ?? null
@@ -77,50 +172,87 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
     const ticker = asked[0].ticker
     const it = items[0]
     const latest = asked[0].created_at
-    if (!it) return { title: latest ? `${ticker} can’t be refreshed now` : `${ticker} can’t be written now`, ages: [], lines: plan.skipped.map((s) => s.reason), skipped: [], start: null }
+    if (!it) return { ...nothing(), title: latest ? `${ticker} can’t be refreshed now` : `${ticker} can’t be written now`, lines: plan.skipped.map((s) => s.reason), start: null, ask: null }
+    const waits = opts.busy ? ['It starts once the reports before it are done.'] : []
+    const full: RefreshAsk = { tickers: [it.ticker], existing: 'full' }
+    if (isUpdate(it)) {
+      const ticked = opts.ticked ?? outOfDate(it)
+      const on = new Set(ticked)
+      const rows = sectionRows(it, now).map((row) => ({ ...row, ticked: on.has(row.key) }))
+      const sections = rows.filter((row) => row.ticked).map((row) => row.key)
+      const cost = updateCost(it, sections)
+      return {
+        ...nothing(),
+        title: `Refresh ${it.ticker}?`,
+        lines: latest ? [`Your latest ${it.ticker} report is ${fromText(latest, now)}.`] : [],
+        sections: rows,
+        after: [
+          ALWAYS_REDONE,
+          costText({ ...cost, seconds: cost.calls * secondsPerCall(plan.line) }),
+          it.official ? 'It will be a new official prediction in your log.' : `It won’t be an official prediction: ${it.ticker} was rated in the last 30 days.`,
+          ...waits,
+          'Your old report stays. Switch between them from the report’s date at the top.'
+        ],
+        start: sections.length === 0 ? 'Update the numbers only' : `Rewrite ${plural(sections.length, 'section', 'sections')}`,
+        full: 'Write a full report instead',
+        ask: { tickers: [it.ticker], existing: 'update', sections }
+      }
+    }
     if (!latest)
       return {
+        ...nothing(),
         title: `Write a ${it.ticker} report?`,
-        ages: [],
         lines: [
           `There’s no ${it.ticker} report yet.`,
-          `A full report takes ${lineTime(1, perReport)} and about ${CALLS_PER_REPORT} AI calls.`,
+          `A full report takes ${lineTime(1, perReport)} and about ${perFull} AI calls.`,
           it.official ? 'It will be an official prediction in your log.' : `It won’t be an official prediction: ${it.ticker} was rated in the last 30 days.`,
-          ...(opts.busy ? ['It starts once the reports before it are done.'] : [])
+          ...waits
         ],
-        skipped: [],
-        start: 'Write the report'
+        start: 'Write the report',
+        ask: full
       }
     return {
+      ...nothing(),
       title: `Refresh ${it.ticker}?`,
-      ages: [],
       lines: [
         `Your latest ${it.ticker} report is ${fromText(latest, now)}.`,
-        `A new full report takes ${lineTime(1, perReport)} and about ${CALLS_PER_REPORT} AI calls.`,
+        `A new full report takes ${lineTime(1, perReport)} and about ${perFull} AI calls.`,
         it.official ? 'It will be a new official prediction in your log.' : `It won’t be an official prediction: ${it.ticker} was rated in the last 30 days.`,
-        ...(opts.busy ? ['It starts once the reports before it are done.'] : []),
+        ...waits,
         'Your old report stays. Switch between them from the report’s date at the top.'
       ],
-      skipped: [],
-      start: 'Write a new report'
+      start: 'Write a new report',
+      ask: full
     }
   }
 
-  if (n === 0) return { title: 'None of these can be refreshed now', ages: [], lines: [], skipped: plan.skipped, start: null }
+  if (n === 0) return { ...nothing(), title: 'None of these can be refreshed now', lines: [], skipped: plan.skipped, start: null, ask: null }
+  // Each update rewrites what is out of date at its turn, timed by the call; a full report takes
+  // the line's usual time and calls.
+  const total = { calls: 0, max: 0, seconds: 0 }
+  for (const it of items) {
+    if (isUpdate(it)) {
+      const cost = updateCost(it, it.sections ?? outOfDate(it))
+      total.calls += cost.calls
+      total.max += cost.max
+      total.seconds += cost.calls * secondsPerCall(plan.line)
+    } else {
+      total.calls += perFull
+      total.max += perFull
+      total.seconds += perReport
+    }
+  }
   return {
+    ...nothing(),
     title: `Refresh ${n} reports?`,
     ages: items.map((it) => {
       const at = dateOf(it.ticker)
-      return { ticker: it.ticker, text: at ? fromText(at, now) : '' }
+      return { ticker: it.ticker, text: [at ? fromText(at, now) : '', whatText(it)].filter(Boolean).join(' · ') }
     }),
-    lines: [
-      `Written one after another: ${lineTime(n, perReport)} in all, and about ${n * CALLS_PER_REPORT} AI calls.`,
-      officialNote(items),
-      ...(opts.busy ? ['They start once the reports before them are done.'] : []),
-      'Your old reports stay.'
-    ],
+    lines: [costText(total, true), officialNote(items), ...(opts.busy ? ['They start once the reports before them are done.'] : []), 'Your old reports stay.'],
     skipped: plan.skipped,
-    start: n === 1 ? 'Write a new report' : `Write ${n} new reports`
+    start: n === 1 ? 'Write a new report' : `Write ${n} new reports`,
+    ask: { tickers: items.map((it) => it.ticker), existing: 'update' }
   }
 }
 

@@ -7,3 +7,7 @@ export const ADVICE_LINE = `${ADVICE_SHORT} Check the sources and make your own 
 
 // Under Dig deeper's AI take, in its Next move box: the Buy price is code's (engine wording.py).
 export const TAKE_LINE = 'The Buy price is the report’s, worked out by code. The AI never sets a price.'
+
+// The Refresh confirm (shell/refresh.ts), under its sections: an updated version rewrites only the
+// ticked sections, and code redoes the rest (engine wording.py).
+export const ALWAYS_REDONE = 'Rating, range, score and valuation are always worked out again from today’s data.'

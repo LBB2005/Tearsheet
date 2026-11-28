@@ -903,7 +903,7 @@ export function App() {
             </>
           )}
           {/* Keyed by the companies, so a second Refresh while it is open asks about the new ones. */}
-          {refreshing && <RefreshSheet key={refreshing.map((r) => r.ticker).join(' ')} asked={refreshing} busy={report.busy} onStart={(tickers) => report.refresh(tickers, refreshing.every((r) => !r.created_at))} onClose={() => setRefreshing(null)} />}
+          {refreshing && <RefreshSheet key={refreshing.map((r) => r.ticker).join(' ')} asked={refreshing} busy={report.busy} onStart={(ask) => report.refresh(ask, refreshing.every((r) => !r.created_at))} onClose={() => setRefreshing(null)} />}
           {page === 'report' && reportPage.flag && (
             <FlagSheet key={`${reportPage.flag.reportId}:${reportPage.flag.claimId}`} claim={reportPage.flag.text} onSave={reportPage.saveFlag} onClose={reportPage.closeFlag} />
           )}

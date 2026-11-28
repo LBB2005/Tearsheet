@@ -156,7 +156,7 @@ describe('on the watchlist', () => {
     const sheet = within(await screen.findByRole('dialog', { name: 'Write a LULU report?' }))
     expect(await sheet.findByText('There’s no LULU report yet.')).toBeInTheDocument()
     await user.click(sheet.getByRole('button', { name: 'Write the report' }))
-    await waitFor(() => expect(bridge.addToLine).toHaveBeenCalledWith(['LULU']))
+    await waitFor(() => expect(bridge.addToLine).toHaveBeenCalledWith(['LULU'], { existing: 'full' }))
     expect(await screen.findByText('Writing LULU')).toBeInTheDocument()
   })
 
