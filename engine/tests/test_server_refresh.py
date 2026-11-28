@@ -615,3 +615,89 @@ def test_sec_blocking_the_check_fails_the_whole_plan(tmp_path, error, code):
     assert Lists.asked == [1000, 1001, 1000, 1001]  # it stopped at T1, both times
     assert h.server.line.waiting == [] and h.server.line.writing is None
     h.server.close()
+
+
+def _outage(status: int) -> HTTPFailure:
+    return HTTPFailure("sec", "https://data.sec.gov/x.json", f"HTTP {status} after 4 tries", status)
+
+
+def _plan_twice(h: Harness, queries: list[str]) -> tuple[dict, dict]:
+    """plan_line, then add_to_line, for updates of `queries`: their replies."""
+
+    async def go():
+        await h.server.start()
+        planned = await h.call("plan_line", {"queries": queries, "existing": "update"})
+        added = await h.call("add_to_line", {"queries": queries, "existing": "update"}, id_=2)
+        return planned, added
+
+    return run(go())
+
+
+def test_three_sec_outages_in_a_row_fail_the_plan(tmp_path):
+    """SEC itself in trouble (a 5xx or a 429 after the retries, for three companies in a row):
+    the plan stops with a plain message instead of waiting out every company's retries, and
+    the next plan can start at once."""
+    from tearsheet import wording
+
+    h = lists_server(tmp_path, fail={1000: _outage(503), 1001: _outage(429), 1002: _outage(500)})
+    for cik in (1000, 1001, 1002, 1003):
+        _seed(h, cik, 10)
+    planned, added = _plan_twice(h, ["T0", "T1", "T2", "T3"])
+    for reply in (planned, added):
+        assert reply["error"]["message"] == wording.LINE_SEC_NOT_ANSWERING
+        assert reply["error"]["data"]["code"] == "ENGINE_ERROR"
+    assert Lists.asked == [1000, 1001, 1002] * 2  # T3 never asked about
+    assert h.server.line.waiting == [] and h.server.line.writing is None
+    # The plan lock is free again: once SEC answers, a plan goes through.
+    assert not h.server._plan_lock.locked()
+    Lists.fail = {}
+    again = run(h.call("plan_line", {"queries": ["T0"], "existing": "update"}, id_=3))
+    assert [i["kind"] for i in again["result"]["items"]] == ["update"]
+    h.server.close()
+
+
+def test_an_answer_between_sec_outages_starts_the_count_again(tmp_path):
+    """Any answer from SEC breaks the run: a filing list given, or a refusal of one company's
+    (a 404). Those with a 5xx are left out unchecked and the plan goes on."""
+    h = lists_server(
+        tmp_path,
+        fail={
+            1000: _outage(503),
+            1002: _outage(503),
+            1003: _outage(503),
+            1004: HTTPFailure("sec", "https://data.sec.gov/x.json", "HTTP 404", 404),
+            1005: _outage(503),
+            1006: _outage(503),
+        },
+    )
+    for cik in range(1000, 1007):
+        _seed(h, cik, 10)
+    planned, added = _plan_twice(h, [f"T{i}" for i in range(7)])
+    for reply in (planned, added):
+        plan = reply["result"]
+        assert [i["ticker"] for i in plan["items"]] == ["T1"]
+        assert [(s["query"], s["kind"]) for s in plan["skipped"]] == [
+            (f"T{i}", "unchecked") for i in (0, 2, 3, 4, 5, 6)
+        ]
+    h.server.close()
+
+
+def test_one_companys_refusals_never_count_as_sec_not_answering(tmp_path):
+    """A 404, an unreadable filing list or a request that failed before an answer (status 0)
+    is that company's own: however many come in a row, the plan goes on."""
+    url = "https://data.sec.gov/x.json"
+    fail = {
+        1000: HTTPFailure("sec", url, "HTTP 404", 404),
+        1001: HTTPFailure("sec", url, "HTTP 404", 404),
+        1002: InvalidResponse("sec", url, "a body that is not valid JSON", 200),
+        1003: HTTPFailure("sec", url, "the request failed (TooManyRedirects)", 0),
+        1004: HTTPFailure("sec", url, "HTTP 404", 404),
+    }
+    h = lists_server(tmp_path, fail=fail)
+    for cik in range(1000, 1006):
+        _seed(h, cik, 10)
+    planned, _ = _plan_twice(h, [f"T{i}" for i in range(6)])
+    plan = planned["result"]
+    assert [i["ticker"] for i in plan["items"]] == ["T5"]
+    assert {s["kind"] for s in plan["skipped"]} == {"unchecked"} and len(plan["skipped"]) == 5
+    h.server.close()

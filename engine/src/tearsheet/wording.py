@@ -60,3 +60,8 @@ LINE_UP_TO_DATE = "{ticker} is up to date."
 LINE_UNCHECKED = (
     "SEC's filing list didn't answer for {ticker}, so it wasn't checked. Try again later."
 )
+# The plan's SEC check stopped: SEC itself isn't answering (a 5xx or a 429, after the retries,
+# for server.SEC_DOWN_AFTER companies in a row), so it doesn't wait out every company's retries.
+LINE_SEC_NOT_ANSWERING = (
+    "SEC isn't answering right now, so the plan couldn't be checked. Try again later."
+)

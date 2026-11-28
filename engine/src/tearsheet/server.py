@@ -160,6 +160,10 @@ STARTED_AT_ONCE = frozenset({"plan_line", "add_to_line"})
 PLAN_PROGRESS_EVERY = 10
 # What the out_of_date group sorts a section with no date by (one no version wrote): first.
 _EARLIEST = datetime.min.replace(tzinfo=UTC)
+# A plan's SEC check stops once this many companies in a row got no filing list because SEC
+# itself is in trouble (a 5xx or 429 after the retries, sec_not_answering): each would wait out
+# its retries (14 s, and up to 3 minutes with Retry-After), holding every other plan up.
+SEC_DOWN_AFTER = 3
 # How often the price backfill looks again while a report, grading, a history download or the
 # safety check is under way (it never makes them wait).
 BACKFILL_POLL_S = 2.0
@@ -234,6 +238,21 @@ def one_company_unchecked(exc: BaseException) -> bool:
 
     return (
         isinstance(exc, HTTPFailure) and not isinstance(exc, SECBlocked) and not no_connection(exc)
+    )
+
+
+def sec_not_answering(exc: BaseException) -> bool:
+    """Whether a filing list failed because SEC itself is in trouble rather than over that one
+    company: a server error (5xx) or "too many requests" (429), after the client's retries. A
+    404, an unreadable body (InvalidResponse) or a request that failed before any answer
+    (status 0) is the company's own; no answer at all fails the plan (one_company_unchecked)."""
+    from tearsheet.http import HTTPFailure, InvalidResponse
+
+    status = exc.status if isinstance(exc, HTTPFailure) else None
+    return (
+        not isinstance(exc, InvalidResponse)
+        and status is not None
+        and (status == 429 or status >= 500)
     )
 
 
@@ -1539,7 +1558,10 @@ class Server:
           slot open it is kept as the numbers only: sections None (whatever is out of date at
           its turn, so a filing out before then is still rewritten), 0 calls today.
         - unchecked: SEC's filing list failed for that company alone (one_company_unchecked).
-          Any other failure (SEC blocking Tearsheet, no internet, a cancel) fails the plan.
+          Any other failure (SEC blocking Tearsheet, no internet, a cancel) fails the plan, and
+          so do SEC_DOWN_AFTER companies in a row with SEC itself in trouble (a 5xx or 429,
+          sec_not_answering), with LINE_SEC_NOT_ANSWERING. Any answer from SEC (a filing list,
+          or a 404 for one company) starts that count again.
 
         With `oldest_first` (the out_of_date group) the entries go oldest first by their oldest
         out-of-date section's date. A section no version wrote, or one a confirmed error
@@ -1564,6 +1586,7 @@ class Server:
         now = self.now()
         left_out: dict[int, Skip] = {}
         oldest: dict[int, datetime] = {}
+        sec_down = 0  # companies in a row with SEC itself in trouble
         async with self.data_factory(f"plan-{now:%Y%m%dT%H%M%SZ}", conn, self.rawstore) as data:
             for done, entry in enumerate(todo, 1):
                 try:
@@ -1573,10 +1596,18 @@ class Server:
                 except HTTPFailure as exc:
                     if not one_company_unchecked(exc):
                         raise
+                    sec_down = sec_down + 1 if sec_not_answering(exc) else 0
+                    if sec_down >= SEC_DOWN_AFTER:
+                        log.warning("the plan's SEC check stopped: %s", exc)
+                        raise EngineError("ENGINE_ERROR", wording.LINE_SEC_NOT_ANSWERING) from exc
                     log.warning("the plan couldn't check %s: %s", entry.ticker, exc)
+                    # The list that failed may be a predecessor's or a trend peer's
+                    # (check_company asks for those too), but the reason names the company
+                    # being checked: it is that company that couldn't be checked.
                     why = wording.LINE_UNCHECKED.format(ticker=entry.ticker)
                     left_out[entry.cik] = Skip(entry.ticker, why, "unchecked", entry.cik)
                 else:
+                    sec_down = 0
                     stale = [s for s in found.values() if s.out_of_date]
                     if sections is None and not stale and not entry.official:
                         why = wording.LINE_UP_TO_DATE.format(ticker=entry.ticker)

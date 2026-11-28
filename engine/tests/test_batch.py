@@ -205,10 +205,13 @@ def test_leave_out_skips_any_company_with_a_report(tmp_path):
     db.close()
 
 
-def test_next_slots_say_when_official_predictions_open_again(tmp_path):
+def test_next_slots_say_when_official_predictions_open_again(tmp_path, monkeypatch):
     """The days the companies' 30 days since their last official prediction end, with how many
-    end on each, soonest first. A company whose slot is open, or that has never been
+    end on each, soonest first, on the Mac's calendar (here Los Angeles's, so the test doesn't
+    hang on the machine's zone). A company whose slot is open, or that has never been
     predicted, isn't in it."""
+    import time
+
     from tearsheet.batch import next_slots
     from tearsheet.predictions import log_if_official
     from tests.test_predictions import prediction
@@ -225,16 +228,22 @@ def test_next_slots_say_when_official_predictions_open_again(tmp_path):
         assert log_if_official(
             db.conn, prediction(at, run_id=run_id, cik=cik), backup_dir=tmp_path / "b"
         )
-    assert next_slots(db.conn, [a, b, c], now=now) == [
-        (date(2026, 12, 7), 1),
-        (date(2026, 12, 8), 2),
-    ]
-    # Open slots and companies never predicted add nothing; a company named twice counts once.
-    assert next_slots(db.conn, [c, d, e, b, c, a], now=now) == [
-        (date(2026, 12, 7), 1),
-        (date(2026, 12, 8), 2),
-    ]
-    assert next_slots(db.conn, [d, e], now=now) == []
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    time.tzset()
+    try:
+        assert next_slots(db.conn, [a, b, c], now=now) == [
+            (date(2026, 12, 7), 1),
+            (date(2026, 12, 8), 2),
+        ]
+        # Open slots and companies never predicted add nothing; one named twice counts once.
+        assert next_slots(db.conn, [c, d, e, b, c, a], now=now) == [
+            (date(2026, 12, 7), 1),
+            (date(2026, 12, 8), 2),
+        ]
+        assert next_slots(db.conn, [d, e], now=now) == []
+    finally:
+        monkeypatch.undo()
+        time.tzset()
     db.close()
 
 
