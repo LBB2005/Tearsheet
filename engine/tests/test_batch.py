@@ -1349,3 +1349,165 @@ def test_a_resume_that_fails_unexpectedly_when_the_wait_ends_carries_on_instead_
     assert line.paused is None
     assert [e.ticker for e in line.waiting][-1] == "T1"
     h.server.close()
+
+
+# --- updated versions (a section refresh) in the line ------------------------------------------
+
+
+def test_a_saved_line_from_before_this_build_loads_as_full_entries(tmp_path, fake_list):
+    """Review Focus 4: a line kept by a build before updates (no `kind`, `sections`, `statuses`,
+    `calls`, `calls_max` or `added_at` on its entries) loads, and its entries are written as
+    full reports, even for a company that already has a report."""
+    import json
+
+    first = Harness(tmp_path)
+
+    async def base():
+        await first.server.start()
+        await first.call("run_report", {"query": "T1"})
+        await first.finish()
+
+    run(base())
+    old = {
+        "waiting": [
+            {
+                "ticker": "T1",
+                "name": "Company 1",
+                "cik": 1001,
+                "official": False,
+                "run_id": None,
+                "outcome": None,
+                "report_id": None,
+                "code": None,
+                "message": None,
+                "resumable": None,
+            }
+        ],
+        "writing": None,
+        "finished": [],
+        "paused": None,
+        "week_ok_until": None,
+    }
+    config.Settings(first.server.db.conn).set_internal(SETTING, json.dumps(old))
+    first.server.close()
+
+    loaded = ReportLine.loads(json.dumps(old)).waiting[0]
+    assert (loaded.kind, loaded.sections, loaded.statuses, loaded.added_at) == (
+        "full",
+        None,
+        None,
+        None,
+    )
+    assert (loaded.calls, loaded.calls_max) == (None, None)
+
+    h = Harness(tmp_path)
+
+    async def go():
+        await h.server.start()
+        reopened = await h.call("get_line", {})
+        await h.call("carry_on_line", {}, id_=2)
+        await h.server.wait_for_line()
+        return reopened
+
+    reopened = run(go())
+    assert reopened["result"]["waiting"][0]["kind"] == "full"
+    final = _line_notes(h)[-1]["finished"]
+    assert [(i["ticker"], i["outcome"], i["kind"]) for i in final] == [("T1", "ready", "full")]
+    updates = h.server.db.conn.execute(
+        "SELECT updates_report_id FROM runs WHERE run_id = ?", (final[0]["run_id"],)
+    ).fetchone()[0]
+    assert updates is None  # a full report, not an update of the first one
+    h.server.close()
+
+
+def _measured_run(conn, k: int, *, narrate: int, skeptic: int, sections: int, update=None):
+    """A finished full run with its timings' AI calls and the sections its narrate step wrote."""
+    import json
+
+    run_id = f"m{k}"
+    finished_report(conn, run_id, 1000 + k, NOW - timedelta(days=k))
+    written = ["business", "risks", "results", "news", "trends", "watch"][:sections]
+    with conn:
+        conn.execute("UPDATE runs SET updates_report_id = ? WHERE run_id = ?", (update, run_id))
+        conn.execute(
+            "INSERT INTO step_outputs (run_id, step, json) VALUES (?, 'timings', ?)",
+            (
+                run_id,
+                json.dumps(
+                    {
+                        "total_s": 240.0,
+                        "steps": {},
+                        "ai": {
+                            "narrate": {"calls": narrate, "seconds": 1.0},
+                            "skeptic": {"calls": skeptic, "seconds": 1.0},
+                            "extract": {"calls": 40, "seconds": 1.0},
+                        },
+                    }
+                ),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO step_outputs (run_id, step, json) VALUES (?, 'narrate', ?)",
+            (run_id, json.dumps({"sections": written})),
+        )
+
+
+def _statuses():
+    from tearsheet.ai.schemas import SectionKey
+    from tearsheet.section_refresh import Status
+
+    at = NOW - timedelta(days=21)
+
+    def carried(key, out=False, why="No new 10-K", new=()):
+        return Status(key, out, why, at, "rep-base", tuple(new))
+
+    return [
+        carried(SectionKey.BUSINESS),
+        carried(SectionKey.RISKS, True, "New 10-Q on 20 Nov", ["10-Q"]),
+        carried(SectionKey.RESULTS, True, "New 10-Q on 20 Nov", ["10-Q", "earnings 8-K"]),
+        carried(SectionKey.NEWS, True, "21 days old"),
+        carried(SectionKey.TRENDS, why="No new peer 10-K"),
+        # Never written complete: nothing to carry, so nothing to check either.
+        Status(SectionKey.WATCH, True, "Not written in any version yet", None, None, ()),
+    ]
+
+
+def test_an_update_estimate_counts_each_rewrite_and_what_the_rating_check_could_add(tmp_path):
+    from tearsheet.ai.schemas import SectionKey
+    from tearsheet.batch import update_estimate
+
+    db = open_database(tmp_path / "t.sqlite")
+    conn = db.conn
+    statuses = _statuses()
+    news = [SectionKey.NEWS]
+    # No full run measured yet: 3 calls a section, 2 more for each new filing it reads, 1 more
+    # for News's link search, and about 4 seconds a call.
+    assert update_estimate(conn, statuses, writes=news) == (4, 4 + (1 + 3) + 6 + 8 + 4, 16)
+    # (narrate + skeptic calls) / sections written, over the latest full runs: 4, 5 and 6 a
+    # section, so 5. An update's own runs are left out.
+    _measured_run(conn, 0, narrate=6, skeptic=18, sections=6)
+    _measured_run(conn, 1, narrate=6, skeptic=24, sections=6)
+    _measured_run(conn, 2, narrate=5, skeptic=25, sections=5)
+    _measured_run(conn, 3, narrate=6, skeptic=114, sections=6, update="rep-x")
+    out_of_date = [s.key for s in statuses if s.out_of_date]
+    calls = (5 + 2) + (5 + 4) + (5 + 1) + 5  # risks, results, news, watch
+    # Up to: one skeptic check and a rewrite for each carried section (business, trends).
+    most = calls + (1 + 5) + (1 + 5)
+    # Seconds scale from the typical report (240 seconds, 34 calls) by calls.
+    assert update_estimate(conn, statuses, writes=out_of_date) == (
+        calls,
+        most,
+        round(240 * calls / 34),
+    )
+    # Ticked News only: the other carried sections may each be checked and rewritten, their
+    # new filings read; What to watch has nothing to carry, so nothing to check.
+    assert update_estimate(conn, statuses, writes=news) == (
+        6,
+        6 + (1 + 5) + (1 + 7) + (1 + 9) + (1 + 5),
+        round(240 * 6 / 34),
+    )
+    # The numbers only: no call, unless the rating changes.
+    calls_none, most_none, seconds_none = update_estimate(conn, statuses, writes=[])
+    assert (calls_none, seconds_none) == (0, 0)
+    assert most_none == (1 + 5) + (1 + 7) + (1 + 9) + (1 + 6) + (1 + 5)
+    db.close()

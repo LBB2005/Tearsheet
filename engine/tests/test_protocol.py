@@ -592,3 +592,51 @@ def test_protocol_12_says_when_a_snapshot_is_from_an_earlier_report():
     # 12: a Dig deeper page says its newest snapshot was built from an earlier report.
     assert PROTOCOL_VERSION >= 12
     assert DigPage.model_fields["report_changed"].is_required()
+
+
+def test_protocol_version_is_13():
+    from tearsheet.protocol import (
+        ALL_MODELS,
+        LineItem,
+        PlanProgress,
+        QueriesParams,
+        ReportSummary,
+        SectionStatus,
+        Updated,
+    )
+    from tearsheet.server import OFF_LOOP
+
+    # 13: the line plans and writes updated versions (a section refresh), and the report list
+    # says how much of an update was rewritten.
+    assert PROTOCOL_VERSION >= 13
+    asked = QueriesParams.model_validate({"queries": ["T0"]})
+    assert (asked.existing, asked.sections) == ("full", None)
+    one = QueriesParams.model_validate(
+        {"queries": ["T0"], "existing": "update", "sections": ["news", "risks"]}
+    )
+    assert one.sections == ["news", "risks"]
+    with pytest.raises(ValueError):
+        QueriesParams.model_validate({"queries": ["T0"], "sections": ["prices"]})
+    item = LineItem(ticker="T0", name="Company 0", official=True)
+    assert (item.kind, item.sections, item.statuses, item.calls, item.calls_max) == (
+        "full",
+        None,
+        None,
+        None,
+        None,
+    )
+    assert set(SectionStatus.model_fields) == {
+        "key",
+        "title",
+        "written_at",
+        "out_of_date",
+        "why",
+        "from_report_id",
+        "calls",
+    }
+    assert set(Updated.model_fields) == {"rewritten", "sections"}
+    assert ReportSummary.model_fields["updated"].default is None
+    assert set(PlanProgress.model_fields) == {"done", "total"}
+    assert {SectionStatus, Updated, PlanProgress} <= set(ALL_MODELS)
+    # The plan checks ask SEC for each company's filing list: off the request loop.
+    assert {"plan_line", "add_to_line"} <= OFF_LOOP

@@ -55,6 +55,7 @@ from tearsheet.rawstore import RawStore
 
 if TYPE_CHECKING:
     from tearsheet.batch import Entry, Skip
+    from tearsheet.section_refresh import UpdatePlan
 
 log = logging.getLogger(__name__)
 
@@ -137,7 +138,8 @@ ICLOUD_FOLDERS = ("Documents", "Desktop", "Library/Mobile Documents")
 # price history fetch at Massive's calls-per-minute pace, and a Massive key check waits its turn
 # in the same queue.
 # get_analysts may wait up to analystdb's time limit (data/analystdb.py), so it never holds up
-# the requests behind it.
+# the requests behind it. plan_line and add_to_line may ask SEC for the filing list of every
+# company with a report (an update's plan check), at SEC's pace: about a minute for 500.
 OFF_LOOP = frozenset(
     {
         "grade_due",
@@ -146,8 +148,16 @@ OFF_LOOP = frozenset(
         "get_analysts",
         "export_all",
         "refresh_dig_deeper",
+        "plan_line",
+        "add_to_line",
     }
 )
+# Off-loop requests started at once (an eager task): a plan with nothing to ask SEC (full
+# reports, or no company with a report) answers before the next request is read, in the order
+# asked, as it did on the loop. One that asks SEC, or waits for another plan, goes on beside it.
+STARTED_AT_ONCE = frozenset({"plan_line", "add_to_line"})
+# How often an update's plan check says how far it has got (a plan_progress note).
+PLAN_PROGRESS_EVERY = 10
 # How often the price backfill looks again while a report, grading, a history download or the
 # safety check is under way (it never makes them wait).
 BACKFILL_POLL_S = 2.0
@@ -338,6 +348,9 @@ class Server:
         self.dig_jobs: dict[int, asyncio.Task] = {}
         # Requests answered off the loop (OFF_LOOP), until their reply is written.
         self.background: set[asyncio.Task] = set()
+        # plan_line and add_to_line, one at a time: off the loop, two adds could otherwise both
+        # plan a company before either adds it.
+        self._plan_lock = asyncio.Lock()
         self._massive_limiter = None
         self._sec_limiter = None
         self.active = None  # the Run in progress
@@ -830,7 +843,12 @@ class Server:
             )
             return
         if method in OFF_LOOP:
-            task = asyncio.create_task(self._answer(id_, method, params))
+            answer = self._answer(id_, method, params)
+            task = (
+                asyncio.Task(answer, loop=asyncio.get_running_loop(), eager_start=True)
+                if method in STARTED_AT_ONCE
+                else asyncio.create_task(answer)
+            )
             self.background.add(task)
             task.add_done_callback(self.background.discard)
             return
@@ -1084,9 +1102,12 @@ class Server:
         self._refuse_during_history()
         return await self._begin_report(p.query, p.tool)
 
-    async def _begin_report(self, query: str, tool: str | None) -> dict[str, Any]:
-        """Start a full report and answer once step 1 has found the company. The caller has
-        checked that nothing else is running (run_report, or the line)."""
+    async def _begin_report(
+        self, query: str, tool: str | None, *, update: UpdatePlan | None = None
+    ) -> dict[str, Any]:
+        """Start a full report, or with `update` an updated version of the company's newest
+        report, and answer once step 1 has found the company. The caller has checked that
+        nothing else is running (run_report, or the line)."""
         from tearsheet.pipeline import Run, new_run_id
 
         if config.test_mode():
@@ -1112,6 +1133,7 @@ class Server:
                 checker=checker,
                 log_predictions=self.log_predictions,
                 backup_dir=self._backup_dir(),
+                update=update,
             )
             return run, query, False
 
@@ -1322,7 +1344,9 @@ class Server:
                 if entry.run_id is not None and await self._resume_in_line(entry):
                     continue
                 try:
-                    started = await self._begin_report(entry.ticker, None)
+                    started = await self._begin_report(
+                        entry.ticker, None, update=self._update_plan(entry)
+                    )
                 except Exception as exc:  # noqa: BLE001 - that company is marked stopped
                     if isinstance(exc, EngineError):
                         code, data = exc.code, exc.data
@@ -1361,6 +1385,22 @@ class Server:
             if self.last_usage and self.last_usage[0] == entry.run_id:
                 line.check_usage(self.last_usage[1], self.now())
             self._line_changed()
+
+    @staticmethod
+    def _update_plan(entry: Entry) -> UpdatePlan | None:
+        """An update entry's plan: its ticks (None: whatever is out of date at its turn), and
+        when it was added to the line, which is when its refresh was confirmed. A full entry,
+        or one from a line saved before updates, has none."""
+        from tearsheet.ai.schemas import SectionKey
+        from tearsheet.section_refresh import UpdatePlan
+
+        if entry.kind != "update":
+            return None
+        ticked = (
+            frozenset(SectionKey(s) for s in entry.sections) if entry.sections is not None else None
+        )
+        confirmed = datetime.fromisoformat(entry.added_at) if entry.added_at else None
+        return UpdatePlan(ticked=ticked, confirmed_at=confirmed)
 
     async def _resume_in_line(self, entry: Entry) -> bool:
         """The report being written when Tearsheet quit: resumed where it stopped, if its run
@@ -1422,8 +1462,86 @@ class Server:
 
     async def m_plan_line(self, p) -> dict[str, Any]:
         """What add_to_line would add, and which companies would make a new official
-        prediction. Nothing changes."""
-        return self._plan_answer(*self._line_plan(p))
+        prediction. Nothing changes. Answered off the loop (OFF_LOOP), one plan at a time."""
+        async with self._plan_lock:
+            entries, skipped = self._line_plan(p)
+            await self._check_updates(entries, p.existing, self._ticks(p, entries))
+            return self._plan_answer(entries, skipped)
+
+    @staticmethod
+    def _ticks(p, entries: list[Entry]) -> list[str] | None:
+        """The sections to rewrite, given for exactly one company (one query, no group);
+        otherwise None: each update rewrites whatever is out of date at its turn."""
+        if p.sections is None or p.group is not None or len(p.queries) != 1 or len(entries) != 1:
+            return None
+        return list(p.sections)
+
+    async def _check_updates(
+        self, entries: list[Entry], existing: str, sections: list[str] | None
+    ) -> None:
+        """With existing "update", each company with a finished report that isn't hidden
+        becomes an update entry: what SEC's filing list says is out of date in it, and its
+        calls. Only SEC's filing lists are asked for (no document, no AI call), through the
+        shared SEC limiter, with a plan_progress note every PLAN_PROGRESS_EVERY companies and
+        at the end. A company with no such report stays a full entry."""
+        from tearsheet.ai.schemas import SectionKey
+        from tearsheet.batch import rewrite_calls, section_calls, update_estimate
+        from tearsheet.data import membership
+        from tearsheet.protocol import PlanProgress
+        from tearsheet.section_refresh import SECTION_TITLES, check_company
+
+        if existing != "update":
+            return
+        conn = self.db.conn
+        todo = [e for e in entries if self._has_finished_version(e.cik)]
+        if not todo:
+            return
+        holdings = membership.load_bundled()
+        per_section = section_calls(conn)
+        now = self.now()
+        async with self.data_factory(f"plan-{now:%Y%m%dT%H%M%SZ}", conn, self.rawstore) as data:
+            for done, entry in enumerate(todo, 1):
+                found = await check_company(
+                    conn, data, entry.cik, method=self.method, holdings=holdings, now=now
+                )
+                statuses = list(found.values())
+                writes = (
+                    {SectionKey(s) for s in sections}
+                    if sections is not None
+                    else {s.key for s in statuses if s.out_of_date}
+                )
+                entry.kind = "update"
+                entry.sections = sections
+                entry.statuses = [
+                    {
+                        "key": s.key.value,
+                        "title": SECTION_TITLES[s.key],
+                        "written_at": s.written_at.isoformat() if s.written_at else None,
+                        "out_of_date": s.out_of_date,
+                        "why": s.why,
+                        "from_report_id": s.from_report_id,
+                        "calls": rewrite_calls(s, per_section),
+                    }
+                    for s in statuses
+                ]
+                entry.calls, entry.calls_max, _ = update_estimate(
+                    conn, statuses, writes=writes, per_section=per_section
+                )
+                if done % PLAN_PROGRESS_EVERY == 0 or done == len(todo):
+                    self.notify("plan_progress", PlanProgress(done=done, total=len(todo)))
+
+    def _has_finished_version(self, cik: int) -> bool:
+        """Whether the company has a finished full-method report that isn't hidden: one an
+        update can carry its sections from."""
+        return (
+            self.db.conn.execute(
+                "SELECT 1 FROM reports r JOIN runs u ON u.run_id = r.run_id"
+                " WHERE u.cik = ? AND u.mode = 'full' AND r.narrative_complete = 1"
+                " AND r.report_id NOT IN (SELECT report_id FROM hidden_reports) LIMIT 1",
+                (cik,),
+            ).fetchone()
+            is not None
+        )
 
     async def m_line_groups(self, p) -> dict[str, Any]:
         """The quick adds and how many companies each holds: the whole S&P 500, each sector,
@@ -1443,18 +1561,33 @@ class Server:
         }
 
     async def m_add_to_line(self, p) -> dict[str, Any]:
-        from tearsheet.batch import REOPENED
+        """Plan the companies as plan_line does, then add them to the line. Answered off the
+        loop (OFF_LOOP), one plan at a time."""
+        from tearsheet.batch import REOPENED, Skip
 
-        entries, skipped = self._line_plan(p)
-        if entries:
-            # Starting a new list carries on a line left from last time; a pause for a problem
-            # (a usage limit, say) stays until Resume or carry on.
-            if self.line.paused is not None and self.line.paused.code == REOPENED:
-                self.line.carry_on()
-            self.line.add(entries)
-            self._line_changed()
-            self._kick_line()
-        return self._plan_answer(entries, skipped)
+        async with self._plan_lock:
+            entries, skipped = self._line_plan(p)
+            await self._check_updates(entries, p.existing, self._ticks(p, entries))
+            # Planned before the SEC check: a company put back in the line meanwhile (Carry
+            # on puts back one that couldn't start) isn't added twice.
+            taken = {e.cik for e in self.line.waiting} | (
+                {self.line.writing.cik} if self.line.writing else set()
+            )
+            skipped += [
+                Skip(e.ticker, f"{e.ticker} is already in the line.", "in_line")
+                for e in entries
+                if e.cik in taken
+            ]
+            entries = [e for e in entries if e.cik not in taken]
+            if entries:
+                # Starting a new list carries on a line left from last time; a pause for a
+                # problem (a usage limit, say) stays until Resume or carry on.
+                if self.line.paused is not None and self.line.paused.code == REOPENED:
+                    self.line.carry_on()
+                self.line.add(entries, now=self.now())
+                self._line_changed()
+                self._kick_line()
+            return self._plan_answer(entries, skipped)
 
     async def m_get_line(self, p) -> dict[str, Any]:
         return self._line_state()
@@ -2268,7 +2401,8 @@ class Server:
         holdings = membership.load_bundled()
         which = "IN" if p.hidden else "NOT IN"
         rows = self.db.conn.execute(
-            "SELECT r.report_id, r.run_id, r.created_at, r.narrative_complete, u.cik, c.name FROM reports r"
+            "SELECT r.report_id, r.run_id, r.created_at, r.narrative_complete, u.cik, c.name,"
+            " u.updates_report_id FROM reports r"
             " JOIN runs u ON u.run_id = r.run_id LEFT JOIN companies c ON c.cik = u.cik"
             f" WHERE r.report_id {which} (SELECT report_id FROM hidden_reports)"
             " ORDER BY r.created_at DESC LIMIT ? OFFSET ?",
@@ -2294,9 +2428,21 @@ class Server:
                     "rating": steps.get("rate", {}).get("rating"),
                     "narrative_complete": bool(r["narrative_complete"]),
                     "kept_because": kept_because(self.db.conn, r["report_id"]),
+                    "updated": self._updated(r["report_id"])
+                    if r["updates_report_id"] is not None
+                    else None,
                 }
             )
         return out
+
+    def _updated(self, report_id: str) -> dict[str, int]:
+        """How much of an updated version was rewritten, from its section_origins rows."""
+        total, rewritten = self.db.conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(status = 'rewritten'), 0) FROM section_origins"
+            " WHERE report_id = ?",
+            (report_id,),
+        ).fetchone()
+        return {"rewritten": rewritten, "sections": total}
 
     # --- the sidebar's marks (report_marks.py) ------------------------------------------------
 

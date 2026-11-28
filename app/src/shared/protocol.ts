@@ -68,6 +68,8 @@ export type Queries = string[];
 export type Group = ("all" | "sector" | "rest") | null;
 export type LineSector = string | null;
 export type SkipRecent = boolean;
+export type Existing = "full" | "update";
+export type Sections = ("business" | "risks" | "results" | "news" | "trends" | "watch")[] | null;
 export type LineTicker = string;
 export type Cik1 = number | null;
 export type Limit2 = number;
@@ -521,6 +523,8 @@ export type DataBase64 = string | null;
 export type Footer = string;
 export type FileName1 = string;
 export type DataBase641 = string;
+export type Rewritten1 = number;
+export type Sections1 = number;
 export type ReportId15 = string;
 export type RunId5 = string;
 export type Cik21 = number | null;
@@ -672,6 +676,13 @@ export type Code3 =
 export type ResetAt1 = string | null;
 export type FixCommand = string | null;
 export type Resumable = boolean;
+export type Key10 = "business" | "risks" | "results" | "news" | "trends" | "watch";
+export type Title2 = string;
+export type WrittenAt = string | null;
+export type OutOfDate = boolean;
+export type Why = string;
+export type FromReportId = string | null;
+export type Calls = number;
 export type Ticker14 = string;
 export type Name17 = string;
 export type Official2 = boolean;
@@ -681,6 +692,11 @@ export type ReportId18 = string | null;
 export type Code4 = string | null;
 export type Message2 = string | null;
 export type Resumable1 = boolean | null;
+export type LineKind = "full" | "update";
+export type Sections2 = ("business" | "risks" | "results" | "news" | "trends" | "watch")[] | null;
+export type Statuses = SectionStatus[] | null;
+export type Calls1 = number | null;
+export type CallsMax = number | null;
 export type Query2 = string;
 export type Reason1 = string;
 export type Kind2 = "unknown" | "twice" | "in_line" | "recent" | "no_report";
@@ -698,6 +714,8 @@ export type Waiting = LineItem[];
 export type Finished1 = LineItem[];
 export type Items3 = LineItem[];
 export type Skipped = LineSkip[];
+export type Done = number;
+export type Total4 = number;
 export type Name18 = string;
 export type Count1 = number;
 export type All = number;
@@ -779,7 +797,7 @@ export type Events = WatchEvent[];
 export type Notify = boolean;
 
 /**
- * App-engine protocol, version 12.
+ * App-engine protocol, version 13.
  */
 export interface TearsheetProtocol {
   [k: string]: unknown;
@@ -956,6 +974,8 @@ export interface QueriesParams {
   group?: Group;
   sector?: LineSector;
   skip_recent?: SkipRecent;
+  existing?: Existing;
+  sections?: Sections;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2007,6 +2027,17 @@ export interface Rows5 {
   [k: string]: number;
 }
 /**
+ * How much of an updated version was rewritten: `rewritten` of its `sections` (the rest
+ * were carried from an earlier version).
+ *
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "Updated".
+ */
+export interface Updated {
+  rewritten: Rewritten1;
+  sections: Sections1;
+}
+/**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
  * via the `definition` "ReportSummary".
  */
@@ -2020,6 +2051,7 @@ export interface ReportSummary {
   rating: Rating4;
   narrative_complete: NarrativeComplete1;
   kept_because: KeptBecause;
+  updated?: Updated | null;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2343,6 +2375,23 @@ export interface RunFailedNote {
   resumable?: Resumable;
 }
 /**
+ * One section of a company's report, as an update would find it today: when its text was
+ * written, whether it is out of date and why, the version it would be carried from, and the AI
+ * calls its rewrite takes (its new filings' reads included).
+ *
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "SectionStatus".
+ */
+export interface SectionStatus {
+  key: Key10;
+  title: Title2;
+  written_at: WrittenAt;
+  out_of_date: OutOfDate;
+  why: Why;
+  from_report_id: FromReportId;
+  calls: Calls;
+}
+/**
  * One company in the line.
  *
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2358,6 +2407,11 @@ export interface LineItem {
   code?: Code4;
   message?: Message2;
   resumable?: Resumable1;
+  kind?: LineKind;
+  sections?: Sections2;
+  statuses?: Statuses;
+  calls?: Calls1;
+  calls_max?: CallsMax;
 }
 /**
  * A company left out of the line, and why. `kind` groups them: not found, listed twice,
@@ -2421,6 +2475,17 @@ export interface LinePlan {
   items: Items3;
   skipped: Skipped;
   line: LineState;
+}
+/**
+ * The `plan_progress` notification: plan_line's or add_to_line's SEC check of each
+ * company with a report, `done` of `total`.
+ *
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "PlanProgress".
+ */
+export interface PlanProgress {
+  done: Done;
+  total: Total4;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2614,4 +2679,4 @@ export interface WatchChanged {
   notify: Notify;
 }
 
-export const PROTOCOL_VERSION = 12
+export const PROTOCOL_VERSION = 13

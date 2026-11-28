@@ -32,11 +32,15 @@ import statistics
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime, timedelta, tzinfo
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from tearsheet.ai.schemas import SectionKey
 from tearsheet.predictions import WINDOW, slot_open
 from tearsheet.resolve import HoldingsView, NotCovered, canonical_ticker, resolve
+
+if TYPE_CHECKING:
+    from tearsheet.section_refresh import Status
 
 # The settings row the line is kept in (an internal value, not a user setting).
 SETTING = "report_line"
@@ -76,6 +80,16 @@ TYPICAL_MIN_RUNS = 3
 SAFETY_CHECK_STOPPED = "SAFETY_CHECK_STOPPED"
 SAFETY_CHECK_UNFINISHED = "SAFETY_CHECK_UNFINISHED"
 SAFETY_PAUSES = frozenset({SAFETY_CHECK_STOPPED, SAFETY_CHECK_UNFINISHED})
+# An updated version's estimate (update_estimate). One section's write and check, until a full
+# run has measured it: (narrate + skeptic calls) / sections written, the median of the latest
+# TYPICAL_RUNS finished full runs.
+SECTION_CALLS = 3
+# Each new filing a rewritten section reads (its items' reads), and News's link search.
+CALLS_PER_NEW_FILING = 2
+LINK_SEARCH_CALLS = 1
+# Seconds per AI call before a typical report is known: a full report is about 30 AI calls and 2
+# minutes (the section refresh design's figures). Afterwards the typical report's own pace.
+SECONDS_PER_CALL = 4
 
 
 @dataclass
@@ -95,9 +109,23 @@ class Entry:
     message: str | None = None
     # Once finished: whether Resume can carry its run on (a stopped run can, a failed one can't).
     resumable: bool | None = None
+    # "full", or "update": an updated version of the company's newest report. A line saved by
+    # a build before updates has none of these fields; its entries load as full reports.
+    kind: str = "full"
+    # An update's sections to rewrite, exactly ([] = the numbers only); None rewrites whatever
+    # is out of date when its turn comes.
+    sections: list[str] | None = None
+    # An update's sections as the plan's SEC check found them (protocol SectionStatus).
+    statuses: list[dict] | None = None
+    # About how many AI calls the update takes, and the most if the rating changes.
+    calls: int | None = None
+    calls_max: int | None = None
+    # When the entry was added to the line (ISO): an update's refresh was confirmed then, so a
+    # filing after it is late (section_refresh.UpdatePlan.confirmed_at).
+    added_at: str | None = None
 
     def item(self) -> dict[str, Any]:
-        return {k: v for k, v in asdict(self).items() if k != "cik"}
+        return {k: v for k, v in asdict(self).items() if k not in ("cik", "added_at")}
 
 
 @dataclass
@@ -366,6 +394,74 @@ def typical_report(conn: sqlite3.Connection) -> dict[str, int] | None:
     }
 
 
+def section_calls(conn: sqlite3.Connection) -> float:
+    """The AI calls one section's write and check takes: the median of (narrate + skeptic
+    calls) / sections written over the latest TYPICAL_RUNS finished full runs (an update's runs
+    left out), from their `timings` and `narrate` step outputs. SECTION_CALLS until one has
+    been measured."""
+    rows = conn.execute(
+        "SELECT t.json, n.json FROM runs r"
+        " JOIN step_outputs t ON t.run_id = r.run_id AND t.step = 'timings'"
+        " JOIN step_outputs n ON n.run_id = r.run_id AND n.step = 'narrate'"
+        " WHERE r.mode = 'full' AND r.status = 'done' AND r.updates_report_id IS NULL"
+        " ORDER BY r.started_at DESC LIMIT ?",
+        (TYPICAL_RUNS,),
+    ).fetchall()
+    per_section: list[float] = []
+    for timings, narrate in rows:
+        try:
+            ai = json.loads(timings).get("ai") or {}
+            written = len(json.loads(narrate).get("sections") or [])
+            calls = sum(
+                int((ai.get(task) or {}).get("calls") or 0) for task in ("narrate", "skeptic")
+            )
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if written > 0:
+            per_section.append(calls / written)
+    return statistics.median(per_section) if per_section else float(SECTION_CALLS)
+
+
+def rewrite_calls(status: Status, per_section: float) -> int:
+    """About how many AI calls a section's rewrite takes: its write and check (`per_section`),
+    2 more for each new filing it reads, and 1 more for News's link search."""
+    calls = per_section + CALLS_PER_NEW_FILING * len(status.new_docs)
+    if status.key is SectionKey.NEWS:
+        calls += LINK_SEARCH_CALLS
+    return round(calls)
+
+
+def update_estimate(
+    conn: sqlite3.Connection,
+    statuses: list[Status],
+    *,
+    writes: Iterable[SectionKey],
+    per_section: float | None = None,
+) -> tuple[int, int, int]:
+    """An updated version's (calls, calls_max, seconds). `calls` adds up the rewrites of the
+    sections in `writes` (rewrite_calls, so it is the sum of those sections' own calls).
+    `calls_max` adds, for each carried section (one with a version to carry it from), one
+    skeptic check against a changed rating and the rewrite it may send the section to, its new
+    filings' reads included. Seconds scale the typical report's time by calls (SECONDS_PER_CALL
+    a call before a typical report is known). `per_section` is section_calls(conn), when the
+    caller already has it."""
+    if per_section is None:
+        per_section = section_calls(conn)
+    writes = set(writes)
+    calls = sum(rewrite_calls(s, per_section) for s in statuses if s.key in writes)
+    calls_max = calls + sum(
+        1 + rewrite_calls(s, per_section)
+        for s in statuses
+        if s.key not in writes and s.from_report_id is not None
+    )
+    typical = typical_report(conn)
+    if typical and typical["ai_calls"] > 0:
+        seconds = round(typical["seconds"] * calls / typical["ai_calls"])
+    else:
+        seconds = calls * SECONDS_PER_CALL
+    return calls, calls_max, seconds
+
+
 @dataclass
 class ReportLine:
     waiting: list[Entry] = field(default_factory=list)
@@ -469,9 +565,14 @@ class ReportLine:
                 return words
         return [query]
 
-    def add(self, entries: list[Entry]) -> None:
+    def add(self, entries: list[Entry], *, now: datetime | None = None) -> None:
+        """Add the entries at the end, noting when (`now`): an update's refresh is confirmed
+        when it is added."""
         if self.idle():
             self.finished = []  # a new line: the last one's Done list is put away
+        if now is not None:
+            for entry in entries:
+                entry.added_at = now.isoformat()
         self.waiting.extend(entries)
 
     def take_next(self) -> Entry | None:

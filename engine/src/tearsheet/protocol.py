@@ -38,6 +38,10 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# A report's six AI-written sections, as an updated version names them (section_refresh.py).
+SectionName = Literal["business", "risks", "results", "news", "trends", "watch"]
+
+
 # --- request parameters ----------------------------------------------------------------------
 
 
@@ -191,6 +195,13 @@ class QueriesParams(Strict):
     # Leave out companies with a finished report or an official prediction from the last 30
     # days. Off for Refresh, which writes a company again on purpose.
     skip_recent: bool = False
+    # A company that already has a finished report: a full report again ("full"), or an
+    # updated version that rewrites only what is out of date ("update"), checked with SEC's
+    # filing list before the plan answers (plan_progress notes say how far it has got).
+    existing: Literal["full", "update"] = "full"
+    # With one query and existing "update": exactly these sections are rewritten ([] = the
+    # numbers only). None, or more than one company: whatever is out of date at its turn.
+    sections: list[SectionName] | None = None
 
 
 class TickerParams(Strict):
@@ -768,6 +779,14 @@ class ReportAnalysts(Strict):
     check_note: str | None
 
 
+class Updated(Strict):
+    """How much of an updated version was rewritten: `rewritten` of its `sections` (the rest
+    were carried from an earlier version)."""
+
+    rewritten: int
+    sections: int
+
+
 class ReportSummary(Strict):
     report_id: str
     run_id: str
@@ -779,6 +798,8 @@ class ReportSummary(Strict):
     narrative_complete: bool
     # Why the report can only be hidden, never erased (report_marks.py); None when it can be.
     kept_because: Literal["official", "reviewed"] | None
+    # An updated version: how many of its sections it rewrote. None for a full report.
+    updated: Updated | None = None
 
 
 class HideResult(Strict):
@@ -1251,6 +1272,20 @@ class RunFailedNote(Strict):
     resumable: bool = False
 
 
+class SectionStatus(Strict):
+    """One section of a company's report, as an update would find it today: when its text was
+    written, whether it is out of date and why, the version it would be carried from, and the AI
+    calls its rewrite takes (its new filings' reads included)."""
+
+    key: SectionName
+    title: str
+    written_at: str | None
+    out_of_date: bool
+    why: str
+    from_report_id: str | None
+    calls: int
+
+
 class LineItem(Strict):
     """One company in the line."""
 
@@ -1266,6 +1301,18 @@ class LineItem(Strict):
     message: str | None = None
     # Once finished: whether Resume can carry its run on (RunFailedNote.resumable).
     resumable: bool | None = None
+    # A full report, or an updated version of the company's newest report. Its own title, so
+    # the generated TypeScript names of the other `kind` fields stay put.
+    kind: Literal["full", "update"] = Field(default="full", title="LineKind")
+    # An update's sections to rewrite, exactly ([] = the numbers only); None rewrites whatever
+    # is out of date when its turn comes.
+    sections: list[SectionName] | None = None
+    # An update's sections as the plan's SEC check found them, in report order.
+    statuses: list[SectionStatus] | None = None
+    # About how many AI calls the update takes, and the most it could take: with one skeptic
+    # check and a rewrite per carried section, if the rating changes.
+    calls: int | None = None
+    calls_max: int | None = None
 
 
 class LineSkip(Strict):
@@ -1338,6 +1385,14 @@ class LinePlan(Strict):
     items: list[LineItem]
     skipped: list[LineSkip]
     line: LineState
+
+
+class PlanProgress(Strict):
+    """The `plan_progress` notification: plan_line's or add_to_line's SEC check of each
+    company with a report, `done` of `total`."""
+
+    done: int
+    total: int
 
 
 class WatchChanged(Strict):
@@ -1737,6 +1792,7 @@ ALL_MODELS: tuple[type[BaseModel], ...] = (
     ExportResult,
     ExportAllResult,
     ReportSummary,
+    Updated,
     HideResult,
     ShowResult,
     EraseResult,
@@ -1763,11 +1819,13 @@ ALL_MODELS: tuple[type[BaseModel], ...] = (
     RunTally,
     ReportReady,
     RunFailedNote,
+    SectionStatus,
     LineItem,
     LineSkip,
     LinePause,
     LineState,
     LinePlan,
+    PlanProgress,
     LineTypical,
     LineGroups,
     WatchList,
