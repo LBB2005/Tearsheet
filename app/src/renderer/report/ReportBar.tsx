@@ -9,7 +9,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 
 import type { PriceRange, ReportBar as BarNumbers } from '../../shared/protocol'
-import { shortDate } from '../nav'
+import { localDate, shortDate } from '../nav'
 import {
   baseNote,
   closeNote,
@@ -161,12 +161,13 @@ const DOC_ICON = (
   </svg>
 )
 
-// The label of the menu of the company's other reports, beside the bar: the report's date.
-export function reportDateLabel(createdAt: string) {
+// The label of the menu of the company's other reports, beside the bar: the report's date, the
+// local day it was written (as the subtitle beside it reads).
+export function reportDateLabel(createdAt: string, now: Date = new Date()) {
   return (
     <>
       {DOC_ICON}
-      {shortDate(createdAt)}
+      {localDate(createdAt, now)}
     </>
   )
 }

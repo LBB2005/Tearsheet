@@ -3,7 +3,7 @@
 
 import type { MenuCommand } from '../../main/menu'
 import type { ReportSummary } from '../../shared/protocol'
-import { localDate, shortDate } from '../nav'
+import { localDate } from '../nav'
 
 // The text view the frame shows first, and the column that stays beside the open chart.
 export type View = 'summary' | 'full'
@@ -27,7 +27,7 @@ export const oneColumn = (reportWidth: number): boolean => reportWidth < TWO_COL
 // "Report of Nov 5, 41 claims kept". A report saved before claim counts were stored gives the
 // date alone.
 export function reportSubtitle(createdAt: string, kept: number | null, now: Date = new Date()): string {
-  const date = `Report of ${shortDate(createdAt, now)}`
+  const date = `Report of ${localDate(createdAt, now)}`
   if (kept === null) return date
   return `${date}, ${kept} ${kept === 1 ? 'claim' : 'claims'} kept`
 }
