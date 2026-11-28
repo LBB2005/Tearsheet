@@ -4,9 +4,11 @@
 // what the new one costs, and whether it will be an official prediction. For one company with a
 // finished report it lists the sections, each with the day it was written, why, and a tick box,
 // the out-of-date ones ticked: Start rewrites exactly the ticked ones (none: the numbers only),
-// and "Write a full report instead" writes the whole report. Start adds them to the line; Esc or
-// Cancel closes it. Tab stays inside the sheet, and the focus goes back where it was once it
-// closes. Return starts nothing on its own: AI calls are spent only on a click or Space on a button.
+// and "Write a full report instead" writes the whole report. Several companies are updated, each
+// with what is out of date at its turn, or written as full reports. Start adds them to the line;
+// Esc or Cancel closes it. Tab stays inside the sheet, and the focus goes back where it was once
+// it closes. The sheet takes the focus as it opens, so Return alone starts nothing: AI calls are
+// spent only once a button is clicked, or pressed from the keyboard after tabbing to it.
 
 import { useEffect, useId, useRef, useState } from 'react'
 
@@ -74,7 +76,7 @@ export function RefreshSheet({ asked, busy, onStart, onClose }: RefreshSheetProp
   const one = asked.length === 1
   const text = plan ? refreshText(asked, plan, { busy, ticked: ticked ?? undefined }) : null
   const title = text?.title ?? (one ? (asked[0].created_at ? `Refresh ${asked[0].ticker}?` : `Write a ${asked[0].ticker} report?`) : `Refresh ${asked.length} reports?`)
-  // "Write a full report instead": the same company, written whole.
+  // "Write a full report instead": the same companies, written whole.
   const full: RefreshAsk | null = text?.full && text.ask ? { tickers: text.ask.tickers, existing: 'full' } : null
   // A tick on or off; the rest stay as they are, in report order.
   const flip = (key: SectionName) => setTicked((text?.sections ?? []).filter((row) => (row.key === key ? !row.ticked : row.ticked)).map((row) => row.key))
@@ -140,7 +142,16 @@ export function RefreshSheet({ asked, busy, onStart, onClose }: RefreshSheetProp
             </tbody>
           </table>
         )}
-        {text?.after.map((line) => <p key={line}>{line}</p>)}
+        {/* The cost follows the ticks: kept as one element, so its change is announced. */}
+        {text?.after.map((line) =>
+          line === text.cost ? (
+            <p key="cost" aria-live="polite">
+              {line}
+            </p>
+          ) : (
+            <p key={line}>{line}</p>
+          )
+        )}
         {text && text.skipped.length > 0 && (
           <ul className="left" aria-label="Left out">
             {text.skipped.map((s) => (

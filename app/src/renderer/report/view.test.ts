@@ -66,6 +66,16 @@ describe('reportChoice', () => {
     expect(reportChoice({ ...row, updated: { rewritten: 0, sections: 6 } }, NOW).label).toBe('Nov 26 · updated (0 of 6 sections)')
   })
 
+  it('goes by the local day it was written, not the UTC one', () => {
+    // An update written at 10:02 pm on 27 Nov here is 28 Nov in UTC west of Greenwich, and one at
+    // 0:30 am on 27 Nov is still 26 Nov east of it: both are from 27 Nov.
+    for (const at of [new Date(2026, 10, 27, 22, 2), new Date(2026, 10, 27, 0, 30)]) {
+      const row = { ...summary('rep-up', at.toISOString()), updated: { rewritten: 4, sections: 6 } }
+      expect(reportChoice(row, NOW).label).toBe('Nov 27 · updated (4 of 6 sections)')
+      expect(reportChoice({ ...row, updated: null }, NOW).label).toBe('Report of Nov 27 · full')
+    }
+  })
+
   it('adds the year to an older date, as shortDate does', () => {
     expect(reportChoice(summary('rep-old', '2025-11-03T12:30:00+00:00'), NOW).label).toBe('Report of Nov 3, 2025 · full')
   })

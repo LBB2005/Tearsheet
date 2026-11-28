@@ -11,3 +11,6 @@ export const TAKE_LINE = 'The Buy price is the report’s, worked out by code. T
 // The Refresh confirm (shell/refresh.ts), under its sections: an updated version rewrites only the
 // ticked sections, and code redoes the rest (engine wording.py).
 export const ALWAYS_REDONE = 'Rating, range, score and valuation are always worked out again from today’s data.'
+// Under the per-company list when several companies are refreshed: each update finds what is out
+// of date when its turn in the line comes, which may be more than the confirm found.
+export const EACH_AT_ITS_TURN = 'Each one rewrites what’s out of date when its turn comes.'

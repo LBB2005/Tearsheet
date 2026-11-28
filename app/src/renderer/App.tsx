@@ -602,8 +602,9 @@ export function App() {
             ? runTitle(runView, report.readyHold, leftText(paced?.left ?? 0))
             : {}
 
-  // Start again, for a run that failed and can't resume: a new report on the company, after the
-  // Refresh confirm. When the line is paused on it, Carry on writes it again first, then the rest.
+  // Start again, for a run that failed and can't resume: the company written again after the
+  // Refresh confirm, which offers an updated version of its last finished report first, or a full
+  // report. When the line is paused on it, Carry on writes it again first, then the rest.
   const startAgain = (runId: string, ticker: string) => {
     if (writesAgain(report.line, runId)) return void report.carryOn()
     setRefreshing([{ ticker, created_at: companies.find((c) => c.ticker === ticker)?.created_at ?? null }])

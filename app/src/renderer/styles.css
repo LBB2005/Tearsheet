@@ -451,12 +451,15 @@ html { accent-color: var(--accent); }
 .sheet.refresh .ages { color: var(--muted); }
 .sheet.refresh .ages b { color: var(--text); margin-right: 4px; }
 .sheet.refresh .left li { color: var(--bad-text); }
-/* One company's sections, each with its tick box, and "Write a full report instead" under the buttons. */
+/* One company's sections, each with its tick box, and "Write a full report instead" (several: "Write full
+   reports instead") under the buttons. */
 .sheet.refresh .secs td:nth-child(2), .sheet.refresh .secs td:nth-child(3) { color: var(--muted); }
 .sheet.refresh .secs td:nth-child(2) { white-space: nowrap; }
 .sheet.refresh .secs label { cursor: pointer; }
 .sheet.refresh .secs input { margin: 0; }
 .sheet.refresh .full { justify-self: end; font-size: var(--fs-md); }
+/* While it starts: dimmed as every disabled button is, with no link hover. */
+.sheet.refresh .full:disabled, .sheet.refresh .full:disabled:hover { opacity: .45; cursor: default; text-decoration: none; }
 
 .toasts { position: absolute; z-index: 50; right: 18px; bottom: 18px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
 .toast4 { max-width: 380px; padding: 11px 14px; border-radius: var(--r-lg); background: var(--float-bg); border: 1px solid var(--float-line); backdrop-filter: var(--float-blur); -webkit-backdrop-filter: var(--float-blur);

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { SectionName } from '../../preload/api'
 import type { LineItem, LinePlan, LineTypical, SectionStatus } from '../../shared/protocol'
-import { ALWAYS_REDONE } from '../../shared/wording'
+import { ALWAYS_REDONE, EACH_AT_ITS_TURN } from '../../shared/wording'
 import { CALLS_PER_REPORT } from '../home/line'
 import { ageText, refreshNote, refreshText, sectionRows, updateCost } from './refresh'
 
@@ -117,22 +117,22 @@ describe('refreshText for several companies', () => {
   ]
 
   it('lists each one’s age, the time and calls in all, and which will be official', () => {
+    // None has a finished report to update: full reports, as before.
     const t = refreshText(asked, plan([item('AAPL'), item('MSFT', false), item('JPM')]), { busy: false, now: NOW, perReport: 300 })
     expect(t.title).toBe('Refresh 3 reports?')
     expect(t.ages).toEqual([
-      { ticker: 'AAPL', text: 'from Aug 2, 98 days ago · Full report' },
-      { ticker: 'MSFT', text: 'from Nov 5, 3 days ago · Full report' },
-      { ticker: 'JPM', text: 'from Oct 1, 38 days ago · Full report' }
+      { ticker: 'AAPL', text: 'from Aug 2, 98 days ago' },
+      { ticker: 'MSFT', text: 'from Nov 5, 3 days ago' },
+      { ticker: 'JPM', text: 'from Oct 1, 38 days ago' }
     ])
     expect(t.lines).toEqual([
-      `About ${3 * CALLS_PER_REPORT} AI calls, about 15 min in all.`,
+      `Written one after another: about 15 min in all, and about ${3 * CALLS_PER_REPORT} AI calls.`,
       '2 of these will be new official predictions in your log. MSFT was rated in the last 30 days, so it won’t be.',
       'Your old reports stay.'
     ])
     expect(t.start).toBe('Write 3 new reports')
-    // Each one with a report is updated with whatever is out of date at its turn; the engine writes
-    // a full report for any without one.
-    expect(t.ask).toEqual({ tickers: ['AAPL', 'MSFT', 'JPM'], existing: 'update' })
+    expect(t.full).toBeNull()
+    expect(t.ask).toEqual({ tickers: ['AAPL', 'MSFT', 'JPM'], existing: 'full' })
   })
 
   it('says what each update rewrites, and adds up the calls and the time', () => {
@@ -150,10 +150,25 @@ describe('refreshText for several companies', () => {
       { ticker: 'JPM', text: 'from Oct 1, 38 days ago · Numbers only' },
       { ticker: 'LULU', text: 'Full report' }
     ])
+    // Each finds what is out of date when its turn comes.
+    expect(t.lines[0]).toBe(EACH_AT_ITS_TURN)
     // 19 + 4 + 0 + a full report's 30 calls, at most 27 + 30 + 31 + 30; 10 s a call for the
     // updates and the typical 300 s for the full report: 230 + 300 s.
-    expect(t.lines[0]).toBe('About 53 AI calls (up to 118 if the rating changes), about 9 min in all.')
+    expect(t.lines[1]).toBe('About 53 AI calls (up to 118 if the rating changes), about 9 min in all.')
+    // Updated, with a full report for the one without; or all four written whole.
+    expect(t.start).toBe('Update 4 reports')
     expect(t.ask).toEqual({ tickers: ['AAPL', 'MSFT', 'JPM', 'LULU'], existing: 'update' })
+    expect(t.full).toBe('Write full reports instead')
+  })
+
+  it('of several, one left to update says so in the singular', () => {
+    const skipped = [{ query: 'MSFT', reason: 'MSFT is already in the line.', kind: 'in_line' as const }]
+    const t = refreshText(asked.slice(0, 2), plan([update('AAPL')], skipped), { busy: true, now: NOW })
+    expect(t.ages).toEqual([{ ticker: 'AAPL', text: 'from Aug 2, 98 days ago · 4 sections' }])
+    expect(t.lines).toContain('They start once the reports before them are done.')
+    expect(t.start).toBe('Update 1 report')
+    expect(t.full).toBe('Write a full report instead')
+    expect(t.skipped).toEqual(skipped)
   })
 
   it('keeps the ones left out, and only counts the ones that will be written', () => {
@@ -221,6 +236,8 @@ describe('refreshText for one company with a report: an updated version, section
     expect(t.start).toBe('Rewrite 4 sections')
     expect(t.full).toBe('Write a full report instead')
     expect(t.ask).toEqual({ tickers: ['AAPL'], existing: 'update', sections: OUT })
+    // The line that follows the ticks.
+    expect(t.cost).toBe(t.after[1])
   })
 
   it('follows the ticks, in report order, down to the numbers only', () => {
@@ -270,6 +287,15 @@ describe('sectionRows', () => {
       { key: 'trends', title: 'Industry trends', written: 'Nov 5', why: 'No new peer 10-K', ticked: false },
       { key: 'watch', title: 'What to watch', written: 'Nov 5', why: 'New 10-Q on 30 Oct', ticked: true }
     ])
+  })
+
+  it('dates a section by the local day it was written, not the UTC one', () => {
+    // 10:02 pm on 4 Nov here is already 5 Nov in UTC west of Greenwich; 0:30 am on 4 Nov is
+    // still 3 Nov east of it. Either way it was written on 4 Nov.
+    const late = new Date(2026, 10, 4, 22, 2).toISOString()
+    const early = new Date(2026, 10, 4, 0, 30).toISOString()
+    const rows = sectionRows(update('AAPL', { statuses: [{ ...STATUSES[0], written_at: late }, { ...STATUSES[1], written_at: early }] }), NOW)
+    expect(rows.map((r) => r.written)).toEqual(['Nov 4', 'Nov 4'])
   })
 
   it('marks a section never written with a dash, and a year that isn’t this one', () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { CompanyRow, SearchHit } from '../shared/protocol'
 import type { LockdownState } from '../shared/protocol'
-import { dayText, freshHits, nextCompany, peerRule, safetyFailed, safetyUnfinished, shortDate, statusLine } from './nav'
+import { dayText, freshHits, localDate, localDay, nextCompany, peerRule, safetyFailed, safetyUnfinished, shortDate, statusLine } from './nav'
 import { safetyStarted, type SafetyState } from './setup/state/safety'
 
 const row = (ticker: string): CompanyRow => ({
@@ -222,6 +222,26 @@ describe('peerRule', () => {
     expect(peerRule([], 0)).toBeNull()
     expect(peerRule([hit('LIN')], 0)).toBeNull()
     expect(peerRule([hit('LIN', null)], 3)).toBeNull()
+  })
+})
+
+describe('localDay and localDate', () => {
+  const now = new Date(2026, 10, 28, 12)
+
+  it('take a timestamp’s day on this Mac’s clock, not in UTC', () => {
+    // 10:02 pm on 27 Nov here is 28 Nov in UTC west of Greenwich; 0:30 am is 26 Nov east of it.
+    for (const at of [new Date(2026, 10, 27, 22, 2), new Date(2026, 10, 27, 0, 30)]) {
+      expect(localDay(at.toISOString())).toEqual([2026, 11, 27])
+      expect(localDate(at.toISOString(), now)).toBe('Nov 27')
+    }
+  })
+
+  it('keep a plain date as it is, add the year when it isn’t this one, and leave the unreadable alone', () => {
+    expect(localDay('2026-11-05')).toEqual([2026, 11, 5])
+    expect(localDate('2026-11-05', now)).toBe('Nov 5')
+    expect(localDate('2025-11-05T12:00:00', now)).toBe('Nov 5, 2025')
+    expect(localDay('soon')).toBeNull()
+    expect(localDate('soon', now)).toBe('soon')
   })
 })
 

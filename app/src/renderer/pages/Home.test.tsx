@@ -480,7 +480,7 @@ describe('a report being written', () => {
     const { user } = await startNvda()
     emit('run_failed', { run_id: 'run-new', message: 'SEC refused the request.', code: 'SEC_BLOCKED', step: 'fetch', resumable: false })
     const box = within(screen.getByRole('alert'))
-    expect(box.getByText('It can’t carry on from where it stopped. Start again writes a new report on the company.')).toBeInTheDocument()
+    expect(box.getByText('It can’t carry on from where it stopped. Start again asks first, then writes it again.')).toBeInTheDocument()
     expect(box.queryByRole('button', { name: 'Resume' })).toBeNull()
     await user.click(box.getByRole('button', { name: 'Start again' }))
     expect(bridge.resume).not.toHaveBeenCalled()

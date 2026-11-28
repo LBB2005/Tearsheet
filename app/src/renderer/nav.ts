@@ -30,6 +30,25 @@ export function shortDate(iso: string, now: Date = new Date()): string {
   return year === now.getFullYear() ? text : `${text}, ${year}`
 }
 
+// The day a timestamp falls on here, on Liam's clock: an update written at 10:02 pm on 27 Nov
+// (6:02 am on the 28th in UTC, as the engine stores it) is from 27 Nov, as the sidebar's Today
+// and Yesterday groups go by (reportList.ts). A plain date (YYYY-MM-DD) is that day as it is.
+export function localDay(iso: string): [number, number, number] | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(T.*)?$/.exec(iso)
+  if (!m) return null
+  const at = m[4] ? new Date(iso) : null
+  if (at && !Number.isNaN(at.getTime())) return [at.getFullYear(), at.getMonth() + 1, at.getDate()]
+  return [Number(m[1]), Number(m[2]), Number(m[3])]
+}
+
+// That local day as shortDate writes it: "Nov 27". Anything it can't read is left as it came.
+export function localDate(iso: string, now: Date = new Date()): string {
+  const day = localDay(iso)
+  if (!day) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return shortDate(`${day[0]}-${pad(day[1])}-${pad(day[2])}`, now)
+}
+
 // A date the engine wrote out for the reader ("6 Nov 2026"), or a stored one (2026-11-06), as the
 // app writes dates: "Nov 6" (shortDate). Anything else is left as it came.
 export function dayText(text: string, now: Date = new Date()): string {

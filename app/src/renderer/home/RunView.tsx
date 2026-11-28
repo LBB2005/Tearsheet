@@ -5,8 +5,9 @@
 // report is ready it waits on a Done card until Open the report. If the run stops (the plan's
 // usage limit, a sign-out, the engine restarting), a red box shows the engine's message and the
 // reset time, with Resume (or, when the safety check stopped it, the check). A run that failed
-// (no network, SEC blocking, any engine error) can't resume, so it offers Start again: a new
-// report on the company, after the same confirm as Refresh (UI sweep, 15 Nov 2026). Cancel run sits in
+// (no network, SEC blocking, any engine error) can't resume, so it offers Start again: the company
+// written again after the same confirm as Refresh, an update of its last finished report or a
+// full report (UI sweep, 15 Nov 2026). Cancel run sits in
 // the toolbar (App.tsx). Under the receipt, the line's strip says what is up next. Its only motion is the working stage's small spinner and the bars
 // sliding, none of it under Reduce motion (styles.css). The logic is in run.ts.
 
@@ -117,7 +118,7 @@ export function RunView({ run, ready, resuming, safety, tool, buttonOn, onResume
             <span>{failure.message}</span>
             {failure.resetAt && !waiting && <span>Your usage resets at {resetTime(failure.resetAt)}.</span>}
             {waiting && <span>{waiting} Or resume it now.</span>}
-            {!resumable && onStartAgain && <span>It can’t carry on from where it stopped. Start again writes a new report on the company.</span>}
+            {!resumable && onStartAgain && <span>It can’t carry on from where it stopped. Start again asks first, then writes it again.</span>}
             {failure.fix && <SignInAgain kind={tool} buttonOn={buttonOn} />}
             {lockedOut && safety !== 'ok' && <span>{resumable ? 'Resume' : 'Start again'} comes back once the safety check passes.</span>}
             {run.reportId && <span>The report so far is saved, and opens from the sidebar.</span>}

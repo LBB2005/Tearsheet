@@ -8,15 +8,16 @@
 // the confirm lists its sections, each with the day it was written and why it would be rewritten,
 // and ticks the out-of-date ones. Exactly the ticked ones are rewritten; none ticked updates the
 // numbers only; a full report is one click away. Several companies selected in the sidebar go
-// into the line together, each rewriting whatever is out of date at its turn (a full report for
-// one with none yet). A stock's right-click menu asks the same confirm for a company with no
-// report yet ("Write a report…"): then there is no latest report.
+// into the line together: updated, each rewriting whatever is out of date at its turn (a full
+// report for one with none yet), or all written as full reports. When none of them has a finished
+// report, they are full reports, as before. A stock's right-click menu asks the same confirm for a
+// company with no report yet ("Write a report…"): then there is no latest report.
 
 import type { SectionName } from '../../preload/api'
 import type { LineItem, LinePlan, LineSkip, LineState } from '../../shared/protocol'
-import { ALWAYS_REDONE } from '../../shared/wording'
+import { ALWAYS_REDONE, EACH_AT_ITS_TURN } from '../../shared/wording'
 import { aboutLong, callsPerReportOf, joinNames, lineTime, officialNote, perReportOf, plural, usualReport } from '../home/line'
-import { shortDate } from '../nav'
+import { localDate, localDay } from '../nav'
 
 // What the confirm asks the line for (useRun.refresh, the engine's add_to_line): a full report, or
 // an updated version. `sections`, for one company's update: exactly the ones to rewrite, in report
@@ -35,16 +36,6 @@ export interface Refreshing {
 
 const DAY_MS = 86_400_000
 
-// The day a report was written, here: a timestamp's local day, as the sidebar's Today and
-// Yesterday groups go by (reportList.ts), or a plain date as it is.
-function localDay(iso: string): [number, number, number] | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})(T.*)?$/.exec(iso)
-  if (!m) return null
-  const at = m[4] ? new Date(iso) : null
-  if (at && !Number.isNaN(at.getTime())) return [at.getFullYear(), at.getMonth() + 1, at.getDate()]
-  return [Number(m[1]), Number(m[2]), Number(m[3])]
-}
-
 // How long ago a report was written, in days on the calendar: "today", "yesterday", "3 days ago".
 export function ageText(iso: string, now: Date = new Date()): string {
   const day = localDay(iso)
@@ -57,20 +48,12 @@ export function ageText(iso: string, now: Date = new Date()): string {
   return `${days} days ago`
 }
 
-// The local day of a timestamp as the app writes dates, month first: "Nov 5" (nav.shortDate).
-function dayText(iso: string, now: Date): string {
-  const day = localDay(iso)
-  if (!day) return iso
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return shortDate(`${day[0]}-${pad(day[1])}-${pad(day[2])}`, now)
-}
-
 // "from Aug 2, 98 days ago", or "from today".
 function fromText(iso: string, now: Date): string {
   if (!localDay(iso)) return `from ${iso}`
   const age = ageText(iso, now)
   if (age === 'today') return 'from today'
-  return `from ${dayText(iso, now)}, ${age}`
+  return `from ${localDate(iso, now)}, ${age}`
 }
 
 // Whether the line will write an updated version of the company (it has a finished report).
@@ -94,7 +77,7 @@ export function sectionRows(item: LineItem, now: Date = new Date()): SectionRow[
   return (item.statuses ?? []).map((s) => ({
     key: s.key,
     title: s.title,
-    written: s.written_at ? dayText(s.written_at, now) : '—',
+    written: s.written_at ? localDate(s.written_at, now) : '—',
     why: s.why,
     ticked: s.out_of_date
   }))
@@ -141,21 +124,24 @@ export interface RefreshText {
   // For several companies: each one's latest report, by age, and what it rewrites.
   ages: { ticker: string; text: string }[]
   lines: string[]
-  // One company's update: its sections, with their ticks, and the lines under them.
+  // One company's update: its sections, with their ticks, and the lines under them. `cost`, one
+  // of those lines, follows the ticks, so a screen reader hears it change.
   sections: SectionRow[]
   after: string[]
+  cost: string | null
   // Those the engine's check left out, and why (several companies only).
   skipped: LineSkip[]
   // The Start button's words, or null when nothing can be written.
   start: string | null
-  // The second choice under it, for one company's update: "Write a full report instead".
+  // The second choice under it, for an update: "Write a full report instead" (several: "Write
+  // full reports instead"), which asks for the same companies as full reports.
   full: string | null
   // What Start asks the line for, or null when nothing can be written.
   ask: RefreshAsk | null
 }
 
 // The parts a confirm without them leaves empty.
-const nothing = (): Pick<RefreshText, 'ages' | 'sections' | 'after' | 'skipped' | 'full'> => ({ ages: [], sections: [], after: [], skipped: [], full: null })
+const nothing = (): Pick<RefreshText, 'ages' | 'sections' | 'after' | 'cost' | 'skipped' | 'full'> => ({ ages: [], sections: [], after: [], cost: null, skipped: [], full: null })
 
 // What the confirm says. `busy`: a report is being written, or the line has more to come, so
 // these wait their turn. `ticked`: one company's update, the sections ticked so far (the
@@ -180,15 +166,17 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
       const on = new Set(ticked)
       const rows = sectionRows(it, now).map((row) => ({ ...row, ticked: on.has(row.key) }))
       const sections = rows.filter((row) => row.ticked).map((row) => row.key)
-      const cost = updateCost(it, sections)
+      const calls = updateCost(it, sections)
+      const cost = costText({ ...calls, seconds: calls.calls * secondsPerCall(plan.line) })
       return {
         ...nothing(),
         title: `Refresh ${it.ticker}?`,
         lines: latest ? [`Your latest ${it.ticker} report is ${fromText(latest, now)}.`] : [],
         sections: rows,
+        cost,
         after: [
           ALWAYS_REDONE,
-          costText({ ...cost, seconds: cost.calls * secondsPerCall(plan.line) }),
+          cost,
           it.official ? 'It will be a new official prediction in your log.' : `It won’t be an official prediction: ${it.ticker} was rated in the last 30 days.`,
           ...waits,
           'Your old report stays. Switch between them from the report’s date at the top.'
@@ -227,6 +215,26 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
   }
 
   if (n === 0) return { ...nothing(), title: 'None of these can be refreshed now', lines: [], skipped: plan.skipped, start: null, ask: null }
+  const tickers = items.map((it) => it.ticker)
+  // None with a finished report: full reports, as Refresh wrote them before updates.
+  if (!items.some(isUpdate))
+    return {
+      ...nothing(),
+      title: `Refresh ${n} reports?`,
+      ages: items.map((it) => {
+        const at = dateOf(it.ticker)
+        return { ticker: it.ticker, text: at ? fromText(at, now) : '' }
+      }),
+      lines: [
+        `Written one after another: ${lineTime(n, perReport)} in all, and about ${(n * perFull).toLocaleString('en-US')} AI calls.`,
+        officialNote(items),
+        ...(opts.busy ? ['They start once the reports before them are done.'] : []),
+        'Your old reports stay.'
+      ],
+      skipped: plan.skipped,
+      start: n === 1 ? 'Write a new report' : `Write ${n} new reports`,
+      ask: { tickers, existing: 'full' }
+    }
   // Each update rewrites what is out of date at its turn, timed by the call; a full report takes
   // the line's usual time and calls.
   const total = { calls: 0, max: 0, seconds: 0 }
@@ -249,10 +257,11 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
       const at = dateOf(it.ticker)
       return { ticker: it.ticker, text: [at ? fromText(at, now) : '', whatText(it)].filter(Boolean).join(' · ') }
     }),
-    lines: [costText(total, true), officialNote(items), ...(opts.busy ? ['They start once the reports before them are done.'] : []), 'Your old reports stay.'],
+    lines: [EACH_AT_ITS_TURN, costText(total, true), officialNote(items), ...(opts.busy ? ['They start once the reports before them are done.'] : []), 'Your old reports stay.'],
     skipped: plan.skipped,
-    start: n === 1 ? 'Write a new report' : `Write ${n} new reports`,
-    ask: { tickers: items.map((it) => it.ticker), existing: 'update' }
+    start: `Update ${plural(n, 'report', 'reports')}`,
+    full: n === 1 ? 'Write a full report instead' : 'Write full reports instead',
+    ask: { tickers, existing: 'update' }
   }
 }
 

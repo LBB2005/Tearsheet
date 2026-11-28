@@ -9,7 +9,7 @@ import { describe, expect, test, vi } from 'vitest'
 
 import type { SectionName } from '../../preload/api'
 import type { LineItem, SectionStatus } from '../../shared/protocol'
-import { ALWAYS_REDONE } from '../../shared/wording'
+import { ALWAYS_REDONE, EACH_AT_ITS_TURN } from '../../shared/wording'
 import { RefreshSheet } from '../overlays/RefreshSheet'
 import { openReport, renderApp } from '../test/app'
 import { bridge, emit, fail, line, lineItem, ok } from '../test/bridge'
@@ -65,7 +65,7 @@ describe('Refresh from the sidebar', () => {
     expect(ages.getByText('MSFT').closest('li')).toHaveTextContent(/MSFT from Nov 3/)
     expect(confirm().getByText('1 of these will be a new official prediction in your log. MSFT was rated in the last 30 days, so it won’t be.')).toBeInTheDocument()
     await user.click(confirm().getByRole('button', { name: 'Write 2 new reports' }))
-    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL', 'MSFT'], { existing: 'update' })
+    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL', 'MSFT'], { existing: 'full' })
     expect(await screen.findByText('Refreshing 2 reports')).toBeInTheDocument()
     // The selection is put away.
     expect(side().queryByRole('toolbar', { name: 'Selected reports' })).toBeNull()
@@ -82,7 +82,7 @@ describe('Refresh from the sidebar', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Refresh 2 selected…' }))
     expect(within(await confirm().findByRole('list', { name: 'Left out' })).getByText('MSFT is already in the line.')).toBeInTheDocument()
     await user.click(confirm().getByRole('button', { name: 'Write a new report' }))
-    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL'], { existing: 'update' })
+    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL'], { existing: 'full' })
   })
 
   test('while a report is being written, says it waits its turn', async () => {
@@ -217,7 +217,12 @@ describe('the per-section confirm', () => {
   test('a tick goes on or off by click, by its title or by Space, and the cost follows; Return starts nothing', async () => {
     const { user, onStart } = openConfirm()
     const table = await sections()
+    // The cost line is a polite live region that stays put, so a screen reader hears it change.
+    const cost = confirm().getByText('About 19 AI calls (up to 27 if the rating changes), about a minute.')
+    expect(cost).toHaveAttribute('aria-live', 'polite')
     await user.click(table.getByRole('checkbox', { name: 'Risks' }))
+    // 5 + 4 + 5, and at most The business's, Risks' and Industry trends' check and rewrite.
+    expect(cost).toHaveTextContent('About 14 AI calls (up to 28 if the rating changes), about a minute.')
     expect(confirm().getByRole('button', { name: 'Rewrite 3 sections' })).toBeInTheDocument()
     // The title is the box's label.
     await user.click(table.getByText('The business'))
@@ -291,7 +296,8 @@ describe('Refresh in the app, section by section', () => {
     expect(await screen.findByText('Refreshing AAPL')).toBeInTheDocument()
   })
 
-  test('several selected: each says what it rewrites, with the total, and each rewrites what is out of date', async () => {
+  // AAPL with four sections out of date, MSFT with none (the numbers only), both selected.
+  async function refreshTwo() {
     const numbersOnly = STATUSES.map((s) => ({ ...s, out_of_date: false }))
     bridge.planLine.mockResolvedValueOnce(updatePlan([updateItem('AAPL'), updateItem('MSFT', { official: false, statuses: numbersOnly, calls: 0, calls_max: 31 })]))
     const { user } = await renderApp()
@@ -301,14 +307,28 @@ describe('Refresh in the app, section by section', () => {
     await user.keyboard('{/Meta}')
     fireEvent.contextMenu(rowOf('MSFT'), { clientX: 40, clientY: 300 })
     await user.click(screen.getByRole('menuitem', { name: 'Refresh 2 selected…' }))
+    return user
+  }
+
+  test('several selected: each says what it rewrites, with the total, and each rewrites what is out of date', async () => {
+    const user = await refreshTwo()
     const ages = within(await confirm().findByRole('list', { name: 'Latest reports' }))
     expect(ages.getByText('AAPL').closest('li')).toHaveTextContent(/^AAPL from Nov 5, .* · 4 sections$/)
     expect(ages.getByText('MSFT').closest('li')).toHaveTextContent(/^MSFT from Nov 3, .* · Numbers only$/)
-    // No tick boxes for several: each company rewrites whatever is out of date at its turn.
+    // No tick boxes for several: each company rewrites whatever is out of date at its turn, as the
+    // line under the list says.
     expect(confirm().queryByRole('table')).toBeNull()
+    expect(confirm().getByText(EACH_AT_ITS_TURN)).toBeInTheDocument()
     expect(confirm().getByText('About 19 AI calls (up to 58 if the rating changes), about a minute in all.')).toBeInTheDocument()
-    await user.click(confirm().getByRole('button', { name: 'Write 2 new reports' }))
+    await user.click(confirm().getByRole('button', { name: 'Update 2 reports' }))
     expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL', 'MSFT'], { existing: 'update' })
+    expect(await screen.findByText('Refreshing 2 reports')).toBeInTheDocument()
+  })
+
+  test('several selected can still be written as full reports', async () => {
+    const user = await refreshTwo()
+    await user.click(await confirm().findByRole('button', { name: 'Write full reports instead' }))
+    expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL', 'MSFT'], { existing: 'full' })
     expect(await screen.findByText('Refreshing 2 reports')).toBeInTheDocument()
   })
 })

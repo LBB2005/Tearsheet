@@ -3,7 +3,7 @@
 
 import type { MenuCommand } from '../../main/menu'
 import type { ReportSummary } from '../../shared/protocol'
-import { shortDate } from '../nav'
+import { localDate, shortDate } from '../nav'
 
 // The text view the frame shows first, and the column that stays beside the open chart.
 export type View = 'summary' | 'full'
@@ -42,9 +42,10 @@ export function otherReports(list: ReportSummary[], cik: number | null, currentI
 }
 
 // One row of that menu: "Report of Nov 5 · full", or for an updated version "Nov 26 · updated
-// (4 of 6 sections)" (dates month first, as the app writes them: shortDate).
+// (4 of 6 sections)" (dates month first, as the app writes them, on the local day it was written:
+// nav.localDate).
 export function reportChoice(report: ReportSummary, now: Date = new Date()): { label: string; note: string } {
-  const date = shortDate(report.created_at, now)
+  const date = localDate(report.created_at, now)
   const label = report.updated
     ? `${date} · updated (${report.updated.rewritten} of ${report.updated.sections} sections)`
     : `Report of ${date} · full`
