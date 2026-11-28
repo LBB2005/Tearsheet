@@ -54,7 +54,7 @@ def fake_list(monkeypatch):
     monkeypatch.setattr(membership, "load_bundled", fake_holdings)
 
 
-def plan(line: ReportLine, queries: list[str], conn, *, n: int = N, skip_recent: bool = False):
+def plan(line: ReportLine, queries: list[str], conn, *, n: int = N, existing: str = "full"):
     holdings = fake_holdings(n)
     return line.plan(
         queries,
@@ -63,7 +63,7 @@ def plan(line: ReportLine, queries: list[str], conn, *, n: int = N, skip_recent:
         aliases={"widgets": 1003},
         conn=conn,
         now=NOW,
-        skip_recent=skip_recent,
+        existing=existing,
     )
 
 
@@ -156,25 +156,42 @@ def test_what_is_left_out_is_grouped_by_why(tmp_path):
     db.close()
 
 
-def test_skip_recent_leaves_out_companies_with_a_report_from_the_last_30_days(tmp_path):
+def test_leave_out_skips_any_company_with_a_report(tmp_path):
+    """Leave out (existing "leave") leaves out every company with a finished report that isn't
+    hidden, however old; the default ("full") writes them all again."""
+    from tearsheet.batch import _day
     from tearsheet.predictions import log_if_official
     from tests.test_predictions import prediction
 
     db = open_database(tmp_path / "t.sqlite")
-    finished_report(db.conn, "r1", 1001, NOW - timedelta(days=3))  # recent: left out
-    finished_report(db.conn, "r2", 1002, NOW - timedelta(days=40))  # old: written again
+    finished_report(db.conn, "r1", 1001, NOW - timedelta(days=3))
+    finished_report(db.conn, "r2", 1002, NOW - timedelta(days=40))  # old: left out all the same
     finished_report(db.conn, "r4", 1004, NOW - timedelta(days=2), complete=False)  # stopped
-    # An official prediction 10 days old, from a report since hidden or stopped, counts too.
+    finished_report(db.conn, "r6", 1006, NOW - timedelta(days=5))
+    with db.conn:
+        db.conn.execute(
+            "INSERT INTO hidden_reports (report_id, hidden_at) VALUES ('rep-r6', ?)",
+            (NOW.isoformat(),),
+        )
+    # An official prediction 10 days old with no report (hidden or stopped) isn't a report.
     p = prediction(NOW - timedelta(days=10), run_id="r3", cik=1003)
     assert log_if_official(db.conn, p, backup_dir=tmp_path / "b") is not None
-    queries = ["T1", "T2", "T3", "T4", "T5"]
-    entries, skipped = plan(ReportLine(), queries, db.conn, skip_recent=True)
-    assert [e.ticker for e in entries] == ["T2", "T4", "T5"]
-    assert [(s.query, s.kind) for s in skipped] == [("T1", "recent"), ("T3", "recent")]
-    assert skipped[0].reason.startswith("T1 has a report from Nov ")
-    # T3 has no report, only its prediction: the reason says so.
-    assert skipped[1].reason.startswith("T3 has an official prediction from Oct ")
-    # Off (as Refresh asks): all five, T3 not a new official prediction.
+    queries = ["T1", "T2", "T3", "T4", "T5", "T6"]
+    entries, skipped = plan(ReportLine(), [*queries, "T1"], db.conn, existing="leave")
+    assert [(e.ticker, e.official) for e in entries] == [
+        ("T3", False),
+        ("T4", True),
+        ("T5", True),
+        ("T6", True),
+    ]
+    assert [(s.query, s.kind, s.cik) for s in skipped] == [
+        ("T1", "has_report", 1001),
+        ("T2", "has_report", 1002),
+        ("T1", "twice", 1001),  # left out, then listed again
+    ]
+    assert skipped[0].reason == f"T1 has a report from {_day(NOW - timedelta(days=3))}."
+    assert skipped[1].reason == f"T2 has a report from {_day(NOW - timedelta(days=40))}."
+    # Full reports (the default, and what Refresh asks): all six, T3 not a new official one.
     entries, skipped = plan(ReportLine(), queries, db.conn)
     assert [(e.ticker, e.official) for e in entries] == [
         ("T1", True),
@@ -182,7 +199,42 @@ def test_skip_recent_leaves_out_companies_with_a_report_from_the_last_30_days(tm
         ("T3", False),
         ("T4", True),
         ("T5", True),
+        ("T6", True),
     ]
+    assert skipped == []
+    db.close()
+
+
+def test_next_slots_say_when_official_predictions_open_again(tmp_path):
+    """The days the companies' 30 days since their last official prediction end, with how many
+    end on each, soonest first. A company whose slot is open, or that has never been
+    predicted, isn't in it."""
+    from tearsheet.batch import next_slots
+    from tearsheet.predictions import log_if_official
+    from tests.test_predictions import prediction
+
+    now = datetime(2026, 11, 28, 18, 0, tzinfo=UTC)
+    a, b, c, d, e = 2001, 2002, 2003, 2004, 2005
+    db = open_database(tmp_path / "t.sqlite")
+    for run_id, cik, at in (
+        ("a", a, datetime(2026, 11, 7, 18, 0, tzinfo=UTC)),
+        ("b", b, datetime(2026, 11, 8, 17, 0, tzinfo=UTC)),
+        ("c", c, datetime(2026, 11, 8, 19, 0, tzinfo=UTC)),
+        ("d", d, datetime(2026, 10, 20, 12, 0, tzinfo=UTC)),  # 30 days ended: its slot is open
+    ):
+        assert log_if_official(
+            db.conn, prediction(at, run_id=run_id, cik=cik), backup_dir=tmp_path / "b"
+        )
+    assert next_slots(db.conn, [a, b, c], now=now) == [
+        (date(2026, 12, 7), 1),
+        (date(2026, 12, 8), 2),
+    ]
+    # Open slots and companies never predicted add nothing; a company named twice counts once.
+    assert next_slots(db.conn, [c, d, e, b, c, a], now=now) == [
+        (date(2026, 12, 7), 1),
+        (date(2026, 12, 8), 2),
+    ]
+    assert next_slots(db.conn, [d, e], now=now) == []
     db.close()
 
 
@@ -974,7 +1026,7 @@ def test_cancel_all_ends_a_wait(tmp_path, fake_list):
     h.server.close()
 
 
-# --- the quick adds and the 30-day skip, through the engine --------------------------------------
+# --- the quick adds, and leaving out companies with a report, through the engine ----------------
 
 
 def test_quick_adds_the_whole_list_a_sector_or_the_rest(tmp_path, fake_list):
@@ -989,17 +1041,20 @@ def test_quick_adds_the_whole_list_a_sector_or_the_rest(tmp_path, fake_list):
         everything = await h.call("plan_line", {"group": "all"}, id_=4)
         sector = await h.call("plan_line", {"group": "sector", "sector": "Utilities"}, id_=5)
         rest = await h.call("plan_line", {"group": "rest", "queries": ["T1"]}, id_=6)
-        fresh = await h.call("plan_line", {"group": "all", "skip_recent": True}, id_=7)
+        left = await h.call("plan_line", {"group": "all", "existing": "leave"}, id_=7)
         nowhere = await h.call("plan_line", {"group": "sector", "sector": "Nowhere"}, id_=8)
-        return before, after, everything, sector, rest, fresh, nowhere
+        return before, after, everything, sector, rest, left, nowhere
 
-    before, after, everything, sector, rest, fresh, nowhere = run(go())
+    before, after, everything, sector, rest, left, nowhere = run(go())
     assert before["result"] == {
         "all": 20,
         "rest": 20,
         "sectors": [{"name": "Industrials", "count": 10}, {"name": "Utilities", "count": 10}],
+        "out_of_date": 0,
     }
     assert after["result"]["rest"] == 19  # T0 has a finished report now
+    # FakeData writes no news or trends: T0's report has sections no version wrote.
+    assert after["result"]["out_of_date"] == 1
     assert [i["ticker"] for i in everything["result"]["items"]] == [f"T{i}" for i in range(20)]
     assert [i["ticker"] for i in sector["result"]["items"]] == [f"T{i}" for i in range(10, 20)]
     tickers = [i["ticker"] for i in rest["result"]["items"]]
@@ -1007,8 +1062,8 @@ def test_quick_adds_the_whole_list_a_sector_or_the_rest(tmp_path, fake_list):
     assert rest["result"]["skipped"] == [
         {"query": "T1", "reason": "T1 is listed twice.", "kind": "twice"}
     ]
-    assert len(fresh["result"]["items"]) == 19
-    assert [(s["query"], s["kind"]) for s in fresh["result"]["skipped"]] == [("T0", "recent")]
+    assert len(left["result"]["items"]) == 19
+    assert [(s["query"], s["kind"]) for s in left["result"]["skipped"]] == [("T0", "has_report")]
     assert "Nowhere" in nowhere["error"]["message"]
     # A typical report, once a few have finished, rides along with the line.
     assert everything["result"]["line"]["typical"] is None

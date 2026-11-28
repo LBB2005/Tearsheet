@@ -55,7 +55,7 @@ from tearsheet.rawstore import RawStore
 
 if TYPE_CHECKING:
     from tearsheet.batch import Entry, Skip
-    from tearsheet.section_refresh import UpdatePlan
+    from tearsheet.section_refresh import Status, UpdatePlan
 
 log = logging.getLogger(__name__)
 
@@ -158,6 +158,8 @@ OFF_LOOP = frozenset(
 STARTED_AT_ONCE = frozenset({"plan_line", "add_to_line"})
 # How often an update's plan check says how far it has got (a plan_progress note).
 PLAN_PROGRESS_EVERY = 10
+# What the out_of_date group sorts a section with no date by (one no version wrote): first.
+_EARLIEST = datetime.min.replace(tzinfo=UTC)
 # How often the price backfill looks again while a report, grading, a history download or the
 # safety check is under way (it never makes them wait).
 BACKFILL_POLL_S = 2.0
@@ -219,6 +221,20 @@ def no_connection(exc: BaseException) -> bool:
     from tearsheet.http import HTTPFailure
 
     return isinstance(exc, HTTPFailure) and exc.status is None
+
+
+def one_company_unchecked(exc: BaseException) -> bool:
+    """Whether a plan check's failure is that one company's (server._check_updates): SEC
+    answered its filing list (or a predecessor's or trend peer's) with an error, an HTTP 404 or
+    a 5xx after the retries, say, or with a body that isn't a filing list. That company is left
+    out unchecked and the plan checks the rest. SEC blocking Tearsheet (HTTP 403) and no answer
+    at all (no internet) would fail every company after it, so they fail the whole plan, as
+    does anything else: a cancel, or an engine error."""
+    from tearsheet.http import HTTPFailure, SECBlocked
+
+    return (
+        isinstance(exc, HTTPFailure) and not isinstance(exc, SECBlocked) and not no_connection(exc)
+    )
 
 
 def history_failure_line(exc: BaseException) -> str:
@@ -1436,13 +1452,21 @@ class Server:
             aliases=_aliases(),
             conn=self.db.conn,
             now=self.now(),
-            skip_recent=p.skip_recent,
+            existing=self._existing(p),
         )
+
+    @staticmethod
+    def _existing(p) -> str:
+        """What becomes of a company with a report: as asked, but the out_of_date group always
+        plans updates."""
+        return "update" if p.group == "out_of_date" else p.existing
 
     def _group_tickers(self, holdings, group: str | None, sector: str | None) -> list[str]:
         """The quick adds' companies, largest index weight first, one ticker each: the whole
-        S&P 500, one sector, or the rest (every company without a finished report yet)."""
-        from tearsheet.batch import finished_reports
+        S&P 500, one sector, the rest (every company without a finished report yet), or what
+        is out of date (every company with a finished report that isn't hidden; the plan's SEC
+        check keeps those with something to do, and puts them oldest first)."""
+        from tearsheet.batch import finished_reports, finished_versions
 
         if group is None:
             return []
@@ -1454,13 +1478,25 @@ class Server:
         elif group == "rest":
             done = finished_reports(self.db.conn)
             companies = [c for c in companies if c.cik not in done]
+        elif group == "out_of_date":
+            versions = finished_versions(self.db.conn)
+            companies = [c for c in companies if c.cik in versions]
         return [c.tickers[0] for c in companies]
 
     def _plan_answer(self, entries: list[Entry], skipped: list[Skip]) -> dict[str, Any]:
+        """The plan for the app, with when official slots open again for the companies in it
+        that won't be official now: its entries that aren't, and those left out (in the line
+        already, up to date, ...)."""
+        from tearsheet.batch import next_slots
+
+        ciks = [e.cik for e in entries if not e.official]
+        ciks += [s.cik for s in skipped if s.cik is not None]
+        slots = next_slots(self.db.conn, ciks, now=self.now())
         return {
             "items": [e.item() for e in entries],
             "skipped": [{"query": s.query, "reason": s.reason, "kind": s.kind} for s in skipped],
             "line": self._line_state(),
+            "next_slots": [{"day": day.isoformat(), "count": n} for day, n in slots],
         }
 
     async def m_plan_line(self, p) -> dict[str, Any]:
@@ -1468,8 +1504,13 @@ class Server:
         prediction. Nothing changes. Answered off the loop (OFF_LOOP), one plan at a time."""
         async with self._plan_lock:
             entries, skipped = self._line_plan(p)
-            await self._check_updates(entries, p.existing, self._ticks(p, entries))
-            return self._plan_answer(entries, skipped)
+            entries, left_out = await self._check_updates(
+                entries,
+                self._existing(p),
+                self._ticks(p, entries),
+                oldest_first=p.group == "out_of_date",
+            )
+            return self._plan_answer(entries, skipped + left_out)
 
     @staticmethod
     def _ticks(p, entries: list[Entry]) -> list[str] | None:
@@ -1480,80 +1521,127 @@ class Server:
         return list(p.sections)
 
     async def _check_updates(
-        self, entries: list[Entry], existing: str, sections: list[str] | None
-    ) -> None:
+        self,
+        entries: list[Entry],
+        existing: str,
+        sections: list[str] | None,
+        *,
+        oldest_first: bool = False,
+    ) -> tuple[list[Entry], list[Skip]]:
         """With existing "update", each company with a finished report that isn't hidden
         becomes an update entry: what SEC's filing list says is out of date in it, and its
         calls. Only SEC's filing lists are asked for (no document, no AI call), through the
         shared SEC limiter, with a plan_progress note every PLAN_PROGRESS_EVERY companies and
-        at the end. A company with no such report stays a full entry."""
-        from tearsheet.ai.schemas import SectionKey
-        from tearsheet.batch import rewrite_calls, section_calls, update_estimate
+        at the end. A company with no such report stays a full entry. Gives the entries kept,
+        and those left out:
+
+        - up_to_date: with no ticks, nothing out of date and no official slot open. With its
+          slot open it is kept as the numbers only: sections None (whatever is out of date at
+          its turn, so a filing out before then is still rewritten), 0 calls today.
+        - unchecked: SEC's filing list failed for that company alone (one_company_unchecked).
+          Any other failure (SEC blocking Tearsheet, no internet, a cancel) fails the plan.
+
+        With `oldest_first` (the out_of_date group) the entries go oldest first by their oldest
+        out-of-date section's date. A section no version wrote, or one a confirmed error
+        stopped, has no date and counts as oldest; a numbers-only entry goes by its newest
+        finished version's date; a full entry (a company with no report) goes first."""
+        from tearsheet import wording
+        from tearsheet.batch import Skip, finished_versions, section_calls
         from tearsheet.data import membership
+        from tearsheet.http import HTTPFailure
         from tearsheet.protocol import PlanProgress
-        from tearsheet.section_refresh import SECTION_TITLES, check_company
+        from tearsheet.section_refresh import check_company
 
         if existing != "update":
-            return
+            return entries, []
         conn = self.db.conn
-        todo = [e for e in entries if self._has_finished_version(e.cik)]
+        versions = finished_versions(conn)
+        todo = [e for e in entries if e.cik in versions]
         if not todo:
-            return
+            return entries, []
         holdings = membership.load_bundled()
         per_section = section_calls(conn)
         now = self.now()
+        left_out: dict[int, Skip] = {}
+        oldest: dict[int, datetime] = {}
         async with self.data_factory(f"plan-{now:%Y%m%dT%H%M%SZ}", conn, self.rawstore) as data:
             for done, entry in enumerate(todo, 1):
-                found = await check_company(
-                    conn, data, entry.cik, method=self.method, holdings=holdings, now=now
-                )
-                statuses = list(found.values())
-                writes = (
-                    {SectionKey(s) for s in sections}
-                    if sections is not None
-                    else {s.key for s in statuses if s.out_of_date}
-                )
-                entry.kind = "update"
-                entry.sections = sections
-                entry.statuses = [
-                    {
-                        "key": s.key.value,
-                        "title": SECTION_TITLES[s.key],
-                        "written_at": s.written_at.isoformat() if s.written_at else None,
-                        "out_of_date": s.out_of_date,
-                        "why": s.why,
-                        "from_report_id": s.from_report_id,
-                        "calls": rewrite_calls(s, per_section),
-                    }
-                    for s in statuses
-                ]
-                entry.calls, entry.calls_max, _ = update_estimate(
-                    conn, statuses, writes=writes, per_section=per_section
-                )
+                try:
+                    found = await check_company(
+                        conn, data, entry.cik, method=self.method, holdings=holdings, now=now
+                    )
+                except HTTPFailure as exc:
+                    if not one_company_unchecked(exc):
+                        raise
+                    log.warning("the plan couldn't check %s: %s", entry.ticker, exc)
+                    why = wording.LINE_UNCHECKED.format(ticker=entry.ticker)
+                    left_out[entry.cik] = Skip(entry.ticker, why, "unchecked", entry.cik)
+                else:
+                    stale = [s for s in found.values() if s.out_of_date]
+                    if sections is None and not stale and not entry.official:
+                        why = wording.LINE_UP_TO_DATE.format(ticker=entry.ticker)
+                        left_out[entry.cik] = Skip(entry.ticker, why, "up_to_date", entry.cik)
+                    else:
+                        self._as_update(entry, list(found.values()), sections, per_section)
+                        oldest[entry.cik] = min(
+                            (s.written_at or _EARLIEST for s in stale),
+                            default=versions[entry.cik],
+                        )
                 if done % PLAN_PROGRESS_EVERY == 0 or done == len(todo):
                     self.notify("plan_progress", PlanProgress(done=done, total=len(todo)))
+        kept = [e for e in entries if e.cik not in left_out]
+        if oldest_first:
+            kept.sort(key=lambda e: oldest.get(e.cik, _EARLIEST))
+        return kept, list(left_out.values())
 
-    def _has_finished_version(self, cik: int) -> bool:
-        """Whether the company has a finished full-method report that isn't hidden: one an
-        update can carry its sections from."""
-        return (
-            self.db.conn.execute(
-                "SELECT 1 FROM reports r JOIN runs u ON u.run_id = r.run_id"
-                " WHERE u.cik = ? AND u.mode = 'full' AND r.narrative_complete = 1"
-                " AND r.report_id NOT IN (SELECT report_id FROM hidden_reports) LIMIT 1",
-                (cik,),
-            ).fetchone()
-            is not None
+    def _as_update(
+        self, entry: Entry, statuses: list[Status], sections: list[str] | None, per_section: float
+    ) -> None:
+        """The entry made an update: its sections as the plan's check found them, the ticks
+        (None: whatever is out of date at its turn) and its calls, for what is out of date now
+        or exactly the ticks."""
+        from tearsheet.ai.schemas import SectionKey
+        from tearsheet.batch import rewrite_calls, update_estimate
+        from tearsheet.section_refresh import SECTION_TITLES
+
+        writes = (
+            {SectionKey(s) for s in sections}
+            if sections is not None
+            else {s.key for s in statuses if s.out_of_date}
+        )
+        entry.kind = "update"
+        entry.sections = sections
+        entry.statuses = [
+            {
+                "key": s.key.value,
+                "title": SECTION_TITLES[s.key],
+                "written_at": s.written_at.isoformat() if s.written_at else None,
+                "out_of_date": s.out_of_date,
+                "why": s.why,
+                "from_report_id": s.from_report_id,
+                "calls": rewrite_calls(s, per_section),
+            }
+            for s in statuses
+        ]
+        entry.calls, entry.calls_max, _ = update_estimate(
+            self.db.conn, statuses, writes=writes, per_section=per_section
         )
 
     async def m_line_groups(self, p) -> dict[str, Any]:
         """The quick adds and how many companies each holds: the whole S&P 500, each sector,
-        and the rest (those without a finished report yet)."""
-        from tearsheet.batch import finished_reports
+        the rest (those without a finished report yet), and what is out of date. That count is
+        taken from the stored reports alone, with no SEC call (out_of_date_on_record, and an
+        open official slot); the plan's SEC check gives the exact one."""
+        from tearsheet.batch import finished_reports, finished_versions
         from tearsheet.data import membership
+        from tearsheet.predictions import slot_open
+        from tearsheet.section_refresh import current_prompts, out_of_date_on_record
 
+        conn = self.db.conn
         companies = membership.load_bundled().companies()
-        done = finished_reports(self.db.conn)
+        done = finished_reports(conn)
+        versions = finished_versions(conn)
+        now, prompts = self.now(), current_prompts()
         sectors: dict[str, int] = {}
         for c in companies:
             sectors[c.sector] = sectors.get(c.sector, 0) + 1
@@ -1561,6 +1649,14 @@ class Server:
             "all": len(companies),
             "rest": sum(c.cik not in done for c in companies),
             "sectors": [{"name": k, "count": v} for k, v in sorted(sectors.items())],
+            "out_of_date": sum(
+                c.cik in versions
+                and (
+                    slot_open(conn, c.cik, now)
+                    or out_of_date_on_record(conn, c.cik, now=now, prompts=prompts)
+                )
+                for c in companies
+            ),
         }
 
     async def m_add_to_line(self, p) -> dict[str, Any]:
@@ -1576,12 +1672,18 @@ class Server:
             round_ = self.line.round
             self._removed_while_adding = set()
             try:
-                await self._check_updates(entries, p.existing, self._ticks(p, entries))
+                entries, left_out = await self._check_updates(
+                    entries,
+                    self._existing(p),
+                    self._ticks(p, entries),
+                    oldest_first=p.group == "out_of_date",
+                )
             finally:
                 removed, self._removed_while_adding = self._removed_while_adding, None
             if self.line.round != round_:
                 # Cancel all came during the check: it stands, and nothing starts.
                 raise ValueError(wording.LINE_CLEARED_WHILE_CHECKING)
+            skipped += left_out
             entries = [e for e in entries if e.ticker not in removed]
             # Planned before the SEC check: a company put back in the line meanwhile (Carry
             # on puts back one that couldn't start) isn't added twice.
@@ -1589,7 +1691,7 @@ class Server:
                 {self.line.writing.cik} if self.line.writing else set()
             )
             skipped += [
-                Skip(e.ticker, f"{e.ticker} is already in the line.", "in_line")
+                Skip(e.ticker, f"{e.ticker} is already in the line.", "in_line", e.cik)
                 for e in entries
                 if e.cik in taken
             ]

@@ -190,18 +190,19 @@ class TakeLineParams(Strict):
 class QueriesParams(Strict):
     # Tickers or names, one company each (the line: batch.py); spaces may separate tickers.
     queries: list[str] = Field(default_factory=list)
-    # A quick add, before the queries: the whole S&P 500, one sector (`sector`), or the rest
-    # (every company without a finished report yet).
-    group: Literal["all", "sector", "rest"] | None = None
+    # A quick add, before the queries: the whole S&P 500, one sector (`sector`), the rest
+    # (every company without a finished report yet), or what is out of date (every company
+    # with a finished report, planned as updates: those SEC's filing list finds something out
+    # of date in, or whose official slot is open, oldest first; the others are up to date).
+    group: Literal["all", "sector", "rest", "out_of_date"] | None = None
     # Its own title, so the generated TypeScript names of the other `sector` fields stay put.
     sector: str | None = Field(default=None, title="LineSector")
-    # Leave out companies with a finished report or an official prediction from the last 30
-    # days. Off for Refresh, which writes a company again on purpose.
-    skip_recent: bool = False
-    # A company that already has a finished report: a full report again ("full"), or an
-    # updated version that rewrites only what is out of date ("update"), checked with SEC's
-    # filing list before the plan answers (plan_progress notes say how far it has got).
-    existing: Literal["full", "update"] = "full"
+    # A company that already has a finished report: a full report again ("full"), an updated
+    # version that rewrites only what is out of date ("update"), checked with SEC's filing list
+    # before the plan answers (plan_progress notes say how far it has got), or left out
+    # ("leave"). An update with nothing out of date is the numbers only when its official slot
+    # is open, and otherwise left out as up to date. The out_of_date group always updates.
+    existing: Literal["full", "update", "leave"] = "full"
     # With one query and existing "update": exactly these sections are rewritten ([] = the
     # numbers only). None, or more than one company: whatever is out of date at its turn.
     sections: list[SectionName] | None = None
@@ -1321,12 +1322,23 @@ class LineItem(Strict):
 
 class LineSkip(Strict):
     """A company left out of the line, and why. `kind` groups them: not found, listed twice,
-    already in the line, or a report from the last 30 days."""
+    already in the line, it has a report (Leave out), it is up to date (an update with nothing
+    out of date and no official slot open), or SEC's filing list didn't answer for it."""
 
     query: str
     reason: str
-    # no_report: the take line (dig/take_line.py) needs a report to dig from.
-    kind: Literal["unknown", "twice", "in_line", "recent", "no_report"]
+    # The take line's (dig/take_line.py): no_report, it needs a report to dig from; recent, a
+    # take from the last few days.
+    kind: Literal[
+        "unknown",
+        "twice",
+        "in_line",
+        "has_report",
+        "up_to_date",
+        "unchecked",
+        "recent",
+        "no_report",
+    ]
 
 
 class LinePause(Strict):
@@ -1381,6 +1393,20 @@ class LineGroups(Strict):
     # Companies without a finished report yet.
     rest: int
     sectors: list[LineGroup]
+    # Companies with a finished report that something is out of date in, as far as the stored
+    # reports say without asking SEC: a section past its age (News 7 days, Industry trends 90),
+    # written with an older prompt, written in no version, or with a confirmed error; or an
+    # official slot open. A newer filing needs SEC's list: the plan's check gives the exact
+    # count. Its own title, so the generated TypeScript names of other fields stay put.
+    out_of_date: int = Field(default=0, title="LineOutOfDate")
+
+
+class SlotDay(Strict):
+    """A day official predictions open again: `count` companies' 30 days end on `day` (ISO, on
+    the Mac's calendar)."""
+
+    day: str = Field(title="SlotDayDay")
+    count: int = Field(title="SlotDayCount")
 
 
 class LinePlan(Strict):
@@ -1389,6 +1415,9 @@ class LinePlan(Strict):
     items: list[LineItem]
     skipped: list[LineSkip]
     line: LineState
+    # When official slots open again for the companies planned that won't be official now
+    # (entries and those left out alike), soonest first.
+    next_slots: list[SlotDay] = Field(default_factory=list, title="LineNextSlots")
 
 
 class PlanProgress(Strict):
@@ -1828,6 +1857,7 @@ ALL_MODELS: tuple[type[BaseModel], ...] = (
     LineSkip,
     LinePause,
     LineState,
+    SlotDay,
     LinePlan,
     PlanProgress,
     LineTypical,

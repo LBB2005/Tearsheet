@@ -6,8 +6,9 @@ and so is the prediction log's rule: a company's first rated report in 30 days i
 prediction. `plan` says which companies will make one before anything starts.
 
 The line holds as many companies as Liam adds, up to the whole S&P 500 (8 Nov 2026: about 500
-reports, 35 hours). A list may be pasted with commas, new lines or spaces between tickers, and
-`plan` can leave out companies with a report from the last 30 days.
+reports, 35 hours). A list may be pasted with commas, new lines or spaces between tickers. A
+company that already has a report is written again as a full report, planned as an updated
+version (the server checks SEC's filing list for what is out of date), or left out.
 
 The line is kept in the settings table, so quitting Tearsheet doesn't lose it. When the app opens
 again the line is paused, and it starts only when Liam says carry on. A problem that would stop
@@ -29,12 +30,14 @@ import json
 import re
 import sqlite3
 import statistics
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass, field, fields
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from tearsheet import wording
 from tearsheet.ai.schemas import SectionKey
 from tearsheet.predictions import WINDOW, slot_open
 from tearsheet.resolve import HoldingsView, NotCovered, canonical_ticker, resolve
@@ -147,12 +150,16 @@ class Pause:
 @dataclass
 class Skip:
     """A company left out of the line, and why, in plain words. `kind` groups them on screen:
-    unknown (not found), twice (listed twice), in_line (already waiting) or recent (a report
-    from the last 30 days)."""
+    unknown (not found), twice (listed twice), in_line (already waiting), has_report (Leave out:
+    it has a report), up_to_date (an update with nothing out of date and no official slot open),
+    unchecked (SEC's filing list didn't answer for it), and for the take line no_report and
+    recent (a take from the last few days). `cik` is the company's when it was found, for when
+    its official slot opens (next_slots); it isn't sent to the app."""
 
     query: str
     reason: str
     kind: str = "unknown"
+    cik: int | None = None
 
 
 @dataclass
@@ -359,11 +366,48 @@ def finished_reports(conn: sqlite3.Connection) -> dict[int, datetime]:
     return out
 
 
+def finished_versions(conn: sqlite3.Connection) -> dict[int, datetime]:
+    """Each company's newest finished full-method report that isn't hidden, by CIK: a report
+    Leave out leaves the company out for, and an update can carry its sections from. Unlike
+    finished_reports, a hidden report or a slice doesn't count."""
+    out: dict[int, datetime] = {}
+    rows = conn.execute(
+        "SELECT u.cik, r.created_at FROM reports r JOIN runs u ON u.run_id = r.run_id"
+        " WHERE u.cik IS NOT NULL AND u.mode = 'full' AND r.narrative_complete = 1"
+        " AND r.report_id NOT IN (SELECT report_id FROM hidden_reports)"
+    )
+    for cik, created in rows:
+        try:
+            at = _aware(datetime.fromisoformat(str(created).replace("Z", "+00:00")))
+        except ValueError:
+            continue
+        if cik not in out or at > out[cik]:
+            out[cik] = at
+    return out
+
+
 def _latest_prediction(conn: sqlite3.Connection, cik: int, now: datetime) -> datetime | None:
     row = conn.execute(
         "SELECT MAX(run_at) FROM predictions WHERE cik = ? AND run_at <= ?", (cik, now.isoformat())
     ).fetchone()
     return _aware(datetime.fromisoformat(row[0])) if row and row[0] else None
+
+
+def next_slots(
+    conn: sqlite3.Connection, ciks: Iterable[int], *, now: datetime
+) -> list[tuple[date, int]]:
+    """When official predictions open again for these companies: for each whose slot isn't open
+    now (slot_open's 30-day rule), the day its 30 days since its last official prediction end,
+    on the Mac's calendar, with how many end that day, soonest first. A company whose slot is
+    open, or that was never predicted, isn't counted; one named twice counts once."""
+    days: Counter[date] = Counter()
+    for cik in set(ciks):
+        if slot_open(conn, cik, now):
+            continue
+        last = _latest_prediction(conn, cik, now)
+        if last is not None:
+            days[(last + WINDOW).astimezone().date()] += 1
+    return sorted(days.items())
 
 
 def typical_report(conn: sqlite3.Connection) -> dict[str, int] | None:
@@ -493,15 +537,18 @@ class ReportLine:
         aliases: dict[str, int],
         conn: sqlite3.Connection,
         now: datetime,
-        skip_recent: bool = False,
+        existing: str = "full",
     ) -> tuple[list[Entry], list[Skip]]:
         """Each query looked up the way step 1 looks it up, on the bundled S&P 500 list. Nothing
-        changes: `add` takes the entries. With `skip_recent`, a company with a finished report
-        or an official prediction from the last 30 days is left out."""
+        changes: `add` takes the entries. `existing` says what becomes of a company that already
+        has a finished report (one that isn't hidden): "full" writes it again, "leave" leaves it
+        out (has_report), and "update" plans it as a full entry here, which the server's SEC
+        check (server._check_updates) makes an update or leaves out."""
         entries: list[Entry] = []
         skipped: list[Skip] = []
-        taken = self._taken()
-        reports = finished_reports(conn) if skip_recent else {}
+        in_line = self._taken()
+        listed: set[int] = set()  # the companies this plan has looked at, added or left out
+        reports = finished_versions(conn) if existing == "leave" else {}
 
         def look_up(query: str) -> None:
             try:
@@ -512,31 +559,20 @@ class ReportLine:
                     reason += " Did you mean " + " or ".join(exc.candidates) + "?"
                 skipped.append(Skip(query, reason, "unknown"))
                 return
-            ticker = found.rated_ticker
-            if found.cik in taken:
-                if any(e.cik == found.cik for e in entries):
-                    skipped.append(Skip(query, f"{ticker} is listed twice.", "twice"))
-                else:
-                    skipped.append(Skip(query, f"{ticker} is already in the line.", "in_line"))
+            ticker, cik = found.rated_ticker, found.cik
+            if cik in listed:
+                skipped.append(Skip(query, f"{ticker} is listed twice.", "twice", cik))
                 return
-            official = slot_open(conn, found.cik, now)
-            if skip_recent:
-                since = now - WINDOW
-                report = reports.get(found.cik)
-                predicted = None if official else _latest_prediction(conn, found.cik, now)
-                if report is not None and report >= since:
-                    why = f"{ticker} has a report from {_day(report)}."
-                elif predicted is not None and predicted >= since:
-                    # A run that logged its prediction, then stopped before its report.
-                    why = f"{ticker} has an official prediction from {_day(predicted)}."
-                else:
-                    why = None
-                if why is not None:
-                    skipped.append(Skip(query, why, "recent"))
-                    taken.add(found.cik)
-                    return
-            taken.add(found.cik)
-            entries.append(Entry(ticker, found.name, found.cik, official))
+            if cik in in_line:
+                skipped.append(Skip(query, f"{ticker} is already in the line.", "in_line", cik))
+                return
+            listed.add(cik)
+            report = reports.get(cik)
+            if report is not None:
+                why = wording.LINE_HAS_REPORT.format(ticker=ticker, day=_day(report))
+                skipped.append(Skip(query, why, "has_report", cik))
+                return
+            entries.append(Entry(ticker, found.name, cik, slot_open(conn, cik, now)))
 
         for raw in queries:
             query = raw.strip()

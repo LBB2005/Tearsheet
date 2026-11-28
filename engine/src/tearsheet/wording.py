@@ -50,3 +50,13 @@ HEADING_UPDATED = "Updated {day}"
 HEADING_WRITTEN = "Written {day}"
 HEADING_SINCE = "{why} since"
 HEADING_FIGURES = "figures as of {day}"
+
+# Why the line's plan leaves a company with a report out (batch.Skip): Leave out (existing
+# "leave") names its newest report's day, on the Mac's calendar ("Nov 2", as the line's other
+# reasons do); an update with nothing out of date and no official slot open; and one whose
+# filing list SEC didn't give (server._check_updates), so it couldn't be checked.
+LINE_HAS_REPORT = "{ticker} has a report from {day}."
+LINE_UP_TO_DATE = "{ticker} is up to date."
+LINE_UNCHECKED = (
+    "SEC's filing list didn't answer for {ticker}, so it wasn't checked. Try again later."
+)

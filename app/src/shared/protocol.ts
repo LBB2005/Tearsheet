@@ -66,10 +66,9 @@ export type ReportIds = [string, ...string[]];
 export type Cik1 = number;
 export type Pinned = boolean;
 export type Queries = string[];
-export type Group = ("all" | "sector" | "rest") | null;
+export type Group = ("all" | "sector" | "rest" | "out_of_date") | null;
 export type LineSector = string | null;
-export type SkipRecent = boolean;
-export type Existing = "full" | "update";
+export type Existing = "full" | "update" | "leave";
 export type Sections = ("business" | "risks" | "results" | "news" | "trends" | "watch")[] | null;
 export type LineTicker = string;
 export type Cik2 = number | null;
@@ -700,7 +699,8 @@ export type Calls1 = number | null;
 export type CallsMax = number | null;
 export type Query2 = string;
 export type Reason1 = string;
-export type Kind2 = "unknown" | "twice" | "in_line" | "recent" | "no_report";
+export type Kind2 =
+  "unknown" | "twice" | "in_line" | "has_report" | "up_to_date" | "unchecked" | "recent" | "no_report";
 export type Code5 = string;
 export type Message3 = string;
 export type ResetAt2 = string | null;
@@ -713,8 +713,11 @@ export type AiCalls = number;
 export type Runs = number;
 export type Waiting = LineItem[];
 export type Finished1 = LineItem[];
+export type SlotDayDay = string;
+export type SlotDayCount = number;
 export type Items3 = LineItem[];
 export type Skipped = LineSkip[];
+export type LineNextSlots = SlotDay[];
 export type Done = number;
 export type Total4 = number;
 export type Name18 = string;
@@ -722,6 +725,7 @@ export type Count1 = number;
 export type All = number;
 export type Rest = number;
 export type Sectors = LineGroup[];
+export type LineOutOfDate = number;
 export type ListId5 = number;
 export type WatchName2 = string;
 export type Position1 = number;
@@ -975,7 +979,6 @@ export interface QueriesParams {
   queries?: Queries;
   group?: Group;
   sector?: LineSector;
-  skip_recent?: SkipRecent;
   existing?: Existing;
   sections?: Sections;
 }
@@ -2417,7 +2420,8 @@ export interface LineItem {
 }
 /**
  * A company left out of the line, and why. `kind` groups them: not found, listed twice,
- * already in the line, or a report from the last 30 days.
+ * already in the line, it has a report (Leave out), it is up to date (an update with nothing
+ * out of date and no official slot open), or SEC's filing list didn't answer for it.
  *
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
  * via the `definition` "LineSkip".
@@ -2468,6 +2472,17 @@ export interface LineState {
   typical?: LineTypical | null;
 }
 /**
+ * A day official predictions open again: `count` companies' 30 days end on `day` (ISO, on
+ * the Mac's calendar).
+ *
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "SlotDay".
+ */
+export interface SlotDay {
+  day: SlotDayDay;
+  count: SlotDayCount;
+}
+/**
  * plan_line's and add_to_line's answer: the companies found, those left out, and the line.
  *
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2477,6 +2492,7 @@ export interface LinePlan {
   items: Items3;
   skipped: Skipped;
   line: LineState;
+  next_slots?: LineNextSlots;
 }
 /**
  * The `plan_progress` notification: plan_line's or add_to_line's SEC check of each
@@ -2507,6 +2523,7 @@ export interface LineGroups {
   all: All;
   rest: Rest;
   sectors: Sectors;
+  out_of_date?: LineOutOfDate;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema

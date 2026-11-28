@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 from datetime import date, timedelta
 
 import pytest
 
 from tearsheet import config
 from tearsheet.data import membership
+from tearsheet.http import HTTPFailure, InvalidResponse, SECBlocked
 from tearsheet.section_refresh import REPORT_ORDER, SourceDoc
 from tests.test_batch import _line_notes, fake_holdings
 from tests.test_pipeline import NOW
@@ -373,4 +375,243 @@ def test_list_reports_with_a_cik_gives_every_version_of_that_company(tmp_path):
     assert {r["cik"] for r in own} == {target}
     assert [r["report_id"] for r in capped] == [newest]  # an explicit limit still applies
     assert [r["report_id"] for r in hidden_own] == [hidden]
+    h.server.close()
+
+
+# --- every kind of entry: updates, numbers only, up to date, and when slots open ---------------
+
+
+def _log_official(conn, tmp_path, cik: int, at) -> None:
+    """An official prediction for the company at `at`, so its 30 days run from then."""
+    from tearsheet.predictions import log_if_official
+    from tests.test_predictions import prediction
+
+    p = prediction(at, run_id=f"pred-run-{cik}-{at:%m%d}", cik=cik)
+    assert log_if_official(conn, p, backup_dir=tmp_path / "backups") is not None
+
+
+def test_an_update_with_nothing_to_do_and_no_open_slot_is_up_to_date(tmp_path):
+    h, _ = refresh_server(tmp_path, base_age_days=1)
+    _log_official(h.server.db.conn, tmp_path, 1000, NOW - timedelta(days=1))
+    plan = plan_line(h, {"queries": ["T0", "T1"], "existing": "update"})
+    assert [(i["ticker"], i["kind"]) for i in plan["items"]] == [("T1", "full")]
+    assert plan["skipped"] == [{"query": "T0", "reason": "T0 is up to date.", "kind": "up_to_date"}]
+    assert CountedBase.asked == [1000]
+    # Its slot opens again 30 days after its prediction; T1 has never been predicted.
+    opens = (NOW - timedelta(days=1) + timedelta(days=30)).astimezone().date()
+    assert plan["next_slots"] == [{"day": opens.isoformat(), "count": 1}]
+    h.server.close()
+
+
+def test_an_open_slot_with_nothing_out_of_date_is_a_numbers_only_entry(tmp_path):
+    """A numbers-only entry rewrites whatever is out of date at its turn (sections None), so a
+    filing that comes out before then is still written; today it would make no AI call."""
+    h, _ = refresh_server(tmp_path, base_age_days=1)
+    plan = plan_line(h, {"queries": ["T0"], "existing": "update"})
+    assert plan["skipped"] == []
+    item = plan["items"][0]
+    assert (item["kind"], item["sections"], item["calls"], item["official"]) == (
+        "update",
+        None,
+        0,
+        True,
+    )
+    assert [s["out_of_date"] for s in item["statuses"]] == [False] * len(REPORT_ORDER)
+    assert plan["next_slots"] == []  # its slot is open now
+    h.server.close()
+
+
+class Lists:
+    """SEC's filing lists by company (`lists`, else the K1 and Q1 below), and nothing else.
+    `fail` maps a company to the error its filing list gives."""
+
+    asked: list[int] = []
+    lists: dict[int, dict[str, SourceDoc]] = {}
+    fail: dict[int, Exception] = {}
+
+    async def current_sources(self, cik, *, today, trend_peers, predecessors=None):
+        Lists.asked.append(cik)
+        if cik in Lists.fail:
+            raise Lists.fail[cik]
+        return Lists.lists.get(
+            cik,
+            {
+                "10-K": SourceDoc("K1", date(2026, 2, 15)),
+                "10-Q": SourceDoc("Q1", date(2026, 10, 30)),
+            },
+        )
+
+    def __getattr__(self, name):
+        raise AssertionError(f"the plan check asked for {name}")
+
+
+def lists_server(tmp_path, *, fail=None) -> Harness:
+    Lists.asked, Lists.lists, Lists.fail = [], {}, dict(fail or {})
+    return Harness(tmp_path, data_cls=Lists)
+
+
+def _seed(h: Harness, cik: int, days_ago: float, **kwargs) -> str:
+    kwargs.setdefault("filings", ["K1", "Q1"])
+    kwargs.setdefault("sections", FULL)
+    kwargs.setdefault("prompts", current_prompts())
+    return seed_report(
+        h.server.db.conn,
+        cik=cik,
+        created_at=NOW - timedelta(days=days_ago),
+        name=f"c{cik}-{days_ago:g}",
+        **kwargs,
+    )
+
+
+def test_out_of_date_goes_oldest_first(tmp_path):
+    """The "Out of date" quick add: every company with a report, checked with SEC, oldest
+    first by its oldest out-of-date section. A section no version wrote has no date and goes
+    first; a numbers-only entry goes by its newest version's date."""
+    h = lists_server(tmp_path)
+    conn = h.server.db.conn
+    _seed(h, 1000, 10)  # news 10 days old
+    _seed(h, 1001, 30)  # news 30 days old
+    _seed(h, 1002, 5)  # nothing out of date, its slot open: the numbers only
+    _seed(h, 1003, 3, filings=["K1", "Q0"])  # a new 10-Q since
+    _seed(h, 1004, 2)  # nothing out of date, its slot closed: up to date
+    _log_official(conn, tmp_path, 1004, NOW - timedelta(days=2))
+    # T5 has no report; T6's only report is hidden: neither is in the group.
+    _seed(h, 1006, 40, hidden=True)
+    # T7's trends were cut, and no version wrote them; its slot is closed.
+    _seed(h, 1007, 1, sections={**FULL, "trends": []})
+    _log_official(conn, tmp_path, 1007, NOW - timedelta(days=1))
+
+    plan = plan_line(h, {"group": "out_of_date"})
+    items = plan["items"]
+    assert [i["ticker"] for i in items] == ["T7", "T1", "T0", "T2", "T3"]
+    assert {i["kind"] for i in items} == {"update"}
+    numbers_only = items[3]
+    assert (numbers_only["sections"], numbers_only["calls"]) == (None, 0)
+    assert [(s["query"], s["kind"]) for s in plan["skipped"]] == [("T4", "up_to_date")]
+    assert sorted(Lists.asked) == [1000, 1001, 1002, 1003, 1004, 1007]
+    h.server.close()
+
+
+def test_line_groups_count_whats_out_of_date_without_asking_sec(tmp_path):
+    """The "Out of date (N)" chip counts from what is stored: section ages, older prompts,
+    sections no version wrote, confirmed errors and open slots. A newer filing needs SEC's
+    list, so it isn't counted until the plan's check."""
+    from tearsheet import goal1
+
+    h = Harness(tmp_path)
+
+    @asynccontextmanager
+    async def no_sec(run_id, conn, rawstore):
+        raise AssertionError("line_groups asked SEC")
+        yield
+
+    h.server.data_factory = no_sec
+    conn = h.server.db.conn
+    closed = [1000, 1001, 1002, 1003, 1004, 1006]
+    _seed(h, 1000, 10)  # news 10 days old: counted
+    _seed(h, 1001, 1)  # all current: not counted
+    _seed(h, 1002, 1, prompts=dict(current_prompts(), narrate="narrate-0"))  # counted
+    _seed(h, 1003, 1, sections={**FULL, "news": []})  # cut, and no version wrote it: counted
+    wrong = _seed(h, 1004, 1)  # a confirmed error: counted
+    goal1.add_review(
+        conn,
+        report_id=wrong,
+        claim_id=f"{wrong}:business-s1",
+        origin="spot_check",
+        citation_index=0,
+        label="wrong",
+    )
+    _seed(h, 1005, 1)  # all current, its slot open: counted
+    _seed(h, 1006, 1, filings=["K0", "Q0"])  # newer filings, known only from SEC: not counted
+    _seed(h, 1008, 10, hidden=True)  # only a hidden report: not counted
+    for cik in closed:
+        _log_official(conn, tmp_path, cik, NOW - timedelta(days=1))
+    # T7 has no report (its slot is open): not counted either.
+
+    async def go():
+        await h.server.start()
+        return await h.call("line_groups", {})
+
+    groups = run(go())["result"]
+    assert groups["out_of_date"] == 5
+    assert groups["rest"] == 12  # a hidden report counts as a report for "the rest"
+    h.server.close()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        HTTPFailure("sec", "https://data.sec.gov/x.json", "HTTP 500 after 4 tries", 500),
+        HTTPFailure("sec", "https://data.sec.gov/x.json", "HTTP 404", 404),
+        InvalidResponse("sec", "https://data.sec.gov/x.json", "a body that is not valid JSON", 200),
+    ],
+)
+def test_a_company_whose_filing_list_fails_is_left_out_unchecked(tmp_path, error):
+    """One company's filing list failing leaves that company out, with why; the rest of the
+    plan goes on, and so does its progress."""
+    h = lists_server(tmp_path, fail={1001: error})
+    for cik in (1000, 1001, 1002):
+        _seed(h, cik, 10)
+
+    async def go():
+        await h.server.start()
+        planned = await h.call("plan_line", {"queries": ["T0", "T1", "T2"], "existing": "update"})
+        added = await h.call(
+            "add_to_line", {"queries": ["T0", "T1", "T2"], "existing": "update"}, id_=2
+        )
+        # The line goes on to write them (Lists has no data for a report, so each fails).
+        await h.server.wait_for_line()
+        return planned["result"], added["result"]
+
+    planned, added = run(go())
+    for plan in (planned, added):
+        assert [(i["ticker"], i["kind"]) for i in plan["items"]] == [
+            ("T0", "update"),
+            ("T2", "update"),
+        ]
+        assert plan["skipped"] == [
+            {
+                "query": "T1",
+                "reason": "SEC's filing list didn't answer for T1, so it wasn't checked. "
+                "Try again later.",
+                "kind": "unchecked",
+            }
+        ]
+    assert h.notes("plan_progress")[-1] == {"done": 3, "total": 3}
+    assert [e.ticker for e in h.server.line.finished] == ["T0", "T2"]
+    h.server.close()
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (
+            SECBlocked("sec", "https://data.sec.gov/x.json", "SEC refused (HTTP 403)", 403),
+            "SEC_BLOCKED",
+        ),
+        # No answer at all, after every retry: no internet, so every company would fail the same.
+        (
+            HTTPFailure("sec", "https://data.sec.gov/x.json", "no response after 4 tries"),
+            "ENGINE_ERROR",
+        ),
+    ],
+)
+def test_sec_blocking_the_check_fails_the_whole_plan(tmp_path, error, code):
+    h = lists_server(tmp_path, fail={1001: error})
+    for cik in (1000, 1001, 1002):
+        _seed(h, cik, 10)
+
+    async def go():
+        await h.server.start()
+        planned = await h.call("plan_line", {"queries": ["T0", "T1", "T2"], "existing": "update"})
+        added = await h.call(
+            "add_to_line", {"queries": ["T0", "T1", "T2"], "existing": "update"}, id_=2
+        )
+        return planned, added
+
+    planned, added = run(go())
+    for reply in (planned, added):
+        assert reply["error"]["data"]["code"] == code
+    assert Lists.asked == [1000, 1001, 1000, 1001]  # it stopped at T1, both times
+    assert h.server.line.waiting == [] and h.server.line.writing is None
     h.server.close()

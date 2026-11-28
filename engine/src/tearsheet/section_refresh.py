@@ -180,27 +180,27 @@ def _errored_sections(conn: sqlite3.Connection, report_id: str) -> set[str]:
 # --- Which version each section is carried from ------------------------------------------------
 
 
-def _run_facts(conn: sqlite3.Connection, report_id: str) -> tuple[frozenset[str], dict[str, str]]:
-    """The accessions the run behind this report used, and its prompt versions."""
+def _run_filings(conn: sqlite3.Connection, report_id: str) -> frozenset[str]:
+    """The accessions the run behind this report used."""
     report = conn.execute(
         "SELECT json FROM sections WHERE report_id = ? AND key = 'report'", (report_id,)
     ).fetchone()
-    filings = (
-        frozenset(
-            f["accession"]
-            for f in (_json(report[0]) or {}).get("filings", [])
-            if f.get("accession")
-        )
-        if report
-        else frozenset()
+    if not report:
+        return frozenset()
+    return frozenset(
+        f["accession"] for f in (_json(report[0]) or {}).get("filings", []) if f.get("accession")
     )
+
+
+def _run_prompts(conn: sqlite3.Connection, report_id: str) -> dict[str, str]:
+    """The prompt versions the run behind this report recorded."""
     run = conn.execute(
         "SELECT u.prompt_versions_json FROM reports r JOIN runs u ON u.run_id = r.run_id"
         " WHERE r.report_id = ?",
         (report_id,),
     ).fetchone()
     versions = _json(run[0]) if run else None
-    return filings, dict(versions) if isinstance(versions, dict) else {}
+    return dict(versions) if isinstance(versions, dict) else {}
 
 
 def _rating_of(conn: sqlite3.Connection, report_id: str) -> str | None:
@@ -240,12 +240,19 @@ def newest_version(conn: sqlite3.Connection, cik: int) -> str | None:
 
 
 def _version_source(
-    conn: sqlite3.Connection, report_id: str, created_at: str, key: SectionKey, errored: set[str]
+    conn: sqlite3.Connection,
+    report_id: str,
+    created_at: str,
+    key: SectionKey,
+    errored: set[str],
+    *,
+    light: bool = False,
 ) -> tuple[CarrySource | None, bool]:
     """This version's copy of a section as a carry source, with whether a confirmed error stops
     it: one in this version (`errored`, its errored sections) or in the version that first wrote
     the text. (None, False) when the version didn't write the section complete (it was cut,
-    left empty or never written here), so an earlier version may have it."""
+    left empty or never written here), so an earlier version may have it. `light`: see
+    carry_sources."""
     row = conn.execute(
         "SELECT json FROM sections WHERE report_id = ? AND key = ?", (report_id, key.value)
     ).fetchone()
@@ -261,25 +268,32 @@ def _version_source(
         written_at, written_report_id, checked = _parse_time(origin[0]), origin[1], origin[2]
     else:
         written_at, written_report_id = _parse_time(created_at), report_id
-        checked = _rating_of(conn, report_id)
+        checked = None if light else _rating_of(conn, report_id)
     if key.value in errored or (
         written_report_id != report_id and key.value in _errored_sections(conn, written_report_id)
     ):
         return None, True
-    filings, prompts = _run_facts(conn, written_report_id)
-    claims = conn.execute(
-        "SELECT * FROM claims WHERE report_id = ? AND section = ? ORDER BY claim_id",
-        (report_id, key.value),
-    ).fetchall()
-    gone = {c["sentence_id"] for c in claims if c["removed"]}
-    report = conn.execute(
-        "SELECT json FROM sections WHERE report_id = ? AND key = 'report'", (report_id,)
-    ).fetchone()
-    removed = (
-        [e for e in (_json(report[0]) or {}).get("removed", []) if e.get("id") in gone]
-        if report
-        else []
-    )
+    recorded = _run_prompts(conn, written_report_id)
+    claims: list[sqlite3.Row] = []
+    removed: list[dict] = []
+    filings: frozenset[str] = frozenset()
+    templates = None
+    if not light:
+        filings = _run_filings(conn, written_report_id)
+        claims = conn.execute(
+            "SELECT * FROM claims WHERE report_id = ? AND section = ? ORDER BY claim_id",
+            (report_id, key.value),
+        ).fetchall()
+        gone = {c["sentence_id"] for c in claims if c["removed"]}
+        report = conn.execute(
+            "SELECT json FROM sections WHERE report_id = ? AND key = 'report'", (report_id,)
+        ).fetchone()
+        removed = (
+            [e for e in (_json(report[0]) or {}).get("removed", []) if e.get("id") in gone]
+            if report
+            else []
+        )
+        templates = _templates_of(conn, report_id, key)
     source = CarrySource(
         key=key,
         report_id=report_id,
@@ -289,17 +303,20 @@ def _version_source(
         claims=claims,
         removed=removed,
         filings=filings,
-        prompts={name: _prompt_version(prompts, name) for name in _every_prompt(prompts)},
+        prompts={name: _prompt_version(recorded, name) for name in _every_prompt(recorded)},
         checked_rating=checked,
-        templates=_templates_of(conn, report_id, key),
+        templates=templates,
     )
     return source, False
 
 
-def carry_sources(conn: sqlite3.Connection, cik: int) -> CarrySources:
+def carry_sources(conn: sqlite3.Connection, cik: int, *, light: bool = False) -> CarrySources:
     """For each AI section, the newest version that isn't hidden and wrote it complete, with
     where its text was first written. A section that a confirmed error stops, or that no
-    version wrote complete, is left out."""
+    version wrote complete, is left out. `light` reads only what `check` needs with no filing
+    list (where and when each section was written, and with which prompts), not its claims,
+    filings, templates or rating, for counting what is out of date without asking SEC
+    (out_of_date_on_record): a light source is never carried."""
     reports = conn.execute(_VISIBLE_VERSIONS, (cik,)).fetchall()
     found: dict[SectionKey, CarrySource] = {}
     stopped: set[SectionKey] = set()
@@ -309,7 +326,7 @@ def carry_sources(conn: sqlite3.Connection, cik: int) -> CarrySources:
             break
         errored = _errored_sections(conn, report_id)
         for key in wanted:
-            source, stop = _version_source(conn, report_id, created_at, key, errored)
+            source, stop = _version_source(conn, report_id, created_at, key, errored, light=light)
             if stop:
                 stopped.add(key)
             elif source is not None:
@@ -467,8 +484,25 @@ async def check_company(
         trend_peers=peers,
         predecessors=predecessors or None,
     )
-    prompts = {name: load_prompt(name).version for name in RECORDED_PROMPTS}
-    return check(carry_sources(conn, cik), current, now=now, prompts=prompts)
+    return check(carry_sources(conn, cik), current, now=now, prompts=current_prompts())
+
+
+def current_prompts() -> dict[str, str]:
+    """Today's version of every prompt a run records."""
+    return {name: load_prompt(name).version for name in RECORDED_PROMPTS}
+
+
+def out_of_date_on_record(
+    conn: sqlite3.Connection, cik: int, *, now: datetime, prompts: dict[str, str]
+) -> bool:
+    """Whether any of the company's sections is out of date by its stored reports alone, with
+    no filing list (the line's "Out of date" count, server.m_line_groups): past its age (News
+    NEWS_DAYS, Industry trends TRENDS_DAYS), written with an older prompt, written complete in
+    no version, or stopped by a confirmed error. `check` is given no current filing, so no
+    filing role can fire (a role with no document today is never new): a newer filing needs
+    SEC's list, which the plan's check asks for."""
+    statuses = check(carry_sources(conn, cik, light=True), {}, now=now, prompts=prompts)
+    return any(s.out_of_date for s in statuses.values())
 
 
 # --- The numbers check -------------------------------------------------------------------------
