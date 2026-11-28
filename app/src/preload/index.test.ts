@@ -86,6 +86,11 @@ describe('the calls', () => {
     ['planLine', [['JPM', 'O']], ['tearsheet:call', 'planLine', { queries: ['JPM', 'O'] }]],
     ['planLine', [[], { group: 'sector', sector: 'Energy', skipRecent: true }], ['tearsheet:call', 'planLine', { queries: [], group: 'sector', sector: 'Energy', skip_recent: true }]],
     ['lineGroups', [], ['tearsheet:call', 'lineGroups', {}]],
+    ['planLine', [['JPM'], { existing: 'update', sections: [] }], ['tearsheet:call', 'planLine', { queries: ['JPM'], existing: 'update', sections: [] }]],
+    ['planLine', [['JPM'], { existing: 'update', sections: ['risks', 'news'] }], ['tearsheet:call', 'planLine', { queries: ['JPM'], existing: 'update', sections: ['risks', 'news'] }]],
+    ['planLine', [['JPM'], { existing: 'full' }], ['tearsheet:call', 'planLine', { queries: ['JPM'], existing: 'full' }]],
+    ['addToLine', [['JPM'], { existing: 'update', sections: [] }], ['tearsheet:call', 'addToLine', { queries: ['JPM'], existing: 'update', sections: [] }]],
+    ['addToLine', [['JPM'], { existing: 'update', sections: ['business'] }], ['tearsheet:call', 'addToLine', { queries: ['JPM'], existing: 'update', sections: ['business'] }]],
     ['addToLine', [['JPM']], ['tearsheet:call', 'addToLine', { queries: ['JPM'] }]],
     ['getLine', [], ['tearsheet:call', 'getLine', {}]],
     ['removeFromLine', ['O'], ['tearsheet:call', 'removeFromLine', { ticker: 'O' }]],
@@ -132,6 +137,7 @@ describe('the calls', () => {
 describe('the listeners', () => {
   test.each([
     ['onNotification', 'tearsheet:notification', { method: 'progress', params: {} }],
+    ['onNotification', 'tearsheet:notification', { method: 'plan_progress', params: { done: 3, total: 40 } }],
     ['onFlagRequested', 'tearsheet:flag-requested', { claimId: 'c1' }],
     ['onOpenView', 'tearsheet:open-view', { view: 'factors', item: null }],
     ['onOpenWatch', 'tearsheet:open-watch', { cik: 2488 }],

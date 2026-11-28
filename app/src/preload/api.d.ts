@@ -14,6 +14,9 @@ export interface CallResult<T = unknown> {
   error?: { message: string; code?: string; data?: Record<string, unknown> }
 }
 
+// The six sections of a report (protocol.ts has them as LineSections' items).
+export type SectionName = NonNullable<import('../shared/protocol').LineSections>[number]
+
 export interface EngineNotification {
   method: string
   params: Record<string, unknown>
@@ -123,9 +126,14 @@ export interface TearsheetApi {
   // queries; `skipRecent` leaves out companies with a report from the last 30 days.
   planLine(
     queries: string[],
-    opts?: { group?: 'all' | 'sector' | 'rest'; sector?: string; skipRecent?: boolean }
+    opts?: { group?: 'all' | 'sector' | 'rest'; sector?: string; skipRecent?: boolean; existing?: 'full' | 'update'; sections?: SectionName[] }
   ): Promise<CallResult<import('../shared/protocol').LinePlan>>
-  addToLine(queries: string[]): Promise<CallResult<import('../shared/protocol').LinePlan>>
+  // `existing: 'update'` writes an updated version of a company's finished report; `sections` names
+  // the ones to rewrite (an empty list: the numbers only). The plan_progress note follows the SEC check.
+  addToLine(
+    queries: string[],
+    opts?: { existing?: 'full' | 'update'; sections?: SectionName[] }
+  ): Promise<CallResult<import('../shared/protocol').LinePlan>>
   getLine(): Promise<CallResult<import('../shared/protocol').LineState>>
   removeFromLine(ticker: string): Promise<CallResult<import('../shared/protocol').LineState>>
   // Cancel all: stops the report being written and empties the line.
