@@ -29,6 +29,7 @@ from tearsheet.batch import (
 from tearsheet.data import membership
 from tearsheet.data.membership import HoldingRow, Holdings
 from tearsheet.db import open_database
+from tearsheet.protocol import LineTypical
 from tests.test_pipeline import NOW, N, clean_ai
 from tests.test_protocol import Harness, run
 
@@ -253,6 +254,44 @@ def test_a_typical_report_is_taken_from_the_latest_finished_runs(tmp_path):
     for k in range(4):
         finished_report(db.conn, f"r{k}", 1000 + k, NOW - timedelta(days=k))
     assert typical_report(db.conn) == {"seconds": 240, "ai_calls": 34, "runs": 4}
+    db.close()
+
+
+def test_a_typical_report_says_how_long_its_steps_without_ai_take(tmp_path):
+    # An update runs every step that makes no AI call, whatever it rewrites (R28): the median
+    # of those steps' time over the same runs, from their timings.
+    import json
+
+    db = open_database(tmp_path / "t.sqlite")
+    code = {"resolve": 1.0, "fetch": 90.0, "normalize": 0.2, "metrics": 0.3, "score": 0.2}
+    code |= {"value": 0.2, "rate": 0.1, "text": 0.4, "render": 0.1, "save": 0.5}
+    ai = {"news": 10.0, "extract": 120.0, "narrate": 17.0, "verify": 30.0}
+    for k, fetch in enumerate((80.0, 90.0, 130.0)):
+        finished_report(db.conn, f"r{k}", 1000 + k, NOW - timedelta(days=k))
+        steps = {**code, **ai, "fetch": fetch, "end": 5.0}
+        with db.conn:
+            db.conn.execute(
+                "INSERT INTO step_outputs (run_id, step, json) VALUES (?, 'timings', ?)",
+                (f"r{k}", json.dumps({"total_s": 240.0, "steps": steps, "ai": {}})),
+            )
+    # A fourth run with no step times (an older run, or one that recorded none of them).
+    finished_report(db.conn, "r3", 1003, NOW - timedelta(days=3))
+    with db.conn:
+        db.conn.execute(
+            "INSERT INTO step_outputs (run_id, step, json) VALUES ('r3', 'timings', ?)",
+            (json.dumps({"total_s": 240.0, "steps": {}, "ai": {}}),),
+        )
+    others = sum(v for k, v in code.items() if k != "fetch")
+    # The middle run's: 90 s of fetching and 3 s of the rest. The AI steps and "end" don't count.
+    assert typical_report(db.conn) == {
+        "seconds": 240,
+        "ai_calls": 34,
+        "runs": 4,
+        "code_seconds": round(90.0 + others),
+    }
+    # The line's state carries it, as an optional field of the protocol's typical report.
+    assert LineTypical(seconds=240, ai_calls=34, runs=4).code_seconds is None
+    assert LineTypical(**typical_report(db.conn)).code_seconds == 93
     db.close()
 
 

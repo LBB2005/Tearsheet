@@ -93,6 +93,9 @@ LINK_SEARCH_CALLS = 1
 # Seconds per AI call before a typical report is known: a full report is about 30 AI calls and 2
 # minutes (the section refresh design's figures). Afterwards the typical report's own pace.
 SECONDS_PER_CALL = 4
+# The steps that make AI calls (pipeline.STEPS): the link search, the filings' reads, the
+# sections' writing and their checks. The rest is code, which every update runs (R28).
+AI_STEPS = frozenset({"news", "extract", "narrate", "verify"})
 
 
 @dataclass
@@ -412,14 +415,18 @@ def next_slots(
 
 def typical_report(conn: sqlite3.Connection) -> dict[str, int] | None:
     """How long one of Liam's reports usually takes and how many AI calls it makes: the median
-    of his latest finished full runs. None until there are a few."""
+    of his latest finished full runs. None until there are a few. `code_seconds`, once those
+    runs recorded their step times: the median time of the steps that make no AI call
+    (code_seconds), which an update runs whatever it rewrites (R28)."""
     rows = conn.execute(
-        "SELECT started_at, ended_at, ai_calls FROM runs WHERE mode = 'full' AND status = 'done'"
-        " AND updates_report_id IS NULL AND ended_at IS NOT NULL ORDER BY started_at DESC LIMIT ?",
+        "SELECT r.started_at, r.ended_at, r.ai_calls, t.json FROM runs r"
+        " LEFT JOIN step_outputs t ON t.run_id = r.run_id AND t.step = 'timings'"
+        " WHERE r.mode = 'full' AND r.status = 'done' AND r.updates_report_id IS NULL"
+        " AND r.ended_at IS NOT NULL ORDER BY r.started_at DESC LIMIT ?",
         (TYPICAL_RUNS,),
     ).fetchall()
-    seconds, calls = [], []
-    for started, ended, ai_calls in rows:
+    seconds, calls, code = [], [], []
+    for started, ended, ai_calls, timings in rows:
         try:
             took = (
                 _aware(datetime.fromisoformat(ended)) - _aware(datetime.fromisoformat(started))
@@ -429,13 +436,39 @@ def typical_report(conn: sqlite3.Connection) -> dict[str, int] | None:
         if took > 0:
             seconds.append(took)
             calls.append(int(ai_calls or 0))
+            spent = code_seconds(timings)
+            if spent is not None:
+                code.append(spent)
     if len(seconds) < TYPICAL_MIN_RUNS:
         return None
-    return {
+    typical = {
         "seconds": round(statistics.median(seconds)),
         "ai_calls": round(statistics.median(calls)),
         "runs": len(seconds),
     }
+    if code:
+        typical["code_seconds"] = round(statistics.median(code))
+    return typical
+
+
+def code_seconds(timings: str | None) -> float | None:
+    """A run's time in the steps that make no AI call (pipeline.STEPS less AI_STEPS), from its
+    `timings` step output; None when it recorded none of them."""
+    from tearsheet.pipeline import STEPS
+
+    try:
+        steps = json.loads(timings or "").get("steps") or {}
+        spent = [
+            float(v)
+            for k, v in steps.items()
+            if k in STEPS
+            and k not in AI_STEPS
+            and isinstance(v, int | float)
+            and not isinstance(v, bool)
+        ]
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return sum(spent) if spent else None
 
 
 def section_calls(conn: sqlite3.Connection) -> float:

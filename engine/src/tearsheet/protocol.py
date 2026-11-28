@@ -1362,11 +1362,14 @@ class LinePause(Strict):
 
 
 class LineTypical(Strict):
-    """One of Liam's reports, as his latest finished runs went (their median)."""
+    """One of Liam's reports, as his latest finished runs went (their median). `code_seconds`:
+    the time of its steps that make no AI call, which an update runs too (None until those runs
+    recorded their step times)."""
 
     seconds: int
     ai_calls: int
     runs: int
+    code_seconds: int | None = Field(default=None, title="LineCodeSeconds")
 
 
 class LineState(Strict):

@@ -711,6 +711,7 @@ export type Used = number | null;
 export type Seconds = number;
 export type AiCalls = number;
 export type Runs = number;
+export type LineCodeSeconds = number | null;
 export type Waiting = LineItem[];
 export type Finished1 = LineItem[];
 export type SlotDayDay = string;
@@ -2448,7 +2449,9 @@ export interface LinePause {
   used?: Used;
 }
 /**
- * One of Liam's reports, as his latest finished runs went (their median).
+ * One of Liam's reports, as his latest finished runs went (their median). `code_seconds`:
+ * the time of its steps that make no AI call, which an update runs too (None until those runs
+ * recorded their step times).
  *
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
  * via the `definition` "LineTypical".
@@ -2457,6 +2460,7 @@ export interface LineTypical {
   seconds: Seconds;
   ai_calls: AiCalls;
   runs: Runs;
+  code_seconds?: LineCodeSeconds;
 }
 /**
  * The line now; also the `line_changed` notification.
