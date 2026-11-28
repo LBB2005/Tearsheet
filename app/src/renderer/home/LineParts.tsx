@@ -44,6 +44,8 @@ import {
   plansUpdates,
   plural,
   REOPENED,
+  slotClause,
+  slotsOpen,
   SAFETY_PAUSES,
   safetyPause,
   safetyPauseText,
@@ -109,6 +111,8 @@ export function LinePlanCard({ plan, starting, existing = 'update', onExisting, 
   const updatesOnly = n > 0 && plan.items.every(isUpdate)
   const verb = updatesOnly ? 'Update' : 'Write'
   const awake = `Keep your Mac open; Tearsheet keeps it awake until ${n > 1 ? 'they’re' : 'it’s'} done.`
+  // When none can be official, the soonest day official predictions open again.
+  const next = plan.next_slots?.[0]
   return (
     <div className="card lineplan mv" style={at(0)} role="group" aria-label="Several reports">
       {n > 0 ? (
@@ -131,24 +135,24 @@ export function LinePlanCard({ plan, starting, existing = 'update', onExisting, 
           {n > 0 && <span>{awake}</span>}
           {big && <span>If your plan’s usage runs low, the line waits for it to reset and carries on by itself. Past 80% of your weekly usage, it asks you first.</span>}
         </>
+      ) : n === 0 ? (
+        next && <span>{slotsOpen(next)}</span>
       ) : (
-        n > 0 && (
-          <>
-            <span>
-              {sentence(n > 1 ? lineCost(n, each, calls) : lineCost(1, each, calls))}
-              {n > 1 ? ' in all' : ''}. {awake}
+        <>
+          <span>
+            {sentence(n > 1 ? lineCost(n, each, calls) : lineCost(1, each, calls))}
+            {n > 1 ? ' in all' : ''}. {awake}
+          </span>
+          {big && <span>If your plan’s usage runs low, the line waits for it to reset and carries on by itself. Past 80% of your weekly usage, it asks you first.</span>}
+          {big ? (
+            <span className="warn" role="note">
+              {officialWarning(plan.items) || `None will be a new official prediction: each was rated in the last 30 days${next ? `; ${slotClause(next)}` : ''}.`}
+              {repeat > 0 && officialWarning(plan.items) ? ` ${plural(repeat, 'company was', 'companies were')} rated in the last 30 days, so ${repeat === 1 ? 'it won’t be' : 'they won’t be'}.` : ''}
             </span>
-            {big && <span>If your plan’s usage runs low, the line waits for it to reset and carries on by itself. Past 80% of your weekly usage, it asks you first.</span>}
-            {big ? (
-              <span className="warn" role="note">
-                {officialWarning(plan.items) || 'None will be a new official prediction: each was rated in the last 30 days.'}
-                {repeat > 0 && officialWarning(plan.items) ? ` ${plural(repeat, 'company was', 'companies were')} rated in the last 30 days, so ${repeat === 1 ? 'it won’t be' : 'they won’t be'}.` : ''}
-              </span>
-            ) : (
-              <span>{officialNote(plan.items)}</span>
-            )}
-          </>
-        )
+          ) : (
+            <span>{officialNote(plan.items, next)}</span>
+          )}
+        </>
       )}
       {onExisting && (
         <div className="existing" role="radiogroup" aria-labelledby={`${choiceId}-head`}>
@@ -311,9 +315,11 @@ export function useLinePlan() {
     return asked ? ask(asked, choice) : null
   }
 
+  // Putting the card away puts the choice back to Update, so each new plan starts from it.
   const clear = () => {
     latest.current++
     waiting.current = false
+    setExisting('update')
     setChecking(false)
     setProgress(null)
     setPlan(null)

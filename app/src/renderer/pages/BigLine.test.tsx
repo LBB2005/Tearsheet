@@ -89,6 +89,22 @@ describe('pasting and typing a long list', () => {
     expect(screen.getByRole('note')).toHaveTextContent('None will be a new official prediction: each was rated in the last 30 days.')
     expect(screen.queryByRole('radiogroup')).toBeNull()
   })
+
+  test('full reports that can’t be official say when slots open again, and so does Leave out with nothing to write', () => {
+    const next_slots = [{ day: '2026-12-08', count: 20 }]
+    const card = (plan: LinePlan) => <LinePlanCard plan={plan} starting={false} onStart={vi.fn()} onCancel={vi.fn()} />
+    const { rerender } = render(card({ items: many(2, 0, { kind: 'full', official: false }), skipped: [], line: line(), next_slots }))
+    expect(screen.getByText(/^None will be a new official prediction: T0 and T1 were rated in the last 30 days; the next 20 open Dec 8/)).toBeInTheDocument()
+    rerender(card({ items: many(12, 0, { kind: 'full', official: false }), skipped: [], line: line(), next_slots }))
+    expect(screen.getByRole('note')).toHaveTextContent(/^None will be a new official prediction: each was rated in the last 30 days; the next 20 open Dec 8/)
+    const left = ['T0', 'T1'].map((t) => ({ query: t, reason: `${t} has a report from Nov 2.`, kind: 'has_report' as const }))
+    rerender(card({ items: [], skipped: left, line: line(), next_slots }))
+    expect(screen.getByText('None of these can be written')).toBeInTheDocument()
+    expect(screen.getByText(/^The next 20 official slots open Dec 8/)).toBeInTheDocument()
+    // Nothing to say without a slot.
+    rerender(card({ items: [], skipped: left, line: line(), next_slots: [] }))
+    expect(screen.queryByText(/official slot/)).toBeNull()
+  })
 })
 
 describe('the quick adds', () => {

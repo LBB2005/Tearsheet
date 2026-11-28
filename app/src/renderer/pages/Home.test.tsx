@@ -180,7 +180,8 @@ describe('several companies with a report', () => {
     await user.type(field(), 'nvda, msft, jpm{Enter}')
     expect(bridge.planLine).toHaveBeenLastCalledWith(['nvda', 'msft', 'jpm'], { group: undefined, sector: undefined, existing: 'update' })
     expect(await card().findByText('Update 2 reports, one after another?')).toBeInTheDocument()
-    expect(card().getByText(/^2 updates, 1 up to date\. About 8 AI calls, about 30 s\. None will be official predictions; the next 2 open Dec 8/)).toBeInTheDocument()
+    // Two updates of 4 calls, with no typical report yet: 2 × (60 s + 4 × 4 s) = 152 s.
+    expect(card().getByText(/^2 updates, 1 up to date\. About 8 AI calls, about 3 min\. None will be official predictions; the next 2 open Dec 8/)).toBeInTheDocument()
     expect(within(card().getByRole('group', { name: 'Left out' })).getByText('1 company is up to date')).toBeInTheDocument()
     const choice = () => within(card().getByRole('radiogroup', { name: 'Companies with a report' }))
     expect(choice().getAllByRole('radio').map((r) => r.closest('label')?.textContent)).toEqual(['Update what’s out of date', 'Write full reports', 'Leave out'])
@@ -203,6 +204,21 @@ describe('several companies with a report', () => {
     await user.click(choice().getByRole('radio', { name: 'Update what’s out of date' }))
     await user.click(await card().findByRole('button', { name: 'Start 2 reports' }))
     expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA', 'MSFT'], { existing: 'update' })
+  })
+
+  test('the choice goes back to Update once the card is put away', async () => {
+    bridge.planLine.mockResolvedValue(ok(UPDATES))
+    const { user } = await renderApp()
+    await user.type(field(), 'nvda, msft, jpm{Enter}')
+    bridge.planLine.mockResolvedValue(ok(FULL))
+    await user.click(await card().findByRole('radio', { name: 'Write full reports' }))
+    await waitFor(() => expect(card().getByRole('radio', { name: 'Write full reports' })).toBeChecked())
+    await user.click(card().getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('group', { name: 'Several reports' })).toBeNull()
+    bridge.planLine.mockResolvedValue(ok(UPDATES))
+    await user.keyboard('{Enter}')
+    expect(bridge.planLine).toHaveBeenLastCalledWith(['nvda', 'msft', 'jpm'], { group: undefined, sector: undefined, existing: 'update' })
+    expect(await card().findByRole('radio', { name: 'Update what’s out of date' })).toBeChecked()
   })
 
   test('a choice whose check fails says why', async () => {

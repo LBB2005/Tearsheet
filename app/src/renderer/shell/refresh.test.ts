@@ -142,7 +142,7 @@ describe('refreshText for several companies', () => {
       update('JPM', { statuses: STATUSES.map((s) => ({ ...s, out_of_date: false })), calls: 0, calls_max: 31 }),
       item('LULU')
     ]
-    const t = refreshText([...asked, { ticker: 'LULU', created_at: null }], plan(items, [], { seconds: 300, ai_calls: 30, runs: 5 }), { busy: false, now: NOW })
+    const t = refreshText([...asked, { ticker: 'LULU', created_at: null }], plan(items, [], { seconds: 300, ai_calls: 30, runs: 5, code_seconds: 90 }), { busy: false, now: NOW })
     expect(t.title).toBe('Refresh 4 reports?')
     expect(t.ages).toEqual([
       { ticker: 'AAPL', text: 'from Aug 2, 98 days ago · 4 sections' },
@@ -152,9 +152,10 @@ describe('refreshText for several companies', () => {
     ])
     // Each finds what is out of date when its turn comes.
     expect(t.lines[0]).toBe(EACH_AT_ITS_TURN)
-    // 19 + 4 + 0 + a full report's 30 calls, at most 27 + 30 + 31 + 30; 10 s a call for the
-    // updates and the typical 300 s for the full report: 230 + 300 s.
-    expect(t.lines[1]).toBe('About 53 AI calls (up to 118 if the rating changes), about 9 min in all.')
+    // 19 + 4 + 0 + a full report's 30 calls, at most 27 + 30 + 31 + 30. Each update runs the
+    // typical report's 90 s without AI, then its calls at (300 − 90) / 30 = 7 s each, and the
+    // full report takes the typical 300 s: (90 + 133) + (90 + 28) + 90 + 300 = 731 s.
+    expect(t.lines[1]).toBe('About 53 AI calls (up to 118 if the rating changes), about 12 min in all.')
     // Updated, with a full report for the one without; or all four written whole.
     expect(t.start).toBe('Update 4 reports')
     expect(t.ask).toEqual({ tickers: ['AAPL', 'MSFT', 'JPM', 'LULU'], existing: 'update' })
@@ -228,8 +229,8 @@ describe('refreshText for one company with a report: an updated version, section
     expect(t.sections.filter((r) => r.ticked).map((r) => r.key)).toEqual(OUT)
     expect(t.after).toEqual([
       ALWAYS_REDONE,
-      // 19 calls at the engine's 4 s a call before a typical report is known.
-      'About 19 AI calls (up to 27 if the rating changes), about a minute.',
+      // Before a typical report is known: 60 s, and 19 calls at 4 s a call.
+      'About 19 AI calls (up to 27 if the rating changes), about 2 min.',
       'It will be a new official prediction in your log.',
       'Your old report stays. Switch between them from the report’s date at the top.'
     ])
@@ -245,7 +246,7 @@ describe('refreshText for one company with a report: an updated version, section
     expect(one.sections.filter((r) => r.ticked).map((r) => r.key)).toEqual(['news'])
     expect(one.start).toBe('Rewrite 1 section')
     // News's 4, and at most a check and a rewrite for each of the five carried: 4 + 4 + 6 + 6 + 4 + 6.
-    expect(one.after[1]).toBe('About 4 AI calls (up to 30 if the rating changes), about 15 s.')
+    expect(one.after[1]).toBe('About 4 AI calls (up to 30 if the rating changes), about a minute.')
     expect(one.ask).toEqual({ tickers: ['AAPL'], existing: 'update', sections: ['news'] })
 
     const two = refreshText(asked, plan([update('AAPL')]), { busy: false, now: NOW, ticked: ['watch', 'business'] })
@@ -259,14 +260,15 @@ describe('refreshText for one company with a report: an updated version, section
   })
 
   it('times the calls as the line’s typical report went', () => {
-    const t = refreshText(asked, plan([update('AAPL')], [], { seconds: 300, ai_calls: 30, runs: 5 }), { busy: false, now: NOW })
-    expect(t.after[1]).toBe('About 19 AI calls (up to 27 if the rating changes), about 3 min.')
+    // 90 s without AI, then 19 calls at (300 − 90) / 30 = 7 s each: 223 s.
+    const t = refreshText(asked, plan([update('AAPL')], [], { seconds: 300, ai_calls: 30, runs: 5, code_seconds: 90 }), { busy: false, now: NOW })
+    expect(t.after[1]).toBe('About 19 AI calls (up to 27 if the rating changes), about 4 min.')
   })
 
   it('leaves out the rating’s maximum when no unticked section could be checked again', () => {
     const fresh = STATUSES.map((s) => (s.out_of_date ? s : { ...s, from_report_id: null }))
     const t = refreshText(asked, plan([update('AAPL', { statuses: fresh })]), { busy: false, now: NOW })
-    expect(t.after[1]).toBe('About 19 AI calls, about a minute.')
+    expect(t.after[1]).toBe('About 19 AI calls, about 2 min.')
     const none = refreshText(asked, plan([update('AAPL', { statuses: fresh.map((s) => ({ ...s, from_report_id: null })) })]), { busy: false, now: NOW, ticked: [] })
     expect(none.after[1]).toBe('No AI calls.')
   })

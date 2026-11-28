@@ -193,7 +193,8 @@
 .lineplan .existing > span::after { content: ':'; }
 .lineplan .existing label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .lineplan .existing input { margin: 0; accent-color: var(--accent); }
-.lineplan .existing input:disabled, .lineplan .existing input:disabled + * { cursor: default; }
+/* While the plan checks or starts, the choice waits: each label looks held, with no pointer. */
+.lineplan .existing label:has(input:disabled) { cursor: default; opacity: .5; }
 .lineplan .left { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
 .lineplan .skips { display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-sm); }
 .lineplan .skips > b { font-weight: calc(600 + var(--wt)); color: var(--text); }

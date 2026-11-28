@@ -208,7 +208,7 @@ describe('the per-section confirm', () => {
     expect(ticked).toEqual([false, true, true, true, false, true])
     expect(confirm().getByText(/^Your latest AAPL report is from Nov 5/)).toBeInTheDocument()
     expect(confirm().getByText(ALWAYS_REDONE)).toBeInTheDocument()
-    expect(confirm().getByText('About 19 AI calls (up to 27 if the rating changes), about a minute.')).toBeInTheDocument()
+    expect(confirm().getByText('About 19 AI calls (up to 27 if the rating changes), about 2 min.')).toBeInTheDocument()
     expect(confirm().getByText('It will be a new official prediction in your log.')).toBeInTheDocument()
     await user.click(confirm().getByRole('button', { name: 'Rewrite 4 sections' }))
     expect(onStart).toHaveBeenCalledWith({ tickers: ['AAPL'], existing: 'update', sections: ['risks', 'results', 'news', 'watch'] })
@@ -218,17 +218,17 @@ describe('the per-section confirm', () => {
     const { user, onStart } = openConfirm()
     const table = await sections()
     // The cost line is a polite live region that stays put, so a screen reader hears it change.
-    const cost = confirm().getByText('About 19 AI calls (up to 27 if the rating changes), about a minute.')
+    const cost = confirm().getByText('About 19 AI calls (up to 27 if the rating changes), about 2 min.')
     expect(cost).toHaveAttribute('aria-live', 'polite')
     await user.click(table.getByRole('checkbox', { name: 'Risks' }))
     // 5 + 4 + 5, and at most The business's, Risks' and Industry trends' check and rewrite.
-    expect(cost).toHaveTextContent('About 14 AI calls (up to 28 if the rating changes), about a minute.')
+    expect(cost).toHaveTextContent('About 14 AI calls (up to 28 if the rating changes), about 2 min.')
     expect(confirm().getByRole('button', { name: 'Rewrite 3 sections' })).toBeInTheDocument()
     // The title is the box's label.
     await user.click(table.getByText('The business'))
     expect(table.getByRole('checkbox', { name: 'The business' })).toBeChecked()
     // 3 + 5 + 4 + 5, and at most Risks' and Industry trends' check and rewrite.
-    expect(confirm().getByText('About 17 AI calls (up to 27 if the rating changes), about a minute.')).toBeInTheDocument()
+    expect(confirm().getByText('About 17 AI calls (up to 27 if the rating changes), about 2 min.')).toBeInTheDocument()
     table.getByRole('checkbox', { name: 'Industry trends' }).focus()
     await user.keyboard(' ')
     expect(table.getByRole('checkbox', { name: 'Industry trends' })).toBeChecked()
@@ -319,7 +319,7 @@ describe('Refresh in the app, section by section', () => {
     // line under the list says.
     expect(confirm().queryByRole('table')).toBeNull()
     expect(confirm().getByText(EACH_AT_ITS_TURN)).toBeInTheDocument()
-    expect(confirm().getByText('About 19 AI calls (up to 58 if the rating changes), about a minute in all.')).toBeInTheDocument()
+    expect(confirm().getByText('About 19 AI calls (up to 58 if the rating changes), about 3 min in all.')).toBeInTheDocument()
     await user.click(confirm().getByRole('button', { name: 'Update 2 reports' }))
     expect(bridge.addToLine).toHaveBeenCalledWith(['AAPL', 'MSFT'], { existing: 'update' })
     expect(await screen.findByText('Refreshing 2 reports')).toBeInTheDocument()

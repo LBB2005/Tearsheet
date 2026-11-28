@@ -16,7 +16,7 @@
 import type { SectionName } from '../../preload/api'
 import type { LineItem, LinePlan, LineSkip } from '../../shared/protocol'
 import { ALWAYS_REDONE, EACH_AT_ITS_TURN } from '../../shared/wording'
-import { aboutLong, callsPerReportOf, joinNames, lineTime, officialNote, perReportOf, plural, secondsPerCall, usualReport } from '../home/line'
+import { aboutLong, callsPerReportOf, joinNames, lineTime, officialNote, perReportOf, plural, updateSeconds, usualReport } from '../home/line'
 import { dayFirstToMonthFirst, localDate, localDay } from '../nav'
 
 // What the confirm asks the line for (useRun.refresh, the engine's add_to_line): a full report, or
@@ -162,7 +162,7 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
       const rows = sectionRows(it, now).map((row) => ({ ...row, ticked: on.has(row.key) }))
       const sections = rows.filter((row) => row.ticked).map((row) => row.key)
       const calls = updateCost(it, sections)
-      const cost = costText({ ...calls, seconds: calls.calls * secondsPerCall(plan.line) })
+      const cost = costText({ ...calls, seconds: updateSeconds(calls.calls, plan.line.typical) })
       return {
         ...nothing(),
         title: `Refresh ${it.ticker}?`,
@@ -230,15 +230,15 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
       start: n === 1 ? 'Write a new report' : `Write ${n} new reports`,
       ask: { tickers, existing: 'full' }
     }
-  // Each update rewrites what is out of date at its turn, timed by the call; a full report takes
-  // the line's usual time and calls.
+  // Each update rewrites what is out of date at its turn, timed by its steps without AI and its
+  // calls (updateSeconds); a full report takes the line's usual time and calls.
   const total = { calls: 0, max: 0, seconds: 0 }
   for (const it of items) {
     if (isUpdate(it)) {
       const cost = updateCost(it, it.sections ?? outOfDate(it))
       total.calls += cost.calls
       total.max += cost.max
-      total.seconds += cost.calls * secondsPerCall(plan.line)
+      total.seconds += updateSeconds(cost.calls, plan.line.typical)
     } else {
       total.calls += perFull
       total.max += perFull

@@ -7,7 +7,7 @@
 // and so does a wait for the plan's 5-hour window past 80%; past 80% of the week, the line asks.
 
 import { about, USUAL } from '../../shared/pace'
-import type { LineItem, LinePause, LinePlan, LineSkip, LineState, PlanProgress } from '../../shared/protocol'
+import type { LineItem, LinePause, LinePlan, LineSkip, LineState, LineTypical, PlanProgress, SlotDay } from '../../shared/protocol'
 import { shortDate } from '../nav'
 
 // The problems that pause the line, because every report after would meet them too (batch.py's
@@ -128,17 +128,28 @@ export const perReportOf = (line: LineState | null, fallback: number = usualRepo
 export const CALLS_PER_REPORT = 35
 export const callsPerReportOf = (line: LineState | null) => (line?.typical?.ai_calls && line.typical.ai_calls > 0 ? line.typical.ai_calls : CALLS_PER_REPORT)
 
-// The seconds an AI call takes, as the engine times an update (batch.update_estimate): the line's
-// typical report over its calls, or 4 s a call (SECONDS_PER_CALL) before one is known.
+// How long an update takes (R28): the steps that make no AI call, which every update runs (the
+// numbers only too), then its AI calls at the pace of the rest of Liam's typical report:
+// (seconds − code_seconds) / ai_calls a call. Before a typical report with its step times is
+// known, or with one it can't use, 60 s (UPDATE_CODE_SECONDS) and 4 s a call (SECONDS_PER_CALL).
+// The plan card, the Refresh confirm and the strip's time left all time updates by this.
+export const UPDATE_CODE_SECONDS = 60
 export const SECONDS_PER_CALL = 4
-export const secondsPerCall = (line: LineState | null) => (line?.typical && line.typical.ai_calls > 0 ? line.typical.seconds / line.typical.ai_calls : SECONDS_PER_CALL)
+export function updateSeconds(calls: number, typical: LineTypical | null | undefined): number {
+  const code = typical?.code_seconds
+  if (typical && typical.seconds > 0 && typical.ai_calls > 0 && typeof code === 'number' && code >= 0 && code <= typical.seconds) {
+    return code + calls * ((typical.seconds - code) / typical.ai_calls)
+  }
+  return UPDATE_CODE_SECONDS + calls * SECONDS_PER_CALL
+}
 
 // "37 of 212 done, about 12 hours left": the line's progress, the report being written counted
-// as half done.
+// as half done. A full report takes `perReport`; an update its own time (updateSeconds).
 export function lineProgress(line: LineState, perReport: number): string {
   const { total } = linePlace(line)
   const done = line.finished.length
-  const left = (line.waiting.length + (line.writing ? 0.5 : 0)) * perReport
+  const takes = (item: LineItem) => (isUpdate(item) ? updateSeconds(item.calls ?? 0, line.typical) : perReport)
+  const left = line.waiting.reduce((sum, item) => sum + takes(item), 0) + (line.writing ? takes(line.writing) / 2 : 0)
   const head = `${done.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} done`
   return left > 0 ? `${head}, ${aboutLong(left)} left` : head
 }
@@ -258,9 +269,9 @@ export const plansUpdates = (plan: LinePlan) => plan.items.some(isUpdate) || pla
 // updates, 12 full reports, 176 up to date. About 1,600 AI calls, about 9 hours. 3 will be
 // official predictions; the next 20 open Dec 8." A full report takes `perReport` seconds and
 // `callsPerReport` calls; an update the calls the engine's check found for what is out of date
-// now (0 for the numbers only), timed by the call (secondsPerCall), as the engine estimates it.
-// A slot's day is the day a company's 30 days end, so it opens during that day. Companies SEC's
-// filing list didn't answer for are counted at the end.
+// now (0 for the numbers only), and its time by updateSeconds. A slot's day is the day a
+// company's 30 days end, so it opens during that day. Companies SEC's filing list didn't answer
+// for are counted at the end.
 export function planSummary(plan: LinePlan, perReport: number, callsPerReport: number, now: Date = new Date()): string {
   const updates = plan.items.filter(isUpdate)
   const full = plan.items.length - updates.length
@@ -275,17 +286,15 @@ export function planSummary(plan: LinePlan, perReport: number, callsPerReport: n
   if (counts.length > 0) out.push(`${counts.join(', ')}.`)
   const updateCalls = updates.reduce((sum, item) => sum + (item.calls ?? 0), 0)
   const calls = updateCalls + full * callsPerReport
-  const seconds = updateCalls * secondsPerCall(plan.line) + full * perReport
+  const seconds = updates.reduce((sum, item) => sum + updateSeconds(item.calls ?? 0, plan.line.typical), 0) + full * perReport
   if (plan.items.length > 0) out.push(calls > 0 ? `About ${count(calls)} AI ${calls === 1 ? 'call' : 'calls'}, ${aboutLong(seconds)}.` : 'No AI calls.')
   const next = plan.next_slots?.[0]
-  const day = next ? shortDate(next.day, now) : ''
   if (plan.items.length > 0) {
     const official = plan.items.filter((item) => item.official).length
     const lead = official === 0 ? 'None will be official predictions' : official === 1 ? '1 will be an official prediction' : `${count(official)} will be official predictions`
-    const opens = next ? (next.count === 1 ? `; the next one opens ${day}` : `; the next ${count(next.count)} open ${day}`) : ''
-    out.push(`${lead}${opens}.`)
+    out.push(`${lead}${next ? `; ${slotClause(next, now)}` : ''}.`)
   } else if (next) {
-    out.push(next.count === 1 ? `The next official slot opens ${day}.` : `The next ${count(next.count)} official slots open ${day}.`)
+    out.push(slotsOpen(next, now))
   }
   if (unchecked > 0) out.push(`${count(unchecked)} couldn’t be checked: SEC’s filing list didn’t answer.`)
   return out.join(' ')
@@ -298,16 +307,25 @@ export function checkingText(progress: PlanProgress | null | undefined): string 
   return `Checking ${count(progress.done)} of ${count(progress.total)} ${progress.total === 1 ? 'company' : 'companies'}…`
 }
 
+// When official predictions open again, from the plan's soonest slot day (the day a company's 30
+// days end, so a slot opens during it): "the next 20 open Dec 8", "the next one opens Dec 7".
+export const slotClause = (next: SlotDay, now: Date = new Date()): string =>
+  next.count === 1 ? `the next one opens ${shortDate(next.day, now)}` : `the next ${count(next.count)} open ${shortDate(next.day, now)}`
+// The same with nothing to write: "The next 20 official slots open Dec 8."
+export const slotsOpen = (next: SlotDay, now: Date = new Date()): string =>
+  next.count === 1 ? `The next official slot opens ${shortDate(next.day, now)}.` : `The next ${count(next.count)} official slots open ${shortDate(next.day, now)}.`
+
 // What the line's companies will do to the prediction log, said before it starts. A company's
-// first rated report in 30 days is its official prediction, as for a single report.
-export function officialNote(items: LineItem[]): string {
+// first rated report in 30 days is its official prediction, as for a single report. When none
+// can be, `next` (the plan's soonest slot day) says when the first slots open again.
+export function officialNote(items: LineItem[], next?: SlotDay, now: Date = new Date()): string {
   const fresh = items.filter((item) => item.official)
   const repeat = items.filter((item) => !item.official)
   if (items.length === 0) return ''
   if (repeat.length === 0) return items.length === 1 ? 'It will be a new official prediction in your log.' : `Each will be a new official prediction in your log.`
   const names = someNames(repeat.map((item) => item.ticker))
   const was = repeat.length === 1 ? 'was' : 'were'
-  if (fresh.length === 0) return `None will be a new official prediction: ${names} ${was} rated in the last 30 days.`
+  if (fresh.length === 0) return `None will be a new official prediction: ${names} ${was} rated in the last 30 days${next ? `; ${slotClause(next, now)}` : ''}.`
   const lead = fresh.length === 1 ? '1 of these will be a new official prediction' : `${fresh.length} of these will be new official predictions`
   return `${lead} in your log. ${names} ${was} rated in the last 30 days, so ${repeat.length === 1 ? 'it won’t be' : 'they won’t be'}.`
 }

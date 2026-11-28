@@ -26,10 +26,11 @@ import {
   safetyPause,
   safetyPauseText,
   SECONDS_PER_CALL,
-  secondsPerCall,
   skipGroups,
   someNames,
   splitQueries,
+  UPDATE_CODE_SECONDS,
+  updateSeconds,
   usualReport,
   waitsByItself,
   waitsForCheck,
@@ -76,6 +77,29 @@ describe('a big line', () => {
     expect(lineProgress(big, 240)).toBe('37 of 212 done, about 12 hours left')
     expect(lineProgress(state({ finished: [item('A'), item('B')] }), 240)).toBe('2 of 2 done')
     expect(lineCost(212, 240, 34)).toBe('about 14 hours and 7,208 AI calls')
+  })
+
+  it('times each update waiting by its own calls, not as a full report', () => {
+    // 312 updates waiting, at 75 s and 5.5 s a call each (30,220 s), and 12 full reports at 240 s
+    // (2,880 s): about 9 hours, as the plan card said. The update being written counts as half.
+    const typical = { seconds: 240, ai_calls: 30, runs: 20, code_seconds: 75 }
+    const update = (ticker: string, calls: number | null) => item(ticker, { kind: 'update', sections: null, calls })
+    const waiting = [...Array.from({ length: 305 }, (_, i) => update(`N${i}`, 4)), ...Array.from({ length: 4 }, (_, i) => update(`Q${i}`, 5)), ...Array.from({ length: 3 }, (_, i) => update(`S${i}`, 0)), ...Array.from({ length: 12 }, (_, i) => item(`F${i}`, { kind: 'full' }))]
+    expect(lineProgress(state({ typical, waiting }), 240)).toBe('0 of 324 done, about 9 hours left')
+    // Writing a 10-call update with one 4-call update waiting: half of 130 s, then 97 s.
+    expect(lineProgress(state({ typical, writing: update('W', 10), waiting: [update('A', 4)] }), 240)).toBe('0 of 2 done, about 3 min left')
+    // An update saved without its calls is timed as the numbers only; a full one as a report.
+    expect(lineProgress(state({ waiting: [update('A', null), item('B')] }), 240)).toBe('0 of 2 done, about 5 min left')
+  })
+
+  it('says when slots open again when none of the full reports can be official', () => {
+    const now = new Date(2026, 10, 28, 12, 0)
+    const rated = [item('A', { official: false }), item('B', { official: false })]
+    expect(officialNote(rated, { day: '2026-12-08', count: 20 }, now)).toBe('None will be a new official prediction: A and B were rated in the last 30 days; the next 20 open Dec 8.')
+    expect(officialNote(rated.slice(0, 1), { day: '2026-12-07', count: 1 }, now)).toBe('None will be a new official prediction: A was rated in the last 30 days; the next one opens Dec 7.')
+    expect(officialNote(rated)).toBe('None will be a new official prediction: A and B were rated in the last 30 days.')
+    // With some official, the note is as before.
+    expect(officialNote([item('X'), ...rated], { day: '2026-12-08', count: 20 }, now)).toBe('1 of these will be a new official prediction in your log. A and B were rated in the last 30 days, so they won’t be.')
   })
 
   it('counts long times in hours, then days', () => {
@@ -146,12 +170,14 @@ describe('the plan card’s summary', () => {
   // 4 rewrite Risks after a new 10-Q (3 calls and 2 for the new filing), and 3 are the numbers
   // only, the three official ones. 12 full reports, for companies whose last run was rated but
   // didn't finish, so none is official. 176 up to date. Calls: 305 × 4 + 4 × 5 + 12 × 30 =
-  // 1,600. Liam's typical report here takes 600 s for 30 calls, 20 s a call: 1,600 × 20 s =
-  // 32,000 s, about 9 hours. 20 companies' 30 days end on Dec 8.
+  // 1,600. Liam's typical report takes 240 s for 30 calls, 75 s of it in the steps without AI,
+  // so 5.5 s an AI call. Each update runs those 75 s, then its calls: 312 × 75 + 1,240 × 5.5 =
+  // 30,220 s, and the full reports 12 × 240 = 2,880 s; 33,100 s in all, about 9 hours. 20
+  // companies' 30 days end on Dec 8.
   const PLAN_312_12_176: LinePlan = {
     items: [...range(305, 'N').map((t) => update(t, 4)), ...range(4, 'Q').map((t) => update(t, 5)), ...range(3, 'S').map((t) => update(t, 0, true)), ...range(12, 'F').map((t) => full(t))],
     skipped: range(176, 'U').map(upToDate),
-    line: state({ typical: { seconds: 600, ai_calls: 30, runs: 20 } }),
+    line: state({ typical: { seconds: 240, ai_calls: 30, runs: 20, code_seconds: 75 } }),
     next_slots: [
       { day: '2026-12-08', count: 20 },
       { day: '2026-12-09', count: 94 }
@@ -159,25 +185,25 @@ describe('the plan card’s summary', () => {
   }
 
   it('counts each kind and says when slots open', () => {
-    expect(planSummary(PLAN_312_12_176, 600, 30, NOW)).toBe('312 updates, 12 full reports, 176 up to date. About 1,600 AI calls, about 9 hours. 3 will be official predictions; the next 20 open Dec 8.')
+    expect(planSummary(PLAN_312_12_176, 240, 30, NOW)).toBe('312 updates, 12 full reports, 176 up to date. About 1,600 AI calls, about 9 hours. 3 will be official predictions; the next 20 open Dec 8.')
   })
 
-  it('times an update by its calls, at 4 s a call until a typical report is known', () => {
-    // 2 × 9 calls at 4 s, and one full report of 35 calls at the usual 250 s: 72 s + 250 s.
+  it('times an update by its steps without AI and its calls, 60 s and 4 s a call until a typical report is known', () => {
+    // 2 × (60 s + 9 calls at 4 s), and one full report of 35 calls at the usual 250 s: 192 s + 250 s.
     const plan: LinePlan = { items: [update('A', 9, true), update('B', 9, true), full('C', true)], skipped: [], line: state(), next_slots: [] }
-    expect(planSummary(plan, 250, 35, NOW)).toBe('2 updates, 1 full report. About 53 AI calls, about 5 min. 3 will be official predictions.')
+    expect(planSummary(plan, 250, 35, NOW)).toBe('2 updates, 1 full report. About 53 AI calls, about 7 min. 3 will be official predictions.')
   })
 
   it('says one in the singular, and how many SEC didn’t answer for', () => {
     const plan: LinePlan = { items: [update('A', 7, true)], skipped: [unchecked('B')], line: state(), next_slots: [{ day: '2026-12-07', count: 1 }] }
-    expect(planSummary(plan, 250, 35, NOW)).toBe('1 update. About 7 AI calls, about 30 s. 1 will be an official prediction; the next one opens Dec 7. 1 couldn’t be checked: SEC’s filing list didn’t answer.')
+    expect(planSummary(plan, 250, 35, NOW)).toBe('1 update. About 7 AI calls, about a minute. 1 will be an official prediction; the next one opens Dec 7. 1 couldn’t be checked: SEC’s filing list didn’t answer.')
     const two: LinePlan = { ...plan, skipped: [unchecked('B'), unchecked('C')] }
     expect(planSummary(two, 250, 35, NOW)).toMatch(/ 2 couldn’t be checked: SEC’s filing list didn’t answer\.$/)
   })
 
   it('says when slots open again when none can be official', () => {
     const plan: LinePlan = { items: [update('A', 4)], skipped: [upToDate('B'), upToDate('C')], line: state(), next_slots: [{ day: '2026-12-08', count: 20 }] }
-    expect(planSummary(plan, 250, 35, NOW)).toBe('1 update, 2 up to date. About 4 AI calls, about 15 s. None will be official predictions; the next 20 open Dec 8.')
+    expect(planSummary(plan, 250, 35, NOW)).toBe('1 update, 2 up to date. About 4 AI calls, about a minute. None will be official predictions; the next 20 open Dec 8.')
   })
 
   it('says the numbers only take no AI calls', () => {
@@ -199,10 +225,22 @@ describe('the plan card’s summary', () => {
     expect(checkingText({ done: 1200, total: 1500 })).toBe('Checking 1,200 of 1,500 companies…')
   })
 
-  it('takes a call’s seconds from Liam’s typical report, or 4 s', () => {
-    expect(secondsPerCall(state({ typical: { seconds: 600, ai_calls: 30, runs: 20 } }))).toBe(20)
-    expect(secondsPerCall(state())).toBe(SECONDS_PER_CALL)
-    expect(secondsPerCall(null)).toBe(4)
+  it('times an update by Liam’s typical report: its steps without AI, then its calls (R28)', () => {
+    const typical = { seconds: 240, ai_calls: 30, runs: 20, code_seconds: 75 }
+    // 75 s, then (240 − 75) / 30 = 5.5 s an AI call.
+    expect(updateSeconds(4, typical)).toBe(75 + 4 * 5.5)
+    // The numbers only still fetch the data and work out the numbers.
+    expect(updateSeconds(0, typical)).toBe(75)
+    // Without a typical report with its step times: 60 s and 4 s a call.
+    expect(updateSeconds(4, null)).toBe(UPDATE_CODE_SECONDS + 4 * SECONDS_PER_CALL)
+    expect(updateSeconds(4, undefined)).toBe(76)
+    expect(updateSeconds(4, { seconds: 240, ai_calls: 30, runs: 20 })).toBe(76)
+    expect(updateSeconds(4, { ...typical, code_seconds: null })).toBe(76)
+    // Nothing it can't use: no time, no calls, or steps without AI longer than the whole report.
+    expect(updateSeconds(4, { ...typical, seconds: 0 })).toBe(76)
+    expect(updateSeconds(4, { ...typical, ai_calls: 0 })).toBe(76)
+    expect(updateSeconds(4, { ...typical, code_seconds: 300 })).toBe(76)
+    expect(updateSeconds(4, { ...typical, code_seconds: -5 })).toBe(76)
   })
 })
 

@@ -5,8 +5,10 @@
 // its fix. Starting a company replaces the page with the run view (App.tsx). Several companies
 // separated by commas, new lines or spaces (tickers) are checked by the engine first, then written
 // one after another (the line, home/line.ts); so are the quick adds under the field (the whole
-// S&P 500, a sector, or the rest without a report). Ported from docs/designs/opening-and-setup.html (S.home, ddInner, since) in A.
-// Settle only.
+// S&P 500, a sector, the rest without a report, or every company with something out of date).
+// The plan card asks what becomes of companies that have a report: update what's out of date
+// (the default), write full reports, or leave them out. Ported from
+// docs/designs/opening-and-setup.html (S.home, ddInner, since) in A. Settle only.
 
 import '../home/home.css'
 
