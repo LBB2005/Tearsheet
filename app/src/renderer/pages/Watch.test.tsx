@@ -163,25 +163,44 @@ describe('lists', () => {
 })
 
 describe('queue, compare and alerts', () => {
-  test('Queue reports is off when everything is recent or already in the line', async () => {
+  test('Queue is on while a company can be queued, even with a recent report', async () => {
     const { user } = await openWatch_()
     await user.click(tabs().getByRole('button', { name: /Chips/ }))
-    // LULU is in the line already and MU's report is from this week.
-    expect(screen.getByRole('button', { name: /^Queue( \d+)? reports?$/ })).toBeDisabled()
+    // MU's report is from this week; it can still be queued as an update.
+    expect(screen.getByRole('button', { name: 'Queue 1' })).toBeEnabled()
+  })
+
+  test('Queue is off only when every company is already in the line', async () => {
+    const page = (await bridge.getWatchlist()).result!
+    bridge.getWatchlist.mockResolvedValue({ ok: true, result: { ...page, rows: page.rows.map((r) => ({ ...r, queued: 'waiting' as const })) } })
+    await openWatch_()
+    expect(screen.getByRole('button', { name: 'Queue' })).toBeDisabled()
+  })
+
+  test('with nothing out of date, Queue says why in the confirm area, not a toast', async () => {
+    const line = (await bridge.getLine()).result!
+    const skipped = [{ query: 'AMD', reason: 'AMD is up to date.', kind: 'up_to_date' as const }]
+    bridge.planLine.mockResolvedValue({ ok: true, result: { items: [], skipped, line, next_slots: [{ day: '2026-12-09', count: 1 }] } })
+    const { user } = await openWatch_()
+    await user.click(screen.getByRole('button', { name: /^Queue \d+$/ }))
+    expect(await screen.findByText(/are up to date\. The next official slot opens Dec 9\./)).toBeInTheDocument()
+    expect(bridge.planLine).toHaveBeenCalledWith(expect.any(Array), { existing: 'update' })
+    expect(screen.queryByRole('button', { name: 'Add to the line' })).toBeNull()
+    expect(bridge.addToLine).not.toHaveBeenCalled()
   })
 
   test('Queue reports asks the line first, then adds on Yes', async () => {
     const page = (await bridge.getWatchlist()).result!
     bridge.getWatchlist.mockResolvedValue({ ok: true, result: { ...page, rows: page.rows.map((r) => (r.ticker === 'AMD' ? { ...r, slot_open: true } : r)) } })
     const line = (await bridge.getLine()).result!
-    bridge.planLine.mockResolvedValue({ ok: true, result: { items: [{ ticker: 'AMD', name: 'Advanced Micro Devices', official: true }], skipped: [], line } })
+    bridge.planLine.mockResolvedValue({ ok: true, result: { items: [{ ticker: 'AMD', name: 'Advanced Micro Devices', official: true, kind: 'update', calls: 8 }], skipped: [], line } })
     const { user } = await openWatch_()
-    await user.click(screen.getByRole('button', { name: 'Queue 1 report' }))
-    expect(await screen.findByText('1 report, 1 as official prediction.')).toBeInTheDocument()
-    expect(bridge.planLine).toHaveBeenCalledWith(['AMD'], { existing: 'update' })
+    await user.click(screen.getByRole('button', { name: /^Queue \d+$/ }))
+    expect(await screen.findByText(/^1 update\./)).toBeInTheDocument()
+    expect(bridge.planLine).toHaveBeenCalledWith(['AMD', 'MU'], { existing: 'update' })
     expect(bridge.addToLine).not.toHaveBeenCalled()
     await user.click(await screen.findByRole('button', { name: 'Add to the line' }))
-    expect(bridge.addToLine).toHaveBeenCalledWith(['AMD'])
+    expect(bridge.addToLine).toHaveBeenCalledWith(['AMD'], { existing: 'update' })
   })
 
   test('two ticked compare on one chart; Back returns to the company', async () => {
@@ -315,11 +334,11 @@ describe('the rest of the page', () => {
     const { user } = await openWatch_()
     await user.click(within(screen.getByRole('region', { name: 'Needs a look' })).getByRole('button', { name: /^MU/ }))
     await waitFor(() => expect(detail()).toHaveTextContent('Micron Technology'))
-    await user.click(within(detail()).getByRole('button', { name: 'Queue a new report' }))
-    expect(await screen.findByText(/MU: a report, not an official prediction/)).toBeInTheDocument()
-    expect(bridge.planLine).toHaveBeenCalledWith(['MU'], { existing: 'full' })
+    await user.click(within(detail()).getByRole('button', { name: 'Queue an update' }))
+    expect(await screen.findByText(/^1 (update|full report)\./)).toBeInTheDocument()
+    expect(bridge.planLine).toHaveBeenCalledWith(['MU'], { existing: 'update' })
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByText(/MU: a report/)).toBeNull()
+    expect(screen.queryByText(/^1 (update|full report)\./)).toBeNull()
   })
 })
 

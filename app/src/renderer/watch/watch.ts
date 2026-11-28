@@ -3,9 +3,10 @@
 // CSV. Every number comes from the engine (get_watchlist, engine watchlist.py); this only picks,
 // orders and formats.
 
-import type { WatchList, WatchPage, WatchReason, WatchRow } from '../../shared/protocol'
-import { dayText } from '../nav'
+import type { LinePlan, WatchList, WatchPage, WatchReason, WatchRow } from '../../shared/protocol'
 import { dayOf } from '../dig/dig'
+import { skipGroups } from '../home/line'
+import { dayText, shortDate } from '../nav'
 
 // An engine sentence with its dates as the app writes them: "the 7 Nov 2026 report" reads "the
 // Nov 7 report" (nav.ts dayText), so the strip and the panel match the rest of the window.
@@ -118,9 +119,30 @@ export function takeChip(r: WatchRow, now: Date = new Date()): string | null {
   return r.take_at ? dayOf(r.take_at, now) : null
 }
 
+// The rows "Queue" would plan: every company not already in the line, once each. One with a
+// report is updated (or left up to date); one without gets a full report. The engine decides at
+// the end (plan_line), so the button is greyed only when every row is in the line.
 export function toQueue(rows: WatchRow[]): WatchRow[] {
   const seen = new Set<number>()
-  return rows.filter((r) => !seen.has(r.cik) && (seen.add(r.cik), r.queued === null && (!r.levels || r.slot_open)))
+  return rows.filter((r) => !seen.has(r.cik) && (seen.add(r.cik), r.queued === null))
+}
+
+// What the confirm area says when the plan has nothing to write, with the reason: "All 11 are up
+// to date. The next official slot opens Dec 9." A single company is named when the plan says
+// which ("AAPL is up to date."; the ticker is the clearer subject beside the buttons). When some
+// weren't up to date (couldn't be checked, already in the line…), each kind is said by the plan
+// card's wording instead of claiming everything is up to date.
+export function nothingToQueue(plan: LinePlan, n: number, now: Date = new Date()): string {
+  const next = plan.next_slots?.[0]
+  const slot = next ? ` The next official slot opens ${shortDate(next.day, now)}.` : ''
+  const skips = plan.skipped
+  if (skips.length === 0) return 'Nothing to queue.'
+  if (skips.every((s) => s.kind === 'up_to_date')) {
+    if (n === 1) return `${skips[0].query || 'It'}${skips[0].query ? ' is' : '’s'} up to date.${slot}`
+    return `All ${n} are up to date.${slot}`
+  }
+  const said = skipGroups(skips).map((g) => `${g.head}.`)
+  return `${said.join(' ')}${skips.some((s) => s.kind === 'up_to_date') ? slot : ''}`
 }
 
 export interface BarSpot {

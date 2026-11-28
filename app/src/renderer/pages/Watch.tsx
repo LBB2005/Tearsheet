@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import type { CallResult } from '../../preload/api'
 import type { FactorItem, LineState, PredictionPrices, WatchEvent, WatchItemBack, WatchList, WatchPage, WatchRow } from '../../shared/protocol'
 import { ADVICE_SHORT } from '../../shared/wording'
+import { callsPerReportOf, perReportOf, planSummary } from '../home/line'
 import { CompareChart } from '../log/CompareChart'
 import { compareSeries, sinceFor, type CompareRange, type CompareSeries } from '../log/compare'
 import { signedPct } from '../log/screen'
@@ -44,6 +45,7 @@ import {
   toTake,
   savePick,
   SMART,
+  nothingToQueue,
   toQueue,
   topReason,
   watchCsv,
@@ -111,7 +113,7 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
   const [busy, setBusy] = useState(false)
   const [lists, setListsOpen] = useState(false)
   const [newFor, setNewFor] = useState(false)
-  const [queueAsk, setQueueAsk] = useState<{ tickers: string[]; text: string } | null>(null)
+  const [queueAsk, setQueueAsk] = useState<{ tickers: string[]; text: string; existing: 'update' | 'full' } | null>(null)
   const [takeAsk, setTakeAsk] = useState<{ ciks: number[]; text: string } | null>(null)
   const [takeLine, setTakeLine] = useState<LineState | null>(null)
   const subtitle = useRef(onSubtitle)
@@ -331,20 +333,19 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
   // Queue reports: ask the line first (it changes nothing), then add on Yes.
   const askQueue = async () => {
     const tickers = toQueue(rows).map((r) => r.ticker)
-    if (!tickers.length) return onNotify('Nothing to queue', 'Every company here has a report from the last 30 days or is already in the line.')
+    if (!tickers.length) return
     const plan = answerOf(await window.tearsheet.planLine(tickers, { existing: 'update' }))
     if (!plan) return onNotify('The report line didn’t answer', undefined, 'stop')
-    const n = plan.items.length
-    const official = plan.items.filter((i) => i.official).length
-    if (!n) return onNotify('Nothing to queue', plan.skipped.map((s) => s.reason).join(' ') || undefined)
+    // Nothing to write: say why where the question would have been (nothingToQueue), not a toast.
     setQueueAsk({
       tickers: plan.items.map((i) => i.ticker),
-      text: `${n} ${n === 1 ? 'report' : 'reports'}, ${official} as official ${official === 1 ? 'prediction' : 'predictions'}${plan.skipped.length ? `; ${plan.skipped.length} left out` : ''}.`
+      text: plan.items.length ? planSummary(plan, perReportOf(plan.line), callsPerReportOf(plan.line)) : nothingToQueue(plan, tickers.length),
+      existing: 'update'
     })
   }
   const queue = async () => {
     if (!queueAsk) return
-    const r = await window.tearsheet.addToLine(queueAsk.tickers)
+    const r = await window.tearsheet.addToLine(queueAsk.tickers, { existing: queueAsk.existing })
     setQueueAsk(null)
     if (!r.ok) return onNotify('Couldn’t add to the report line', why(r), 'stop')
     onNotify(`Added ${queueAsk.tickers.length} to the report line`, 'They’re written one after another; the sidebar shows progress.')
@@ -597,11 +598,13 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
         {queueAsk ? (
           <span className="confirm">
             <span>{queueAsk.text}</span>
-            <button className="btn2 sm primary2" onClick={() => void queue()}>
-              Add to the line
-            </button>
+            {queueAsk.tickers.length > 0 && (
+              <button className="btn2 sm primary2" onClick={() => void queue()}>
+                Add to the line
+              </button>
+            )}
             <button className="btn2 sm quiet" onClick={() => setQueueAsk(null)}>
-              Cancel
+              {queueAsk.tickers.length > 0 ? 'Cancel' : 'OK'}
             </button>
           </span>
         ) : takeAsk ? (
@@ -615,9 +618,8 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
             </button>
           </span>
         ) : (
-          <button className="btn2 sm" disabled={queueN === 0} onClick={() => void askQueue()} title="Companies with no report, or whose next report would be an official prediction">
-            Queue {queueN ? `${queueN} ` : ''}
-            {queueN === 1 ? 'report' : 'reports'}
+          <button className="btn2 sm" disabled={queueN === 0} onClick={() => void askQueue()} title="Every company not in the line: an update when it has a report and something is out of date, a full report when it has none">
+            Queue{queueN ? ` ${queueN}` : ''}
           </button>
         )}
         {!queueAsk && !takeAsk && (
@@ -690,11 +692,14 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
               onDig={() => onDig({ cik: row.cik, ticker: row.ticker })}
               onQueue={() => {
                 setQueueAsk(null)
-                // A new report, written in full even when it has one (Queue a new report).
-                void window.tearsheet.planLine([row.ticker], { existing: 'full' }).then((p) => {
+                // A company with a report is queued as an update; one without gets a full report.
+                const existing = row.levels ? 'update' : 'full'
+                void window.tearsheet.planLine([row.ticker], { existing }).then((p) => {
                   const plan = answerOf(p)
-                  if (plan?.items.length)
-                    setQueueAsk({ tickers: [row.ticker], text: `${row.ticker}: ${plan.items[0].official ? 'an official prediction' : 'a report, not an official prediction (one was made in the last 30 days)'}.` })
+                  if (plan?.items.length) {
+                    const text = row.levels ? planSummary(plan, perReportOf(plan.line), callsPerReportOf(plan.line)) : `${row.ticker}: ${plan.items[0].official ? 'an official prediction' : 'a report, not an official prediction (one was made in the last 30 days)'}.`
+                    setQueueAsk({ tickers: [row.ticker], text, existing })
+                  } else if (plan?.skipped.some((s) => s.kind === 'up_to_date')) setQueueAsk({ tickers: [], text: nothingToQueue(plan, 1), existing })
                   else onNotify('Can’t queue it', plan?.skipped.map((s) => s.reason).join(' '), 'stop')
                 })
               }}
@@ -919,7 +924,7 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
             </dl>
             <p className="fine">
               <button className="link" onClick={onQueue} disabled={row.queued !== null}>
-                {row.slot_open ? 'Queue a new report (official)' : 'Queue a new report'}
+                {row.slot_open ? 'Queue an update (official)' : 'Queue an update'}
               </button>
             </p>
           </div>

@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest'
 
 import type { WatchPage, WatchRow } from '../../shared/protocol'
+import type { LinePlan } from '../../shared/protocol'
 import { WATCH_ROWS } from '../test/watch'
-import { readable, attention, averageSince, barSpot, flipOf, groups, liveKey, loadKey, loadPick, needsLook, rowsOf, saveKey, savePick, takeChip, toQueue, toTake, topReason, watchCsv, watchCsvName } from './watch'
+import { readable, attention, averageSince, barSpot, flipOf, groups, liveKey, loadKey, loadPick, needsLook, rowsOf, saveKey, savePick, nothingToQueue, takeChip, toQueue, toTake, topReason, watchCsv, watchCsvName } from './watch'
 
 const { AMD, MU, LULU, TSLA } = WATCH_ROWS
 const page = (rows: WatchRow[], lists: { id: number; name: string; ciks: number[] }[]): WatchPage => ({
@@ -83,9 +84,32 @@ describe('numbers', () => {
     expect(flipOf(TSLA)).toBeNull()
     expect(flipOf(LULU)).toBeNull()
   })
-  test('queue: no report yet, or a new report would be official; not one already in the line', () => {
-    expect(toQueue([AMD, LULU, { ...TSLA, slot_open: true }, { ...TSLA, slot_open: true }]).map((r) => r.ticker)).toEqual(['TSLA'])
+  test('every company not in the line can be queued, recent report or not', () => {
+    expect(toQueue([AMD, LULU, MU, TSLA, { ...TSLA, slot_open: true }]).map((r) => r.ticker)).toEqual(['AMD', 'MU', 'TSLA'])
     expect(toQueue([{ ...LULU, queued: null }]).map((r) => r.ticker)).toEqual(['LULU'])
+    expect(toQueue([LULU])).toEqual([])
+  })
+})
+
+describe('nothing to queue', () => {
+  const skip = (query: string, kind: string) => ({ query, reason: `${query} ${kind}`, kind })
+  const plan = (skipped: object[], next_slots?: { day: string; count: number }[]) => ({ items: [], skipped, line: {}, next_slots }) as unknown as LinePlan
+  const NOW = new Date('2026-11-28T12:00:00')
+  const eleven = Array.from({ length: 11 }, (_, i) => skip(`T${i}`, 'up_to_date'))
+  test('says every company is up to date, and when the next slot opens', () => {
+    expect(nothingToQueue(plan(eleven, [{ day: '2026-12-09', count: 3 }]), 11, NOW)).toBe('All 11 are up to date. The next official slot opens Dec 9.')
+  })
+  test('ends after "up to date." without a slot', () => {
+    expect(nothingToQueue(plan(eleven), 11, NOW)).toBe('All 11 are up to date.')
+  })
+  test('one company is named', () => {
+    expect(nothingToQueue(plan([skip('AAPL', 'up_to_date')], [{ day: '2026-12-09', count: 1 }]), 1, NOW)).toBe('AAPL is up to date. The next official slot opens Dec 9.')
+    expect(nothingToQueue(plan([], undefined), 1, NOW)).toBe('Nothing to queue.')
+  })
+  test('says what happened when not all were up to date', () => {
+    const text = nothingToQueue(plan([skip('A', 'up_to_date'), skip('B', 'unchecked'), skip('C', 'in_line')], [{ day: '2026-12-09', count: 1 }]), 3, NOW)
+    expect(text).toBe('1 company couldn’t be checked. 1 company is up to date. 1 company is already in the line. The next official slot opens Dec 9.')
+    expect(text).not.toMatch(/^All/)
   })
 })
 
