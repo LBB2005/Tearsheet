@@ -13,7 +13,7 @@ import '../home/home.css'
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 
 import type { CompanyRow, PredictionSummary, SearchHit, SettingsResult } from '../../shared/protocol'
-import { isList, pastedList, plural, splitQueries, type PlanAsk } from '../home/line'
+import { checkingText, isList, pastedList, plural, splitQueries, type Existing, type PlanAsk } from '../home/line'
 import { LinePlanCard, QuickAdd, useLinePlan } from '../home/LineParts'
 import { useFix } from '../home/fix'
 import { greeting, sinceLines, type SinceLine } from '../home/since'
@@ -47,8 +47,9 @@ export interface HomeProps {
   refresh: number
   // Starts a report; gives what went wrong, or null once it has started.
   onStart: (ticker: string) => Promise<string | null>
-  // Starts the line with the companies checked; gives what went wrong, or null once it has started.
-  onStartLine: (queries: string[]) => Promise<string | null>
+  // Starts the line with the companies checked, and what becomes of those with a report; gives
+  // what went wrong, or null once it has started.
+  onStartLine: (queries: string[], existing: Existing) => Promise<string | null>
   // A note at the top, before the problems: reports waiting in a paused line, or waiting for the
   // safety check.
   notice?: ReactNode
@@ -144,10 +145,10 @@ export function Home({ companies, tool, fieldRef, buttonOn, refresh, onStart, on
     linePlan.clear()
   }
 
-  const beginLine = async (queries: string[]) => {
+  const beginLine = async (queries: string[], existing: Existing) => {
     if (starting) return
     setStarting('line')
-    const problem = await onStartLine(queries)
+    const problem = await onStartLine(queries, existing)
     // Once the line's first report starts, the run view takes this page's place; behind a paused
     // line, the companies just join it, and the box at the top says so.
     setStarting(null)
@@ -298,7 +299,7 @@ export function Home({ companies, tool, fieldRef, buttonOn, refresh, onStart, on
       </div>
       {listed && !plan && !why && listed.length > 0 && (
         <p className="fine listhint mv" style={at(0)}>
-          {checking ? 'Checking…' : `Return checks ${listed.length === 1 ? 'this company' : `these ${plural(listed.length, 'company', 'companies')}`}, then writes the reports one after another.`}
+          {checking ? checkingText(linePlan.progress) : `Return checks ${listed.length === 1 ? 'this company' : `these ${plural(listed.length, 'company', 'companies')}`}, then writes the reports one after another.`}
         </p>
       )}
       {companies !== null && !first && !plan && !listed && q === '' && (
@@ -310,14 +311,23 @@ export function Home({ companies, tool, fieldRef, buttonOn, refresh, onStart, on
           }}
         />
       )}
-      {checking && !listed && <p className="fine listhint mv">Checking…</p>}
+      {checking && !listed && !plan && <p className="fine listhint mv">{checkingText(linePlan.progress)}</p>}
       {plan && (
         <LinePlanCard
           plan={plan}
           starting={starting === 'line'}
-          skipRecent={linePlan.skipRecent}
-          onSkipRecent={linePlan.changeSkip}
-          onStart={() => void beginLine(plan.items.map((item) => item.ticker))}
+          existing={linePlan.existing}
+          onExisting={
+            linePlan.canChoose
+              ? (choice) => {
+                  setWhy(null)
+                  void linePlan.changeExisting(choice).then((problem) => problem && setWhy(problem))
+                }
+              : undefined
+          }
+          checking={checking}
+          progress={linePlan.progress}
+          onStart={() => void beginLine(plan.items.map((item) => item.ticker), linePlan.existing)}
           onCancel={() => {
             linePlan.clear()
             fieldRef.current?.focus()

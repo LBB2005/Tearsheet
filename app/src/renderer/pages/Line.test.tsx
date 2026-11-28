@@ -3,9 +3,11 @@
 // view following each report with Up next under it, the Done list at the end, pausing on a usage
 // limit, Cancel all, adding a company while a report runs, and a line left from last time.
 
-import { screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, test } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, test, vi } from 'vitest'
 
+import { LineAdder, LineStrip } from '../home/LineParts'
 import { renderApp, win } from '../test/app'
 import { bridge, emit, fail, line, lineItem, menu, ok } from '../test/bridge'
 
@@ -25,9 +27,9 @@ async function startLine() {
   expect(screen.getByText('Return checks these 3 companies, then writes the reports one after another.')).toBeInTheDocument()
   expect(bridge.searchCompanies).not.toHaveBeenCalledWith(expect.stringContaining(','), expect.anything())
   await app.user.keyboard('{Enter}')
-  expect(bridge.planLine).toHaveBeenCalledWith(['nvda', 'msft', 'zz'], expect.objectContaining({ skipRecent: true }))
+  expect(bridge.planLine).toHaveBeenCalledWith(['nvda', 'msft', 'zz'], expect.objectContaining({ existing: 'update' }))
   await app.user.click(await card().findByRole('button', { name: 'Start 2 reports' }))
-  expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA', 'MSFT'])
+  expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA', 'MSFT'], { existing: 'update' })
   emit('line_changed', line({ writing: lineItem('NVDA'), waiting: [MSFT()] }))
   // Step 1's notes come before the engine says which run it is.
   emit('progress', { run_id: 'run-l1', step_name: 'resolve', state: 'started' })
@@ -47,7 +49,7 @@ describe('several companies at once', () => {
     const left = within(card().getByRole('group', { name: 'Left out' }))
     expect(left.getByText('1 company wasn’t found')).toBeInTheDocument()
     expect(left.getByText(/No S&P 500 company matches 'zz'/)).toBeInTheDocument()
-    expect(card().getByRole('checkbox', { name: 'Skip companies with a report from the last 30 days' })).toBeChecked()
+    expect(card().getByRole('radio', { name: 'Update what’s out of date' })).toBeChecked()
     await user.click(card().getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('group', { name: 'Several reports' })).toBeNull()
     expect(bridge.addToLine).not.toHaveBeenCalled()
@@ -80,6 +82,45 @@ describe('several companies at once', () => {
     expect(card().getByText('Write the NVDA report?')).toBeInTheDocument()
     expect(card().getByText('It will be a new official prediction in your log.')).toBeInTheDocument()
     expect(card().getByRole('button', { name: 'Start the report' })).toBeInTheDocument()
+  })
+})
+
+describe('updates in the line', () => {
+  const handlers = { onRemove: vi.fn(), onAdd: vi.fn(), onCancelAll: vi.fn(), onCarryOn: vi.fn(), onOpen: vi.fn() }
+
+  test('an update says so after its ticker, waiting and done', () => {
+    const waiting = line({ writing: NVDA(), waiting: [MSFT({ kind: 'update', sections: null, calls: 4 }), lineItem('JPM', { kind: 'full' })] })
+    const view = render(<LineStrip line={waiting} runId="run-l1" perReport={240} {...handlers} />)
+    const chips = within(within(screen.getByRole('region', { name: 'Up next' })).getByRole('list', { name: 'Waiting' }))
+    const chip = (ticker: string) => chips.getByText(ticker).closest('li') as HTMLElement
+    expect(within(chip('MSFT')).getByText('update')).toBeInTheDocument()
+    expect(within(chip('JPM')).queryByText('update')).toBeNull()
+
+    const finished = line({ finished: [NVDA({ outcome: 'ready', report_id: 'r-aapl-2' }), MSFT({ run_id: 'run-l2', kind: 'update', outcome: 'ready', report_id: 'r-msft-1' })] })
+    view.rerender(<LineStrip line={finished} runId="run-l2" perReport={240} {...handlers} />)
+    const done = within(within(screen.getByRole('region', { name: 'This line' })).getByRole('list', { name: 'How each went' }))
+    const row = (ticker: string) => done.getByText(ticker).closest('li') as HTMLElement
+    expect(row('MSFT')).toHaveTextContent(/^MSFT\s*update\s*Ready/)
+    expect(within(row('NVDA')).queryByText('update')).toBeNull()
+  })
+
+  test('under the strip, the choice asks again, says why a check failed, and Start sends it', async () => {
+    const user = userEvent.setup()
+    const onAdd = vi.fn(async () => null)
+    render(<LineAdder perReport={240} onAdd={onAdd} />)
+    await user.click(await screen.findByRole('button', { name: /All S&P 500/ }))
+    expect(bridge.planLine).toHaveBeenLastCalledWith([], { group: 'all', sector: undefined, existing: 'update' })
+    bridge.planLine.mockResolvedValueOnce(fail('SEC isn’t answering right now.'))
+    await user.click(await card().findByRole('radio', { name: 'Leave out' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('SEC isn’t answering right now.')
+    await user.click(await screen.findByRole('button', { name: /All S&P 500/ }))
+    expect(bridge.planLine).toHaveBeenLastCalledWith([], { group: 'all', sector: undefined, existing: 'leave' })
+    expect(screen.queryByRole('alert')).toBeNull()
+    await user.click(await card().findByRole('radio', { name: 'Write full reports' }))
+    expect(bridge.planLine).toHaveBeenLastCalledWith([], { group: 'all', sector: undefined, existing: 'full' })
+    await waitFor(() => expect(card().getByRole('radio', { name: 'Write full reports' })).toBeChecked())
+    await user.click(card().getByRole('button', { name: /^Start/ }))
+    expect(onAdd).toHaveBeenCalledWith(expect.any(Array), 'full')
   })
 })
 

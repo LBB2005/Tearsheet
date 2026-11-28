@@ -76,17 +76,16 @@ contextBridge.exposeInMainWorld('tearsheet', {
   showReports: (reportIds: string[]) => call('showReports', { report_ids: reportIds }),
   eraseReports: (reportIds: string[]) => call('eraseReports', { report_ids: reportIds }),
   pinCompany: (cik: number, pinned: boolean) => call('pinCompany', { cik, pinned }),
-  planLine: (queries: string[], opts: { group?: string; sector?: string; skipRecent?: boolean; existing?: 'full' | 'update'; sections?: SectionName[] } = {}) =>
+  planLine: (queries: string[], opts: { group?: string; sector?: string; existing?: 'full' | 'update' | 'leave'; sections?: SectionName[] } = {}) =>
     call('planLine', {
       queries,
       ...(opts.group ? { group: opts.group } : {}),
       ...(opts.sector ? { sector: opts.sector } : {}),
-      ...(opts.skipRecent ? { skip_recent: true } : {}),
       ...(opts.existing ? { existing: opts.existing } : {}),
       // An empty list is sent: it means the numbers only.
       ...(Array.isArray(opts.sections) ? { sections: opts.sections } : {})
     }),
-  addToLine: (queries: string[], opts: { existing?: 'full' | 'update'; sections?: SectionName[] } = {}) =>
+  addToLine: (queries: string[], opts: { existing?: 'full' | 'update' | 'leave'; sections?: SectionName[] } = {}) =>
     call('addToLine', { queries, ...(opts.existing ? { existing: opts.existing } : {}), ...(Array.isArray(opts.sections) ? { sections: opts.sections } : {}) }),
   getLine: () => call('getLine', {}),
   removeFromLine: (ticker: string) => call('removeFromLine', { ticker }),

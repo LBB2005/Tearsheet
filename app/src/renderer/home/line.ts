@@ -7,7 +7,8 @@
 // and so does a wait for the plan's 5-hour window past 80%; past 80% of the week, the line asks.
 
 import { about, USUAL } from '../../shared/pace'
-import type { LineItem, LinePause, LineSkip, LineState } from '../../shared/protocol'
+import type { LineItem, LinePause, LinePlan, LineSkip, LineState, PlanProgress } from '../../shared/protocol'
+import { shortDate } from '../nav'
 
 // The problems that pause the line, because every report after would meet them too (batch.py's
 // PAUSE_CODES). Any other problem stops just that company's report, and the line moves on.
@@ -47,13 +48,24 @@ export function safetyPauseText(code: string, message: string, checkReason?: str
 export const waitsForCheck = (line: LineState | null, checking: boolean): boolean =>
   checking && line !== null && line.writing === null && line.waiting.length > 0 && (line.paused === null || SAFETY_PAUSES.has(line.paused.code))
 
-// What a plan is asked for: companies typed, a quick add (the whole S&P 500, one sector, or the
-// rest without a finished report), or both.
+// What a plan is asked for: companies typed, a quick add (the whole S&P 500, one sector, the
+// rest without a finished report, or every company with something out of date), or both.
 export interface PlanAsk {
   queries?: string[]
-  group?: 'all' | 'sector' | 'rest'
+  group?: 'all' | 'sector' | 'rest' | 'out_of_date'
   sector?: string
 }
+
+// What the line does with a company that already has a report (the engine's `existing`): an
+// updated version that rewrites what is out of date (the default), a full report, or nothing.
+export type Existing = 'update' | 'full' | 'leave'
+export const EXISTING_CHOICES: [Existing, string][] = [
+  ['update', 'Update what’s out of date'],
+  ['full', 'Write full reports'],
+  ['leave', 'Leave out']
+]
+// The Out of date quick add only ever updates (the engine's plan makes every one an update).
+export const asksFor = (ask: PlanAsk, existing: Existing): Existing => (ask.group === 'out_of_date' ? 'update' : existing)
 
 const SEPARATORS = /[,;\n\r\t]/
 // A word that looks like a ticker as typed: capitals, maybe a class dot (BRK.B).
@@ -116,6 +128,11 @@ export const perReportOf = (line: LineState | null, fallback: number = usualRepo
 export const CALLS_PER_REPORT = 35
 export const callsPerReportOf = (line: LineState | null) => (line?.typical?.ai_calls && line.typical.ai_calls > 0 ? line.typical.ai_calls : CALLS_PER_REPORT)
 
+// The seconds an AI call takes, as the engine times an update (batch.update_estimate): the line's
+// typical report over its calls, or 4 s a call (SECONDS_PER_CALL) before one is known.
+export const SECONDS_PER_CALL = 4
+export const secondsPerCall = (line: LineState | null) => (line?.typical && line.typical.ai_calls > 0 ? line.typical.seconds / line.typical.ai_calls : SECONDS_PER_CALL)
+
 // "37 of 212 done, about 12 hours left": the line's progress, the report being written counted
 // as half done.
 export function lineProgress(line: LineState, perReport: number): string {
@@ -149,13 +166,19 @@ export function someNames(names: string[], show: number = 6): string {
 // a heading and the companies, for the plan card.
 const SKIP_HEAD: Record<LineSkip['kind'], [string, string]> = {
   unknown: ['wasn’t found', 'weren’t found'],
+  // SEC's filing list didn't answer for it, so the plan couldn't say what is out of date.
+  unchecked: ['couldn’t be checked', 'couldn’t be checked'],
   recent: ['has a report from the last 30 days', 'have a report from the last 30 days'],
+  // Leave out: any company with a finished report.
+  has_report: ['has a report', 'have a report'],
+  // An update with nothing out of date and no official slot open.
+  up_to_date: ['is up to date', 'are up to date'],
   in_line: ['is already in the line', 'are already in the line'],
   twice: ['was listed twice', 'were listed twice'],
   // The take line's (Write takes on the Watchlist): no report to write a take from.
   no_report: ['has no report yet', 'have no report yet']
 }
-const SKIP_ORDER: LineSkip['kind'][] = ['unknown', 'no_report', 'recent', 'in_line', 'twice']
+const SKIP_ORDER: LineSkip['kind'][] = ['unknown', 'unchecked', 'no_report', 'recent', 'has_report', 'up_to_date', 'in_line', 'twice']
 
 export interface SkipGroup {
   kind: LineSkip['kind']
@@ -221,6 +244,59 @@ export function aboutLong(seconds: number): string {
 }
 
 export const usualReport = (times: Record<string, number> = USUAL) => Object.values(times).reduce((sum, s) => sum + s, 0)
+
+const count = (n: number) => n.toLocaleString('en-US')
+
+// Whether the line will write an updated version of the company (it has a finished report).
+export const isUpdate = (item: LineItem) => item.kind === 'update'
+
+// Whether a plan is about companies with a report being updated: updates in it, or companies
+// its SEC check found up to date or couldn't check. Its card counts each kind (planSummary).
+export const plansUpdates = (plan: LinePlan) => plan.items.some(isUpdate) || plan.skipped.some((s) => s.kind === 'up_to_date' || s.kind === 'unchecked')
+
+// The plan card's counts, cost and official predictions, for a plan with updates (spec §5): "312
+// updates, 12 full reports, 176 up to date. About 1,600 AI calls, about 9 hours. 3 will be
+// official predictions; the next 20 open Dec 8." A full report takes `perReport` seconds and
+// `callsPerReport` calls; an update the calls the engine's check found for what is out of date
+// now (0 for the numbers only), timed by the call (secondsPerCall), as the engine estimates it.
+// A slot's day is the day a company's 30 days end, so it opens during that day. Companies SEC's
+// filing list didn't answer for are counted at the end.
+export function planSummary(plan: LinePlan, perReport: number, callsPerReport: number, now: Date = new Date()): string {
+  const updates = plan.items.filter(isUpdate)
+  const full = plan.items.length - updates.length
+  const upToDate = plan.skipped.filter((s) => s.kind === 'up_to_date').length
+  const unchecked = plan.skipped.filter((s) => s.kind === 'unchecked').length
+  const out: string[] = []
+  const counts = [
+    updates.length > 0 ? `${count(updates.length)} ${updates.length === 1 ? 'update' : 'updates'}` : '',
+    full > 0 ? `${count(full)} ${full === 1 ? 'full report' : 'full reports'}` : '',
+    upToDate > 0 ? `${count(upToDate)} up to date` : ''
+  ].filter(Boolean)
+  if (counts.length > 0) out.push(`${counts.join(', ')}.`)
+  const updateCalls = updates.reduce((sum, item) => sum + (item.calls ?? 0), 0)
+  const calls = updateCalls + full * callsPerReport
+  const seconds = updateCalls * secondsPerCall(plan.line) + full * perReport
+  if (plan.items.length > 0) out.push(calls > 0 ? `About ${count(calls)} AI ${calls === 1 ? 'call' : 'calls'}, ${aboutLong(seconds)}.` : 'No AI calls.')
+  const next = plan.next_slots?.[0]
+  const day = next ? shortDate(next.day, now) : ''
+  if (plan.items.length > 0) {
+    const official = plan.items.filter((item) => item.official).length
+    const lead = official === 0 ? 'None will be official predictions' : official === 1 ? '1 will be an official prediction' : `${count(official)} will be official predictions`
+    const opens = next ? (next.count === 1 ? `; the next one opens ${day}` : `; the next ${count(next.count)} open ${day}`) : ''
+    out.push(`${lead}${opens}.`)
+  } else if (next) {
+    out.push(next.count === 1 ? `The next official slot opens ${day}.` : `The next ${count(next.count)} official slots open ${day}.`)
+  }
+  if (unchecked > 0) out.push(`${count(unchecked)} couldn’t be checked: SEC’s filing list didn’t answer.`)
+  return out.join(' ')
+}
+
+// While a plan checks SEC's filing list for each company with a report (plan_progress notes):
+// "Checking 120 of 500 companies…", or just "Checking…" until the first note.
+export function checkingText(progress: PlanProgress | null | undefined): string {
+  if (!progress || progress.total <= 0) return 'Checking…'
+  return `Checking ${count(progress.done)} of ${count(progress.total)} ${progress.total === 1 ? 'company' : 'companies'}…`
+}
 
 // What the line's companies will do to the prediction log, said before it starts. A company's
 // first rated report in 30 days is its official prediction, as for a single report.

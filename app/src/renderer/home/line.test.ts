@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { USUAL } from '../../shared/pace'
-import type { LineItem, LineState } from '../../shared/protocol'
+import type { LineItem, LinePlan, LineState } from '../../shared/protocol'
 import {
   aboutLong,
   callsPerReportOf,
+  checkingText,
   clockTime,
   doneCount,
   inLine,
@@ -21,8 +22,11 @@ import {
   outcomeText,
   pastedList,
   perReportOf,
+  planSummary,
   safetyPause,
   safetyPauseText,
+  SECONDS_PER_CALL,
+  secondsPerCall,
   skipGroups,
   someNames,
   splitQueries,
@@ -109,6 +113,96 @@ describe('a big line', () => {
       ['in_line', '1 company is already in the line', 1]
     ])
     expect(skipGroups([])).toEqual([])
+  })
+
+  it('groups the plan’s companies with a report: SEC not answering first, then left out, then up to date', () => {
+    const groups = skipGroups([
+      { query: 'T5', reason: 'T5 is up to date.', kind: 'up_to_date' },
+      { query: 'T6', reason: 'T6 is up to date.', kind: 'up_to_date' },
+      { query: 'T7', reason: 'T7 has a report from Nov 2.', kind: 'has_report' },
+      { query: 'T8', reason: "SEC's filing list didn't answer for T8, so it wasn't checked. Try again later.", kind: 'unchecked' },
+      { query: 'zz', reason: 'No match.', kind: 'unknown' }
+    ])
+    expect(groups.map((g) => [g.kind, g.head, g.skips.length])).toEqual([
+      ['unknown', '1 company wasn’t found', 1],
+      ['unchecked', '1 company couldn’t be checked', 1],
+      ['has_report', '1 company has a report', 1],
+      ['up_to_date', '2 companies are up to date', 2]
+    ])
+  })
+})
+
+describe('the plan card’s summary', () => {
+  const NOW = new Date(2026, 10, 28, 12, 0)
+  const range = (n: number, prefix: string) => Array.from({ length: n }, (_, i) => `${prefix}${i}`)
+  // An update entry as the engine plans it: whatever is out of date at its turn (sections null),
+  // with the calls that takes today. 0 calls: the numbers only (its official slot is open).
+  const update = (ticker: string, calls: number, official = false) => item(ticker, { kind: 'update', sections: null, statuses: [], calls, calls_max: calls, official })
+  const full = (ticker: string, official = false) => item(ticker, { kind: 'full', official })
+  const upToDate = (ticker: string) => ({ query: ticker, reason: `${ticker} is up to date.`, kind: 'up_to_date' as const })
+  const unchecked = (ticker: string) => ({ query: ticker, reason: `SEC's filing list didn't answer for ${ticker}, so it wasn't checked. Try again later.`, kind: 'unchecked' as const })
+
+  // The spec's example (§5). 312 updates: 305 rewrite News (3 calls and 1 for the link search),
+  // 4 rewrite Risks after a new 10-Q (3 calls and 2 for the new filing), and 3 are the numbers
+  // only, the three official ones. 12 full reports, for companies whose last run was rated but
+  // didn't finish, so none is official. 176 up to date. Calls: 305 × 4 + 4 × 5 + 12 × 30 =
+  // 1,600. Liam's typical report here takes 600 s for 30 calls, 20 s a call: 1,600 × 20 s =
+  // 32,000 s, about 9 hours. 20 companies' 30 days end on Dec 8.
+  const PLAN_312_12_176: LinePlan = {
+    items: [...range(305, 'N').map((t) => update(t, 4)), ...range(4, 'Q').map((t) => update(t, 5)), ...range(3, 'S').map((t) => update(t, 0, true)), ...range(12, 'F').map((t) => full(t))],
+    skipped: range(176, 'U').map(upToDate),
+    line: state({ typical: { seconds: 600, ai_calls: 30, runs: 20 } }),
+    next_slots: [
+      { day: '2026-12-08', count: 20 },
+      { day: '2026-12-09', count: 94 }
+    ]
+  }
+
+  it('counts each kind and says when slots open', () => {
+    expect(planSummary(PLAN_312_12_176, 600, 30, NOW)).toBe('312 updates, 12 full reports, 176 up to date. About 1,600 AI calls, about 9 hours. 3 will be official predictions; the next 20 open Dec 8.')
+  })
+
+  it('times an update by its calls, at 4 s a call until a typical report is known', () => {
+    // 2 × 9 calls at 4 s, and one full report of 35 calls at the usual 250 s: 72 s + 250 s.
+    const plan: LinePlan = { items: [update('A', 9, true), update('B', 9, true), full('C', true)], skipped: [], line: state(), next_slots: [] }
+    expect(planSummary(plan, 250, 35, NOW)).toBe('2 updates, 1 full report. About 53 AI calls, about 5 min. 3 will be official predictions.')
+  })
+
+  it('says one in the singular, and how many SEC didn’t answer for', () => {
+    const plan: LinePlan = { items: [update('A', 7, true)], skipped: [unchecked('B')], line: state(), next_slots: [{ day: '2026-12-07', count: 1 }] }
+    expect(planSummary(plan, 250, 35, NOW)).toBe('1 update. About 7 AI calls, about 30 s. 1 will be an official prediction; the next one opens Dec 7. 1 couldn’t be checked: SEC’s filing list didn’t answer.')
+    const two: LinePlan = { ...plan, skipped: [unchecked('B'), unchecked('C')] }
+    expect(planSummary(two, 250, 35, NOW)).toMatch(/ 2 couldn’t be checked: SEC’s filing list didn’t answer\.$/)
+  })
+
+  it('says when slots open again when none can be official', () => {
+    const plan: LinePlan = { items: [update('A', 4)], skipped: [upToDate('B'), upToDate('C')], line: state(), next_slots: [{ day: '2026-12-08', count: 20 }] }
+    expect(planSummary(plan, 250, 35, NOW)).toBe('1 update, 2 up to date. About 4 AI calls, about 15 s. None will be official predictions; the next 20 open Dec 8.')
+  })
+
+  it('says the numbers only take no AI calls', () => {
+    const plan: LinePlan = { items: [update('A', 0, true), update('B', 0, true)], skipped: [], line: state(), next_slots: [] }
+    expect(planSummary(plan, 250, 35, NOW)).toBe('2 updates. No AI calls. 2 will be official predictions.')
+  })
+
+  it('with nothing to write, says what is up to date and when the next slot opens', () => {
+    const plan: LinePlan = { items: [], skipped: range(11, 'U').map(upToDate), line: state(), next_slots: [{ day: '2026-12-09', count: 3 }] }
+    expect(planSummary(plan, 250, 35, NOW)).toBe('11 up to date. The next 3 official slots open Dec 9.')
+    expect(planSummary({ ...plan, next_slots: [{ day: '2026-12-09', count: 1 }] }, 250, 35, NOW)).toBe('11 up to date. The next official slot opens Dec 9.')
+    expect(planSummary({ ...plan, next_slots: [] }, 250, 35, NOW)).toBe('11 up to date.')
+  })
+
+  it('says how far the plan’s SEC check has got', () => {
+    expect(checkingText(null)).toBe('Checking…')
+    expect(checkingText({ done: 120, total: 500 })).toBe('Checking 120 of 500 companies…')
+    expect(checkingText({ done: 0, total: 1 })).toBe('Checking 0 of 1 company…')
+    expect(checkingText({ done: 1200, total: 1500 })).toBe('Checking 1,200 of 1,500 companies…')
+  })
+
+  it('takes a call’s seconds from Liam’s typical report, or 4 s', () => {
+    expect(secondsPerCall(state({ typical: { seconds: 600, ai_calls: 30, runs: 20 } }))).toBe(20)
+    expect(secondsPerCall(state())).toBe(SECONDS_PER_CALL)
+    expect(secondsPerCall(null)).toBe(4)
   })
 })
 

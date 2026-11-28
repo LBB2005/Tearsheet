@@ -6,8 +6,9 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, test, vi } from 'vitest'
 
 import { FAILURES } from '../../shared/install'
+import type { LineItem, LinePlan } from '../../shared/protocol'
 import { renderApp, win } from '../test/app'
-import { bridge, emit, endInstall, fail, inState, line, lineItem, menu, ok, progress, settings, TOOLS } from '../test/bridge'
+import { bridge, emit, endInstall, fail, inState, line, LINE_GROUPS, lineItem, menu, ok, progress, settings, TOOLS } from '../test/bridge'
 
 const field = () => screen.getByRole('combobox', { name: 'Look up a company' })
 const hits = () => within(screen.getByRole('listbox', { name: 'Companies' }))
@@ -151,6 +152,119 @@ describe('below the field', () => {
     await user.click(screen.getByRole('button', { name: 'Add key' }))
     expect(win()).toHaveClass('on-settings')
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Data keys')
+  })
+})
+
+describe('several companies with a report', () => {
+  const card = () => within(screen.getByRole('group', { name: 'Several reports' }))
+  // Update entries as the engine plans them: whatever is out of date at their turn.
+  const update = (ticker: string, over: Partial<LineItem> = {}) => lineItem(ticker, { kind: 'update', sections: null, statuses: [], calls: 4, calls_max: 4, official: false, ...over })
+  const UPDATES: LinePlan = {
+    items: [update('NVDA'), update('MSFT')],
+    skipped: [{ query: 'JPM', reason: 'JPM is up to date.', kind: 'up_to_date' }],
+    line: line(),
+    next_slots: [{ day: '2026-12-08', count: 2 }]
+  }
+  const FULL: LinePlan = { items: ['NVDA', 'MSFT', 'JPM'].map((t) => lineItem(t, { kind: 'full', official: false })), skipped: [], line: line(), next_slots: [] }
+  const LEAVE: LinePlan = { items: [], skipped: ['NVDA', 'MSFT', 'JPM'].map((t) => ({ query: t, reason: `${t} has a report from Nov 2.`, kind: 'has_report' as const })), line: line(), next_slots: [] }
+  // A plan whose answer the test gives when it likes, as a long SEC check would.
+  const held = () => {
+    let answer: (plan: LinePlan) => void = () => {}
+    bridge.planLine.mockImplementationOnce(() => new Promise((resolve) => (answer = (plan) => resolve(ok(plan)))))
+    return (plan: LinePlan) => act(async () => answer(plan))
+  }
+
+  test('the plan card offers update, full or leave out, update first', async () => {
+    bridge.planLine.mockResolvedValue(ok(UPDATES))
+    const { user } = await renderApp()
+    await user.type(field(), 'nvda, msft, jpm{Enter}')
+    expect(bridge.planLine).toHaveBeenLastCalledWith(['nvda', 'msft', 'jpm'], { group: undefined, sector: undefined, existing: 'update' })
+    expect(await card().findByText('Update 2 reports, one after another?')).toBeInTheDocument()
+    expect(card().getByText(/^2 updates, 1 up to date\. About 8 AI calls, about 30 s\. None will be official predictions; the next 2 open Dec 8/)).toBeInTheDocument()
+    expect(within(card().getByRole('group', { name: 'Left out' })).getByText('1 company is up to date')).toBeInTheDocument()
+    const choice = () => within(card().getByRole('radiogroup', { name: 'Companies with a report' }))
+    expect(choice().getAllByRole('radio').map((r) => r.closest('label')?.textContent)).toEqual(['Update what’s out of date', 'Write full reports', 'Leave out'])
+    expect(choice().getByRole('radio', { name: 'Update what’s out of date' })).toBeChecked()
+
+    // Each choice asks the engine again.
+    bridge.planLine.mockResolvedValue(ok(FULL))
+    await user.click(choice().getByRole('radio', { name: 'Write full reports' }))
+    expect(bridge.planLine).toHaveBeenLastCalledWith(['nvda', 'msft', 'jpm'], { group: undefined, sector: undefined, existing: 'full' })
+    expect(await card().findByText('Write 3 reports, one after another?')).toBeInTheDocument()
+    expect(choice().getByRole('radio', { name: 'Write full reports' })).toBeChecked()
+    bridge.planLine.mockResolvedValue(ok(LEAVE))
+    await user.click(choice().getByRole('radio', { name: 'Leave out' }))
+    expect(bridge.planLine).toHaveBeenLastCalledWith(['nvda', 'msft', 'jpm'], { group: undefined, sector: undefined, existing: 'leave' })
+    expect(await card().findByText('None of these can be written')).toBeInTheDocument()
+    expect(within(card().getByRole('group', { name: 'Left out' })).getByText('3 companies have a report')).toBeInTheDocument()
+
+    // Start sends the choice, so the line writes what the card said.
+    bridge.planLine.mockResolvedValue(ok(UPDATES))
+    await user.click(choice().getByRole('radio', { name: 'Update what’s out of date' }))
+    await user.click(await card().findByRole('button', { name: 'Start 2 reports' }))
+    expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA', 'MSFT'], { existing: 'update' })
+  })
+
+  test('a choice whose check fails says why', async () => {
+    bridge.planLine.mockResolvedValueOnce(ok(UPDATES))
+    const { user } = await renderApp()
+    await user.type(field(), 'nvda, msft, jpm{Enter}')
+    bridge.planLine.mockResolvedValueOnce(fail('SEC isn’t answering right now, so the plan couldn’t be checked. Try again later.'))
+    await user.click(await card().findByRole('radio', { name: 'Leave out' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('SEC isn’t answering right now')
+  })
+
+  test('the Out of date chip asks for the out_of_date group', async () => {
+    bridge.lineGroups.mockResolvedValue(ok({ ...LINE_GROUPS, out_of_date: 42 }))
+    bridge.planLine.mockResolvedValue(ok(UPDATES))
+    const { user } = await renderApp()
+    const adds = within(await screen.findByRole('group', { name: 'Add a group' }))
+    await user.click(adds.getByRole('button', { name: /Out of date\s*42/ }))
+    expect(bridge.planLine).toHaveBeenLastCalledWith([], { group: 'out_of_date', sector: undefined, existing: 'update' })
+    expect(await card().findByText('Update 2 reports, one after another?')).toBeInTheDocument()
+    // It only ever updates, so there is no choice to make.
+    expect(card().queryByRole('radiogroup')).toBeNull()
+    await user.click(card().getByRole('button', { name: 'Start 2 reports' }))
+    expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA', 'MSFT'], { existing: 'update' })
+  })
+
+  test('the Out of date chip is left off when nothing is out of date', async () => {
+    bridge.lineGroups.mockResolvedValue(ok({ ...LINE_GROUPS, out_of_date: 0 }))
+    await renderApp()
+    const adds = within(await screen.findByRole('group', { name: 'Add a group' }))
+    expect(adds.getByRole('button', { name: /All S&P 500/ })).toBeInTheDocument()
+    expect(adds.queryByRole('button', { name: /Out of date/ })).toBeNull()
+  })
+
+  test('the card shows progress while the plan checks', async () => {
+    const { user } = await renderApp()
+    // The first check: before there is a card, the line under the field counts.
+    let answer = held()
+    await user.click(within(await screen.findByRole('group', { name: 'Add a group' })).getByRole('button', { name: /All S&P 500/ }))
+    expect(await screen.findByText('Checking…')).toBeInTheDocument()
+    emit('plan_progress', { done: 120, total: 500 })
+    expect(screen.getByText('Checking 120 of 500 companies…')).toBeInTheDocument()
+    await answer(UPDATES)
+    expect(await card().findByText('Update 2 reports, one after another?')).toBeInTheDocument()
+    expect(screen.queryByText(/Checking/)).toBeNull()
+    // A note with no check under way says nothing.
+    emit('plan_progress', { done: 10, total: 500 })
+    expect(screen.queryByText(/Checking/)).toBeNull()
+
+    // A new choice checks again in the card, which holds Start and the choice until it answers.
+    bridge.planLine.mockResolvedValueOnce(ok(LEAVE))
+    await user.click(card().getByRole('radio', { name: 'Leave out' }))
+    expect(await card().findByText('None of these can be written')).toBeInTheDocument()
+    answer = held()
+    await user.click(card().getByRole('radio', { name: 'Update what’s out of date' }))
+    expect(await card().findByText('Checking…')).toBeInTheDocument()
+    emit('plan_progress', { done: 120, total: 500 })
+    expect(card().getByText('Checking 120 of 500 companies…')).toBeInTheDocument()
+    expect(card().getByRole('radio', { name: 'Write full reports' })).toBeDisabled()
+    await answer(UPDATES)
+    expect(await card().findByRole('button', { name: 'Start 2 reports' })).toBeEnabled()
+    expect(card().queryByText(/Checking/)).toBeNull()
+    expect(card().getByRole('radio', { name: 'Write full reports' })).toBeEnabled()
   })
 })
 

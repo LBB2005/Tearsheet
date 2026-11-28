@@ -332,7 +332,7 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
   const askQueue = async () => {
     const tickers = toQueue(rows).map((r) => r.ticker)
     if (!tickers.length) return onNotify('Nothing to queue', 'Every company here has a report from the last 30 days or is already in the line.')
-    const plan = answerOf(await window.tearsheet.planLine(tickers, { skipRecent: true }))
+    const plan = answerOf(await window.tearsheet.planLine(tickers, { existing: 'update' }))
     if (!plan) return onNotify('The report line didn’t answer', undefined, 'stop')
     const n = plan.items.length
     const official = plan.items.filter((i) => i.official).length
@@ -690,7 +690,8 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
               onDig={() => onDig({ cik: row.cik, ticker: row.ticker })}
               onQueue={() => {
                 setQueueAsk(null)
-                void window.tearsheet.planLine([row.ticker], { skipRecent: false }).then((p) => {
+                // A new report, written in full even when it has one (Queue a new report).
+                void window.tearsheet.planLine([row.ticker], { existing: 'full' }).then((p) => {
                   const plan = answerOf(p)
                   if (plan?.items.length)
                     setQueueAsk({ tickers: [row.ticker], text: `${row.ticker}: ${plan.items[0].official ? 'an official prediction' : 'a report, not an official prediction (one was made in the last 30 days)'}.` })

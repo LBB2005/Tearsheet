@@ -28,7 +28,7 @@ import type { Notice } from '../overlays/Toast'
 import type { ToolKind } from '../../shared/tools'
 import type { SafetyState } from '../setup/state/safety'
 import { refreshNote, type RefreshAsk } from '../shell/refresh'
-import { lineGoing, newlyUnstarted, PAUSES, REOPENED } from './line'
+import { lineGoing, newlyUnstarted, PAUSES, REOPENED, type Existing } from './line'
 import { freshNotes, refusal, withNote, type RunNotes, type RunState } from './run'
 
 // A cancelled run stops at its next step, and the engine says nothing when it has, so for a
@@ -251,10 +251,11 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
     return null
   }
 
-  // Start the line with several companies (the home page's list, checked first). The engine says
-  // when its first report has started, and the run view follows it.
-  const startLine = async (queries: string[]): Promise<string | null> => {
-    const reply = await window.tearsheet.addToLine(queries)
+  // Start the line with several companies (the home page's list, checked first), and what becomes
+  // of those with a report (the plan card's choice). The engine says when its first report has
+  // started, and the run view follows it.
+  const startLine = async (queries: string[], existing: Existing): Promise<string | null> => {
+    const reply = await window.tearsheet.addToLine(queries, { existing })
     if (!reply.ok || !reply.result) return reply.error?.message || 'The reports didn’t start.'
     if (reply.result.items.length === 0) return reply.result.skipped[0]?.reason ?? 'None of these could be added.'
     // A stopped run waiting for Resume is put away, as New report does.

@@ -1,9 +1,12 @@
 // The line's parts on screen (home/line.ts has the logic):
 // - LinePlanCard, on the home page and under the strip: the companies typed or picked, checked by
 //   the engine before anything starts, with the time and AI calls they take, how many will be new
-//   official predictions, which were left out and why (grouped), the 30-day skip, and Start.
-// - QuickAdd: one click for the whole S&P 500, one sector, or the rest (every company without a
-//   finished report yet), each checked the same way before anything starts.
+//   official predictions, which were left out and why (grouped), what to do with companies that
+//   have a report (update what's out of date, write full reports, or leave out), and Start. A
+//   plan with updates counts each kind and says when official slots open again (planSummary).
+// - QuickAdd: one click for the whole S&P 500, one sector, the rest (every company without a
+//   finished report yet), or every company with something out of date, each checked the same way
+//   before anything starts.
 // - LineStrip, under the run view's receipt: "Up next" while the line goes, with "37 of 212 done,
 //   about 12 hours left", each company with a × to take it out (folded past a dozen), Add a
 //   company and Cancel all; when the line is paused, what it waits for and how to go on; and once
@@ -16,15 +19,19 @@
 // - LineWaiting, in the same place: reports waiting for the safety check under way, before any
 //   report has been written (first-run design §5).
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
-import type { LineGroups, LineItem, LinePlan, LineState } from '../../shared/protocol'
+import type { LineGroups, LineItem, LinePlan, LineState, PlanProgress } from '../../shared/protocol'
 import { at } from '../setup/parts'
 import { useStockMenu } from '../stock/StockMenu'
 import { ConfirmButton } from './Confirm'
 import {
+  asksFor,
   callsPerReportOf,
+  checkingText,
   doneCount,
+  EXISTING_CHOICES,
+  isUpdate,
   joinNames,
   lineCost,
   linePlace,
@@ -33,6 +40,8 @@ import {
   officialWarning,
   outcomeText,
   perReportOf,
+  planSummary,
+  plansUpdates,
   plural,
   REOPENED,
   SAFETY_PAUSES,
@@ -44,6 +53,7 @@ import {
   waitsByItself,
   writesAgain,
   waitText,
+  type Existing,
   type PlanAsk
 } from './line'
 
@@ -69,17 +79,23 @@ function Fold({ open, total, onToggle }: { open: boolean; total: number; onToggl
 export interface LinePlanCardProps {
   plan: LinePlan
   starting: boolean
-  // The 30-day skip, on by default; the card asks again when it changes.
-  skipRecent?: boolean
-  onSkipRecent?: (on: boolean) => void
+  // What becomes of companies with a report, Update by default; the card asks again when it
+  // changes. Left out for a plan with nothing to choose (the Out of date quick add only updates).
+  existing?: Existing
+  onExisting?: (existing: Existing) => void
+  // The plan is being checked again (after the choice changed), with how far SEC's check has
+  // got: Start and the choice wait for the answer.
+  checking?: boolean
+  progress?: PlanProgress | null
   // One report's usual time (s), when the run view knows it better than the line does.
   perReport?: number
   onStart: () => void
   onCancel: () => void
 }
 
-export function LinePlanCard({ plan, starting, skipRecent, onSkipRecent, perReport, onStart, onCancel }: LinePlanCardProps) {
+export function LinePlanCard({ plan, starting, existing = 'update', onExisting, checking = false, progress = null, perReport, onStart, onCancel }: LinePlanCardProps) {
   const [allTickers, setAllTickers] = useState(false)
+  const choiceId = useId()
   const n = plan.items.length
   const big = n >= BIG
   const each = perReportOf(plan.line, perReport)
@@ -88,40 +104,62 @@ export function LinePlanCard({ plan, starting, skipRecent, onSkipRecent, perRepo
   const shown = allTickers ? tickers : tickers.slice(0, FOLD_TICKERS)
   const repeat = plan.items.filter((item) => !item.official).length
   const groups = skipGroups(plan.skipped)
-  const recent = groups.find((g) => g.kind === 'recent')?.skips.length ?? 0
+  // Companies with a report being updated: the counts of each kind say what it costs and does.
+  const updating = plansUpdates(plan)
+  const updatesOnly = n > 0 && plan.items.every(isUpdate)
+  const verb = updatesOnly ? 'Update' : 'Write'
+  const awake = `Keep your Mac open; Tearsheet keeps it awake until ${n > 1 ? 'they’re' : 'it’s'} done.`
   return (
     <div className="card lineplan mv" style={at(0)} role="group" aria-label="Several reports">
       {n > 0 ? (
         <>
-          <b>{n === 1 ? `Write the ${tickers[0]} report?` : `Write ${plural(n, 'report', 'reports')}, one after another?`}</b>
+          <b>{n === 1 ? `${verb} the ${tickers[0]} report?` : `${verb} ${plural(n, 'report', 'reports')}, one after another?`}</b>
           <span className="tk">
             {shown.join(' · ')}
             {tickers.length > FOLD_TICKERS && !allTickers ? ' …' : ''}
           </span>
           {tickers.length > FOLD_TICKERS && <Fold open={allTickers} total={tickers.length} onToggle={() => setAllTickers((on) => !on)} />}
-          <span>
-            {sentence(n > 1 ? lineCost(n, each, calls) : lineCost(1, each, calls))}
-            {n > 1 ? ' in all' : ''}. Keep your Mac open; Tearsheet keeps it awake until {n > 1 ? 'they’re' : 'it’s'} done.
-          </span>
-          {big && <span>If your plan’s usage runs low, the line waits for it to reset and carries on by itself. Past 80% of your weekly usage, it asks you first.</span>}
-          {big ? (
-            <span className="warn" role="note">
-              {officialWarning(plan.items) || 'None will be a new official prediction: each was rated in the last 30 days.'}
-              {repeat > 0 && officialWarning(plan.items) ? ` ${plural(repeat, 'company was', 'companies were')} rated in the last 30 days, so ${repeat === 1 ? 'it won’t be' : 'they won’t be'}.` : ''}
-            </span>
-          ) : (
-            <span>{officialNote(plan.items)}</span>
-          )}
         </>
       ) : (
         <b>None of these can be written</b>
       )}
-      {onSkipRecent && (
-        <label className="skip">
-          <input type="checkbox" checked={skipRecent ?? true} disabled={starting} onChange={(e) => onSkipRecent(e.target.checked)} />
-          Skip companies with a report from the last 30 days
-          {recent > 0 && <em>{plural(recent, 'skipped', 'skipped')}</em>}
-        </label>
+      {checking ? (
+        <span role="status">{checkingText(progress)}</span>
+      ) : updating ? (
+        <>
+          <span>{planSummary(plan, each, calls)}</span>
+          {n > 0 && <span>{awake}</span>}
+          {big && <span>If your plan’s usage runs low, the line waits for it to reset and carries on by itself. Past 80% of your weekly usage, it asks you first.</span>}
+        </>
+      ) : (
+        n > 0 && (
+          <>
+            <span>
+              {sentence(n > 1 ? lineCost(n, each, calls) : lineCost(1, each, calls))}
+              {n > 1 ? ' in all' : ''}. {awake}
+            </span>
+            {big && <span>If your plan’s usage runs low, the line waits for it to reset and carries on by itself. Past 80% of your weekly usage, it asks you first.</span>}
+            {big ? (
+              <span className="warn" role="note">
+                {officialWarning(plan.items) || 'None will be a new official prediction: each was rated in the last 30 days.'}
+                {repeat > 0 && officialWarning(plan.items) ? ` ${plural(repeat, 'company was', 'companies were')} rated in the last 30 days, so ${repeat === 1 ? 'it won’t be' : 'they won’t be'}.` : ''}
+              </span>
+            ) : (
+              <span>{officialNote(plan.items)}</span>
+            )}
+          </>
+        )
+      )}
+      {onExisting && (
+        <div className="existing" role="radiogroup" aria-labelledby={`${choiceId}-head`}>
+          <span id={`${choiceId}-head`}>Companies with a report</span>
+          {EXISTING_CHOICES.map(([value, label]) => (
+            <label key={value}>
+              <input type="radio" name={`${choiceId}-existing`} value={value} checked={existing === value} disabled={starting || checking} onChange={() => onExisting(value)} />
+              {label}
+            </label>
+          ))}
+        </div>
       )}
       {groups.length > 0 && (
         <div className="left" role="group" aria-label="Left out">
@@ -132,7 +170,7 @@ export function LinePlanCard({ plan, starting, skipRecent, onSkipRecent, perRepo
       )}
       <div className="row">
         {n > 0 && (
-          <button className="btn2 primary2" disabled={starting} onClick={onStart}>
+          <button className="btn2 primary2" disabled={starting || checking} onClick={onStart}>
             {starting ? 'Starting…' : n === 1 ? 'Start the report' : `Start ${n.toLocaleString('en-US')} reports`}
           </button>
         )}
@@ -168,8 +206,8 @@ function SkipList({ head, skips, detailed }: { head: string; skips: LinePlan['sk
   )
 }
 
-// The quick adds: the whole S&P 500, one sector, or the rest. Each asks the engine for its plan;
-// nothing starts until the plan card's Start.
+// The quick adds: the whole S&P 500, one sector, the rest, or what is out of date. Each asks the
+// engine for its plan; nothing starts until the plan card's Start.
 export function QuickAdd({ onAsk, disabled }: { onAsk: (ask: PlanAsk) => void; disabled?: boolean }) {
   const [groups, setGroups] = useState<LineGroups | null>(null)
   useEffect(() => {
@@ -181,6 +219,9 @@ export function QuickAdd({ onAsk, disabled }: { onAsk: (ask: PlanAsk) => void; d
   }, [])
   if (!groups) return null
   const rest = groups.rest > 0 && groups.rest < groups.all
+  // Counted without asking SEC (section ages, prompts, cut sections, confirmed errors and open
+  // slots); the plan's check finds new filings too. Left off at 0, as The rest is.
+  const outOfDate = groups.out_of_date ?? 0
   return (
     <div className="quickadd" role="group" aria-label="Add a group">
       <span>Or add</span>
@@ -213,26 +254,50 @@ export function QuickAdd({ onAsk, disabled }: { onAsk: (ask: PlanAsk) => void; d
           The rest <em>{groups.rest}</em>
         </button>
       )}
+      {outOfDate > 0 && (
+        <button className="sg" disabled={disabled} title="Update every report with something out of date. The check asks SEC for new filings first." onClick={() => onAsk({ group: 'out_of_date' })}>
+          Out of date <em>{outOfDate}</em>
+        </button>
+      )}
     </div>
   )
 }
 
-// Asking the engine for a line's plan: the companies typed or a quick add, with the 30-day skip
-// (on by default). Only the newest answer counts; changing the skip asks again.
+// Asking the engine for a line's plan: the companies typed or a quick add, with what becomes of
+// companies that have a report (Update by default). Only the newest answer counts; changing the
+// choice asks again, and gives what went wrong, if it did. While a plan checks SEC's filing list
+// for each company with a report, its plan_progress notes say how far it has got.
 export function useLinePlan() {
   const [plan, setPlan] = useState<LinePlan | null>(null)
   const [asked, setAsked] = useState<PlanAsk | null>(null)
-  const [skipRecent, setSkipRecent] = useState(true)
+  const [existing, setExisting] = useState<Existing>('update')
   const [checking, setChecking] = useState(false)
+  const [progress, setProgress] = useState<PlanProgress | null>(null)
   const latest = useRef(0)
+  // A plan is being asked for, so its notes count; any other (Start's own check) doesn't.
+  const waiting = useRef(false)
 
-  const ask = async (request: PlanAsk, skip: boolean = skipRecent): Promise<string | null> => {
+  useEffect(
+    () =>
+      window.tearsheet.onNotification((note) => {
+        if (note.method !== 'plan_progress' || !waiting.current) return
+        const { done, total } = note.params as Partial<PlanProgress>
+        if (typeof done === 'number' && typeof total === 'number') setProgress({ done, total })
+      }),
+    []
+  )
+
+  const ask = async (request: PlanAsk, choice: Existing = existing): Promise<string | null> => {
     const mine = ++latest.current
+    waiting.current = true
     setChecking(true)
+    setProgress(null)
     setAsked(request)
-    const reply = await window.tearsheet.planLine(request.queries ?? [], { group: request.group, sector: request.sector, skipRecent: skip })
+    const reply = await window.tearsheet.planLine(request.queries ?? [], { group: request.group, sector: request.sector, existing: asksFor(request, choice) })
     if (mine !== latest.current) return null
+    waiting.current = false
     setChecking(false)
+    setProgress(null)
     if (reply.ok && reply.result) {
       setPlan(reply.result)
       return null
@@ -241,24 +306,28 @@ export function useLinePlan() {
     return reply.error?.message || 'The companies couldn’t be checked.'
   }
 
-  const changeSkip = (on: boolean) => {
-    setSkipRecent(on)
-    if (asked) void ask(asked, on)
+  const changeExisting = async (choice: Existing): Promise<string | null> => {
+    setExisting(choice)
+    return asked ? ask(asked, choice) : null
   }
 
   const clear = () => {
     latest.current++
+    waiting.current = false
     setChecking(false)
+    setProgress(null)
     setPlan(null)
     setAsked(null)
   }
 
-  return { plan, checking, skipRecent, ask, changeSkip, clear }
+  // The Out of date quick add only ever updates: no choice, and Start asks for updates.
+  const canChoose = asked?.group !== 'out_of_date'
+  return { plan, checking, progress, existing: asked ? asksFor(asked, existing) : existing, canChoose, ask, changeExisting, clear }
 }
 
 // The quick adds under the strip, to add a group while the line goes: the plan card opens
 // there, and Start adds its companies behind the ones waiting.
-export function LineAdder({ perReport, onAdd }: { perReport: number; onAdd: (tickers: string[]) => Promise<string | null> }) {
+export function LineAdder({ perReport, onAdd }: { perReport: number; onAdd: (tickers: string[], existing: Existing) => Promise<string | null> }) {
   const linePlan = useLinePlan()
   const [adding, setAdding] = useState(false)
   const [why, setWhy] = useState<string | null>(null)
@@ -274,17 +343,26 @@ export function LineAdder({ perReport, onAdd }: { perReport: number; onAdd: (tic
           }}
         />
       )}
-      {linePlan.checking && <span className="last">Checking…</span>}
+      {linePlan.checking && !plan && <span className="last">{checkingText(linePlan.progress)}</span>}
       {plan && (
         <LinePlanCard
           plan={plan}
           starting={adding}
-          skipRecent={linePlan.skipRecent}
-          onSkipRecent={linePlan.changeSkip}
+          existing={linePlan.existing}
+          onExisting={
+            linePlan.canChoose
+              ? (choice) => {
+                  setWhy(null)
+                  void linePlan.changeExisting(choice).then(setWhy)
+                }
+              : undefined
+          }
+          checking={linePlan.checking}
+          progress={linePlan.progress}
           perReport={perReport}
           onStart={() => {
             setAdding(true)
-            void onAdd(plan.items.map((item) => item.ticker)).then((problem) => {
+            void onAdd(plan.items.map((item) => item.ticker), linePlan.existing).then((problem) => {
               setAdding(false)
               linePlan.clear()
               setWhy(problem)
@@ -366,6 +444,7 @@ export function LineStrip({ line, runId, perReport, onRemove, onAdd, onCancelAll
               {chips.map((item) => (
                 <li key={item.ticker} title={item.name} {...stockMenu.bind({ ticker: item.ticker, name: item.name }, { more: [{ kind: 'item', label: 'Take out of the line', onSelect: () => onRemove(item.ticker) }] })}>
                   <b>{item.ticker}</b>
+                  {isUpdate(item) && <small>update</small>}
                   <button className="x4" aria-label={`Take ${item.ticker} out of the line`} onClick={() => onRemove(item.ticker)}>
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M6 6l12 12M18 6L6 18" />
@@ -447,6 +526,7 @@ function DoneRow({ item, onOpen }: { item: LineItem; onOpen: (reportId: string) 
     <li {...stockMenu.bind({ ticker: item.ticker, name: item.name, ...(item.report_id ? { reportId: item.report_id } : {}) })}>
       <i className={tone} aria-hidden="true" />
       <b>{item.ticker}</b>
+      {isUpdate(item) && <small>update</small>}
       <span title={item.message ?? undefined}>{outcomeText(item)}</span>
       {item.report_id && (
         <button className="btn2" aria-label={`Open the ${item.ticker} report`} onClick={() => onOpen(item.report_id as string)}>

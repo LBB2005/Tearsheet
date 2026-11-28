@@ -101,7 +101,7 @@ export function averageSince(rows: WatchRow[]): number | null {
 }
 
 // The rows "Queue reports" would send: no report yet, or a new report would be an official
-// prediction (30 days on). The line itself decides at the end (plan_line, skip_recent).
+// prediction (30 days on). The line itself decides at the end (plan_line).
 // Write takes: the companies with a report to dig from, no take from the last TAKE_DAYS days and
 // not in the take line, once each (the engine checks again: dig/take_line.py).
 export const TAKE_DAYS = 7

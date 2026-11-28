@@ -122,17 +122,19 @@ export interface TearsheetApi {
   pinCompany(cik: number, pinned: boolean): Promise<CallResult<{ ok: boolean }>>
   // The line: several reports written one after another. planLine changes nothing; it says which
   // companies were found and which would make a new official prediction. A quick add (`group`:
-  // the whole S&P 500, a `sector`, or the rest without a finished report) comes before the
-  // queries; `skipRecent` leaves out companies with a report from the last 30 days.
+  // the whole S&P 500, a `sector`, the rest without a finished report, or every company with
+  // something out of date, which always plans updates) comes before the queries. `existing` says
+  // what becomes of a company with a finished report: 'update' (what's out of date), 'full', or
+  // 'leave' (left out); the engine's default is 'full'.
   planLine(
     queries: string[],
-    opts?: { group?: 'all' | 'sector' | 'rest'; sector?: string; skipRecent?: boolean; existing?: 'full' | 'update'; sections?: SectionName[] }
+    opts?: { group?: 'all' | 'sector' | 'rest' | 'out_of_date'; sector?: string; existing?: 'full' | 'update' | 'leave'; sections?: SectionName[] }
   ): Promise<CallResult<import('../shared/protocol').LinePlan>>
   // `existing: 'update'` writes an updated version of a company's finished report; `sections` names
   // the ones to rewrite (an empty list: the numbers only). The plan_progress note follows the SEC check.
   addToLine(
     queries: string[],
-    opts?: { existing?: 'full' | 'update'; sections?: SectionName[] }
+    opts?: { existing?: 'full' | 'update' | 'leave'; sections?: SectionName[] }
   ): Promise<CallResult<import('../shared/protocol').LinePlan>>
   getLine(): Promise<CallResult<import('../shared/protocol').LineState>>
   removeFromLine(ticker: string): Promise<CallResult<import('../shared/protocol').LineState>>

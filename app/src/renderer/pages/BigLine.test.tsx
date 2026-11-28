@@ -1,5 +1,5 @@
-// A big line (8 Nov 2026): pasting a long list, the plan card's cost, warning, skips and 30-day
-// skip, the quick adds (the whole S&P 500, a sector, the rest), the folded Up next and Done
+// A big line (8 Nov 2026): pasting a long list, the plan card's cost, warning, skips and the
+// choice for companies with a report, the quick adds (the whole S&P 500, a sector, the rest), the folded Up next and Done
 // lists, and the waits: a usage limit that resets by itself, the 5-hour window past 80%, and the
 // weekly window past 80%, which asks. A wait an hour or two away may read "tomorrow" late in the
 // evening, so the times here allow it.
@@ -39,7 +39,7 @@ describe('pasting and typing a long list', () => {
     await user.paste('NVDA\nMSFT\r\n\tzz\n')
     expect(field()).toHaveValue('NVDA, MSFT, zz')
     await user.keyboard('{Enter}')
-    expect(bridge.planLine).toHaveBeenLastCalledWith(['NVDA', 'MSFT', 'zz'], expect.objectContaining({ skipRecent: true }))
+    expect(bridge.planLine).toHaveBeenLastCalledWith(['NVDA', 'MSFT', 'zz'], expect.objectContaining({ existing: 'update' }))
     // A paste with no new line goes in as it is.
     await user.clear(field())
     await user.paste('AAPL')
@@ -48,7 +48,7 @@ describe('pasting and typing a long list', () => {
     await user.type(field(), 'NVDA MSFT')
     expect(screen.getByText('Return checks these 2 companies, then writes the reports one after another.')).toBeInTheDocument()
     await user.keyboard('{Enter}')
-    expect(bridge.planLine).toHaveBeenLastCalledWith(['NVDA', 'MSFT'], expect.objectContaining({ skipRecent: true }))
+    expect(bridge.planLine).toHaveBeenLastCalledWith(['NVDA', 'MSFT'], expect.objectContaining({ existing: 'update' }))
   })
 
   test('a big list says what it takes, warns about official predictions, and folds', async () => {
@@ -74,22 +74,20 @@ describe('pasting and typing a long list', () => {
     expect(left.queryByText(/T339/)).toBeNull()
     await user.click(left.getByRole('button', { name: 'Show all 40' }))
     expect(left.getByText(/T339/)).toBeInTheDocument()
-    // The 30-day skip, on by default, asks again when it changes.
-    const skip = card().getByRole('checkbox', { name: /Skip companies with a report from the last 30 days/ })
-    expect(skip).toBeChecked()
-    expect(card().getByText('40 skipped')).toBeInTheDocument()
-    await user.click(skip)
-    expect(bridge.planLine).toHaveBeenLastCalledWith(['T0', 'T1'], expect.objectContaining({ skipRecent: false }))
-    await waitFor(() => expect(card().getByRole('checkbox', { name: /Skip companies/ })).not.toBeChecked())
+    // The choice for companies with a report, Update by default, asks again when it changes.
+    expect(card().getByRole('radio', { name: 'Update what’s out of date' })).toBeChecked()
+    await user.click(card().getByRole('radio', { name: 'Write full reports' }))
+    expect(bridge.planLine).toHaveBeenLastCalledWith(['T0', 'T1'], expect.objectContaining({ existing: 'full' }))
+    await waitFor(() => expect(card().getByRole('radio', { name: 'Write full reports' })).toBeChecked())
     await user.click(card().getByRole('button', { name: 'Start 212 reports' }))
-    expect(bridge.addToLine).toHaveBeenCalledWith(bigPlan().items.map((item) => item.ticker))
+    expect(bridge.addToLine).toHaveBeenCalledWith(bigPlan().items.map((item) => item.ticker), { existing: 'full' })
   })
 
   test('a big list with no new official predictions says so', () => {
     const items = many(12, 0, { official: false })
     render(<LinePlanCard plan={{ items, skipped: [], line: line() }} starting={false} onStart={vi.fn()} onCancel={vi.fn()} />)
     expect(screen.getByRole('note')).toHaveTextContent('None will be a new official prediction: each was rated in the last 30 days.')
-    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByRole('radiogroup')).toBeNull()
   })
 })
 
@@ -98,18 +96,18 @@ describe('the quick adds', () => {
     const { user } = await renderApp()
     const adds = within(await screen.findByRole('group', { name: 'Add a group' }))
     await user.click(adds.getByRole('button', { name: /All S&P 500\s*503/ }))
-    expect(bridge.planLine).toHaveBeenLastCalledWith([], { group: 'all', sector: undefined, skipRecent: true })
+    expect(bridge.planLine).toHaveBeenLastCalledWith([], { group: 'all', sector: undefined, existing: 'update' })
     await card().findByText(/one after another\?/)
     expect(bridge.addToLine).not.toHaveBeenCalled()
     await user.click(card().getByRole('button', { name: 'Cancel' }))
 
     const again = within(await screen.findByRole('group', { name: 'Add a group' }))
     await user.selectOptions(again.getByRole('combobox', { name: 'Add a sector' }), 'Energy')
-    expect(bridge.planLine).toHaveBeenLastCalledWith([], { group: 'sector', sector: 'Energy', skipRecent: true })
+    expect(bridge.planLine).toHaveBeenLastCalledWith([], { group: 'sector', sector: 'Energy', existing: 'update' })
     await user.click(await card().findByRole('button', { name: 'Cancel' }))
 
     await user.click(within(await screen.findByRole('group', { name: 'Add a group' })).getByRole('button', { name: /The rest\s*461/ }))
-    expect(bridge.planLine).toHaveBeenLastCalledWith([], { group: 'rest', sector: undefined, skipRecent: true })
+    expect(bridge.planLine).toHaveBeenLastCalledWith([], { group: 'rest', sector: undefined, existing: 'update' })
   })
 
   test('a quick add that can’t be checked says why', async () => {
@@ -133,7 +131,7 @@ describe('the quick adds', () => {
     render(<LineAdder perReport={240} onAdd={onAdd} />)
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Add a sector' }), 'Energy')
     await user.click(await card().findByRole('button', { name: 'Start 22 reports' }))
-    expect(onAdd).toHaveBeenCalledWith(many(22).map((item) => item.ticker))
+    expect(onAdd).toHaveBeenCalledWith(many(22).map((item) => item.ticker), 'update')
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Several reports' })).toBeNull())
     // One that can't join says why.
     bridge.planLine.mockResolvedValueOnce(ok({ items: many(1), skipped: [], line: line() }))

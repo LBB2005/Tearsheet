@@ -14,9 +14,9 @@
 // company with no report yet ("Write a report…"): then there is no latest report.
 
 import type { SectionName } from '../../preload/api'
-import type { LineItem, LinePlan, LineSkip, LineState } from '../../shared/protocol'
+import type { LineItem, LinePlan, LineSkip } from '../../shared/protocol'
 import { ALWAYS_REDONE, EACH_AT_ITS_TURN } from '../../shared/wording'
-import { aboutLong, callsPerReportOf, joinNames, lineTime, officialNote, perReportOf, plural, usualReport } from '../home/line'
+import { aboutLong, callsPerReportOf, joinNames, lineTime, officialNote, perReportOf, plural, secondsPerCall, usualReport } from '../home/line'
 import { dayFirstToMonthFirst, localDate, localDay } from '../nav'
 
 // What the confirm asks the line for (useRun.refresh, the engine's add_to_line): a full report, or
@@ -97,11 +97,6 @@ export function updateCost(item: LineItem, ticked: SectionName[]): { calls: numb
   }
   return { calls, max: calls + carried }
 }
-
-// The seconds an AI call takes, as the engine times an update (batch.update_estimate): the line's
-// typical report over its calls, or 4 s a call (SECONDS_PER_CALL) before one is known.
-export const SECONDS_PER_CALL = 4
-export const secondsPerCall = (line: LineState | null) => (line?.typical && line.typical.ai_calls > 0 ? line.typical.seconds / line.typical.ai_calls : SECONDS_PER_CALL)
 
 // "About 14 AI calls (up to 22 if the rating changes), about a minute.", the parenthesis only
 // when the most is more; "No AI calls." for the numbers only. `inAll`: several companies' total.
