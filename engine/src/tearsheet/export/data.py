@@ -107,6 +107,7 @@ class Section:
     paragraphs: tuple[str, ...]
     table: tuple[tuple[str, ...], ...] | None
     claims: tuple[Claim, ...]
+    origin: str | None = None  # the date line under the title of an updated version's section
 
 
 @dataclass(frozen=True)
@@ -205,7 +206,7 @@ def _methods(sections: list[Section]) -> list[Method]:
 
 
 def _sections_and_notes(report: dict[str, Any]) -> tuple[list[Section], list[Note]]:
-    from tearsheet.render import _source_labels
+    from tearsheet.render import _source_labels, origin_line, version_year
 
     label_of = _source_labels(report)
     notes: list[Note] = []
@@ -247,6 +248,11 @@ def _sections_and_notes(report: dict[str, Any]) -> tuple[list[Section], list[Not
                 paragraphs=tuple(str(p) for p in raw.get("paragraphs") or [] if p is not None),
                 table=tuple(tuple(str(c) for c in row) for row in table) if table else None,
                 claims=tuple(claims),
+                origin=origin_line(
+                    raw.get("origin"),
+                    sentences=raw.get("sentences") or [],
+                    year=version_year(report),
+                ),
             )
         )
     return sections, notes

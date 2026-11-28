@@ -474,3 +474,39 @@ def test_every_stored_valuation_method_has_a_plain_name():
     # stored (UI sweep, 15 Nov 2026).
     for code in ("DCF", "RESIDUAL_INCOME", "MULTIPLES", "PE", "PRICE_TO_FFO"):
         assert code in export_data.METHOD_LABELS
+
+
+# --- the date line under an updated version's section titles ---------------------------------------
+
+
+def test_the_pdf_workbook_and_deck_show_section_dates(database, tmp_path):
+    from tests.test_section_refresh import base_and_update
+
+    _, update, _ = base_and_update(database, tmp_path, ticked={"risks"})
+    d = export_data.load(database.conn, update.report_id)
+    lines = {s.key: s.origin for s in d.sections}
+    carried = [s for s in d.sections if s.origin and s.origin.startswith("Written ") and s.claims]
+    assert carried, lines
+    assert any((s.origin or "").startswith("Updated ") for s in d.sections), lines
+    # Sections the AI doesn't write (the numbers) have no line.
+    assert any(s.origin is None for s in d.sections)
+
+    page = html.unescape(pdf.render(d))
+    sheets = load_workbook(io.BytesIO(workbook.build(d)))
+    cells = " ".join(
+        str(c.value) for ws in sheets for row in ws.iter_rows() for c in row if c.value is not None
+    )
+    slides = "\n".join(_slide_texts(deck.build(d)))
+    for s in d.sections:
+        if s.origin:
+            assert s.origin in page, s.origin
+    first = carried[0].origin
+    assert first in cells
+    assert any(s.origin in slides for s in d.sections if s.origin)
+
+
+def test_a_full_reports_sections_have_no_date_line(tmp_path):
+    h, ready = _report(tmp_path)
+    d = _load(h, ready["report_id"])
+    assert all(s.origin is None for s in d.sections)
+    h.server.close()

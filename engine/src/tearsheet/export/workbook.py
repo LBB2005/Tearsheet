@@ -512,8 +512,14 @@ def _summary(b: _Book) -> None:
         {10: "Notes"},
     )
     r += 1
+    if any(section.origin for section, _ in d.key_points()):
+        # An updated version: each section's date, in the column after the notes.
+        ws.set_column("L:L", 44)
+        ws.write(r - 1, 11, "When it was written", b.f["small"])
     for section, claim in d.key_points():
         ws.write(r, 1, section.title, b.f["bold"])
+        if section.origin:
+            ws.write(r, 11, section.origin, b.f["small"])
         ws.merge_range(r, 2, r, 9, claim.text, b.f["wrap"])
         ws.write(r, 10, ", ".join(str(x) for x in claim.notes), b.f["small_wrap_r"])
         ws.set_row(r, 14 * max(1, -(-len(claim.text) // 115)) + 4)

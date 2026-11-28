@@ -10,7 +10,14 @@ from html.parser import HTMLParser
 
 import pytest
 
-from tearsheet.render import PlaceholderValue, fill, format_value, open_link, render_html
+from tearsheet.render import (
+    PlaceholderValue,
+    fill,
+    format_value,
+    open_link,
+    origin_line,
+    render_html,
+)
 from tests.test_report_numbers import TABLES
 
 
@@ -951,3 +958,114 @@ def test_the_numbers_column_width_follows_the_app_within_limits():
         f"calc(100vw - {NUMBERS_TEXT_MIN}px));"
     )
     assert rule in html and f"--nums-w: {NUMBERS_WIDTH}px;" in html
+
+
+# --- the date line under an updated version's section headings -------------------------------
+
+
+def _origin(status, written, why, **more):
+    return {"status": status, "written_at": written, "why": why, **more}
+
+
+@pytest.mark.parametrize(
+    ("origin", "line"),
+    [
+        (
+            {
+                "status": "carried",
+                "written_at": "2026-11-05T10:00:00+00:00",
+                "why": "No new 10-K",
+            },
+            "Written 5 Nov · no new 10-K since",
+        ),
+        (
+            {
+                "status": "rewritten",
+                "written_at": "2026-11-26T10:00:00+00:00",
+                "why": "New 10-Q on 30 Oct",
+            },
+            "Updated 26 Nov · new 10-Q",
+        ),
+    ],
+)
+def test_origin_lines(origin, line):
+    assert origin_line(origin, sentences=[{"text": "No figures here."}]) == line
+
+
+def test_a_carried_section_with_figures_says_as_of_when():
+    o = _origin("carried", "2026-11-05T10:00:00+00:00", "No new 10-K or 10-Q")
+    got = origin_line(o, sentences=[{"text": "No figures."}, {"text": "Sales were 12 billion."}])
+    assert got == "Written 5 Nov · no new 10-K or 10-Q since · figures as of 5 Nov"
+    o["figures_as_of"] = "2026-10-30"
+    assert origin_line(o, sentences=[{"text": "Up 3%."}]).endswith(" · figures as of 30 Oct")
+
+
+def test_full_reports_have_no_origin_line():
+    assert origin_line(None, sentences=[{"text": "Up 3%."}]) is None
+    html = render_html(report("Plain sentence."), mode="file")
+    assert 'class="orig"' not in html
+
+
+@pytest.mark.parametrize(
+    ("origin", "line"),
+    [
+        # A section Liam ticked that was current, or that is merely old: nothing after the date.
+        (_origin("rewritten", "2026-11-26T09:00:00+00:00", "No new 10-K"), "Updated 26 Nov"),
+        (_origin("rewritten", "2026-11-26T09:00:00+00:00", "21 days old"), "Updated 26 Nov"),
+        (
+            _origin("rewritten", "2026-11-26T09:00:00+00:00", "Written with an older prompt"),
+            "Updated 26 Nov · written with an older prompt",
+        ),
+        (_origin("carried", "2026-11-05T09:00:00+00:00", "21 days old"), "Written 5 Nov"),
+        (
+            _origin("carried", "2026-11-05T09:00:00+00:00", "New 10-Q on 20 Nov"),
+            "Written 5 Nov · new 10-Q on 20 Nov",
+        ),
+        # The first character only is lower-cased.
+        (
+            _origin(
+                "carried", "2026-11-05T09:00:00+00:00", "No new 10-K, 10-Q or earnings release"
+            ),
+            "Written 5 Nov · no new 10-K, 10-Q or earnings release since",
+        ),
+        # A stored why is already the whole label.
+        (
+            _origin(
+                "kept_old",
+                "2026-11-05T09:00:00+00:00",
+                "Couldn't be updated on 26 Nov; this is the 5 Nov text.",
+            ),
+            "Couldn't be updated on 26 Nov; this is the 5 Nov text.",
+        ),
+        (
+            _origin("not_updated", None, "Not written in any version yet"),
+            "Not written in any version yet",
+        ),
+        (
+            _origin(
+                "late",
+                "2026-11-05T09:00:00+00:00",
+                "A new 10-Q came out on 27 Nov, after this refresh was confirmed",
+            ),
+            "A new 10-Q came out on 27 Nov, after this refresh was confirmed",
+        ),
+    ],
+)
+def test_origin_lines_by_status(origin, line):
+    assert origin_line(origin, sentences=[{"text": "No figures here."}]) == line
+
+
+def test_the_year_is_added_when_it_isnt_the_versions():
+    o = _origin("carried", "2025-12-05T10:00:00+00:00", "No new 10-K")
+    sentences = [{"text": "Plain."}]
+    assert (
+        origin_line(o, sentences=sentences, year=2026) == "Written 5 Dec 2025 · no new 10-K since"
+    )
+    assert origin_line(o, sentences=sentences, year=2025) == "Written 5 Dec · no new 10-K since"
+
+
+def test_an_updated_reports_headings_carry_their_line_in_the_html():
+    r = report("Plain sentence.")
+    r["sections"][0]["origin"] = _origin("carried", "2025-12-05T10:00:00+00:00", "No new 10-K")
+    html = render_html(r, mode="file")
+    assert "Written 5 Dec 2025 · no new 10-K since" in html

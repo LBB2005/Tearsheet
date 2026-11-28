@@ -316,7 +316,17 @@ class _Deck:
         return s
 
     def claims(
-        self, s, claims: list[Claim], x, y, w, h, *, size=14, label: str | None = None
+        self,
+        s,
+        claims: list[Claim],
+        x,
+        y,
+        w,
+        h,
+        *,
+        size=14,
+        label: str | None = None,
+        date_line: str | None = None,
     ) -> int:
         """Whole claims, as many as fit, each with its note numbers. Returns how many fit."""
         box = s.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
@@ -331,12 +341,21 @@ class _Deck:
             self._run(p, label.upper(), size=11, color=style.NAVY, bold=True, spacing=100)
             p.space_after = Pt(4)
             used += (11 * 1.2 + 4) / 72
+        if date_line:
+            p = tf.add_paragraph() if label else tf.paragraphs[0]
+            self._run(p, date_line, size=10, color=style.GREY)
+            p.space_after = Pt(4)
+            used += (10 * 1.2 + 4) / 72
         fitted = 0
         for claim in claims:
             need = lines_needed(claim.text + " 00,00", w - 0.3, size) * size * 1.22 / 72 + 8 / 72
             if used + need > h:
                 break
-            p = tf.paragraphs[0] if (fitted == 0 and not label) else tf.add_paragraph()
+            p = (
+                tf.paragraphs[0]
+                if (fitted == 0 and not label and not date_line)
+                else tf.add_paragraph()
+            )
             p.space_after = Pt(8)
             self._run(p, "▪  ", size=size, color=style.NAVY)
             self._run(p, claim.text, size=size, color=style.INK)
@@ -801,6 +820,7 @@ def _section_slide(k: _Deck, keys: list[str], kicker: str, name: str | None = No
             RIGHT - LEFT,
             BOTTOM_BODY - TOP_BODY - 0.2,
             size=14,
+            date_line=sections[0].origin,
         )
         k.more_line(s, shown, total)
         return
@@ -816,6 +836,7 @@ def _section_slide(k: _Deck, keys: list[str], kicker: str, name: str | None = No
             BOTTOM_BODY - TOP_BODY - 0.2,
             size=13,
             label=sec.title,
+            date_line=sec.origin,
         )
     k.more_line(s, shown, total)
 

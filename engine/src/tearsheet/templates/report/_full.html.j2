@@ -71,6 +71,8 @@
 {%- for s in r.sections %}
 <section id="s-{{ s.key }}" class="rsec">
 <h3>{% if s.number %}{{ s.number }}. {% endif %}{{ s.title }}</h3>
+{%- set o = origin_of(s) %}{% if o %}
+<p class="orig" style="margin: -2px 0 8px; font: 12px var(--ui); color: var(--muted);">{{ o }}</p>{% endif %}
 {%- for para in (s.paragraphs or [])|map("shown_line") if not (hide_line and para == hide_line) %}
 {{ code_line(para) }}
 {%- endfor %}

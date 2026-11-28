@@ -38,3 +38,11 @@ NOT_UPDATED_YET = "Not updated yet: the run stopped. This is the {written:%-d %b
 LINE_CLEARED_WHILE_CHECKING = (
     "The line was cleared while this was being checked, so nothing was added."
 )
+
+# The date line under each section heading of an updated version (render.origin_line), e.g.
+# "Written 5 Nov · no new 10-K since" or "Updated 26 Nov · new 10-Q · figures as of 5 Nov".
+HEADING_JOIN = " · "
+HEADING_UPDATED = "Updated {day}"
+HEADING_WRITTEN = "Written {day}"
+HEADING_SINCE = "{why} since"
+HEADING_FIGURES = "figures as of {day}"

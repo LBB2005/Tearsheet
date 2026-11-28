@@ -15,13 +15,21 @@ import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from jinja2 import Environment, PackageLoader, select_autoescape
 
 from tearsheet.data.analyst import shown_line
-from tearsheet.wording import ADVICE_LINE, ADVICE_SHORT
+from tearsheet.wording import (
+    ADVICE_LINE,
+    ADVICE_SHORT,
+    HEADING_FIGURES,
+    HEADING_JOIN,
+    HEADING_SINCE,
+    HEADING_UPDATED,
+    HEADING_WRITTEN,
+)
 
 PLACEHOLDER = re.compile(r"\{\{([a-z_]+:[A-Za-z0-9_.\-]+)\}\}")
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
@@ -203,6 +211,58 @@ def _metric_text(name: str, value: float | None) -> str:
     return format_value(METRIC_KINDS.get(name, "percent"), value)
 
 
+_AGE_WHY = re.compile(r"\d+ days? old")
+_ON_DATE = re.compile(r" on \d{1,2} [A-Z][a-z]{2}(?: \d{4})?")
+
+
+def _lower_first(text: str) -> str:
+    return text[:1].lower() + text[1:]
+
+
+def version_year(report: dict[str, Any]) -> int | None:
+    """The year of the version a page shows (its run date), for dating its sections' lines."""
+    match = re.match(r"\d{4}", str(report.get("run_at") or ""))
+    return int(match.group()) if match else None
+
+
+def origin_line(
+    origin: dict[str, Any] | None, *, sentences: list[dict[str, Any]], year: int | None = None
+) -> str | None:
+    """The date line under a section heading of an updated version, from the section's `origin`
+    (section_refresh), or None for a section of a full report. Dates read "5 Nov", with the year
+    added when it isn't `year`, the year of the version shown."""
+    if not origin:
+        return None
+    why = str(origin.get("why") or "")
+    status = origin.get("status")
+
+    def day(value: Any) -> str | None:
+        try:
+            d = datetime.fromisoformat(str(value)).date()
+        except ValueError:
+            return None
+        return f"{d.day} {d:%b}" + (f" {d.year}" if year is not None and d.year != year else "")
+
+    written = day(origin.get("written_at"))
+    if status not in ("rewritten", "carried") or written is None:
+        return why or None
+    parts = []
+    if status == "rewritten":
+        parts.append(HEADING_UPDATED.format(day=written))
+        if why and not _AGE_WHY.fullmatch(why) and not why.startswith("No new"):
+            parts.append(_lower_first(_ON_DATE.sub("", why)))
+    else:
+        parts.append(HEADING_WRITTEN.format(day=written))
+        if why.startswith("No new"):
+            parts.append(HEADING_SINCE.format(why=_lower_first(why)))
+        elif why and not _AGE_WHY.fullmatch(why):
+            parts.append(_lower_first(why))
+        if any(re.search(r"\d", str(s.get("text") or "")) for s in sentences):
+            as_of = day(origin.get("figures_as_of")) or written
+            parts.append(HEADING_FIGURES.format(day=as_of))
+    return HEADING_JOIN.join(parts)
+
+
 def _source_labels(report: dict[str, Any]) -> Callable[[dict[str, Any]], str | None]:
     """A short name for each cited source: the filing's form and item ("10-K, Item 1A"), or the
     article's publisher and date. None when neither is known."""
@@ -307,6 +367,9 @@ def render_html(
         fmt=format_value,
         metric_text=_metric_text,
         source_label=_source_labels(report),
+        origin_of=lambda s: origin_line(
+            s.get("origin"), sentences=s.get("sentences") or [], year=version_year(report)
+        ),
         red_flag_labels=RED_FLAG_LABELS,
         ro=readouts,
         open_link=open_link,

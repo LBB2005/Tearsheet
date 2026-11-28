@@ -48,7 +48,7 @@ The rating is not stored for this report.
 <h4 class="sh">The first point in each section</h4>
 <ol class="kp">
 {%- for s in r.sections if s.sentences %}
-<li><span class="sec">{% if s.number %}{{ s.number }}. {% endif %}{{ s.title }}</span>{{ claim(s, s.sentences[0], read=true) }}</li>
+<li><span class="sec">{% if s.number %}{{ s.number }}. {% endif %}{{ s.title }}{% set o = origin_of(s) %}{% if o %} <small class="orig" style="font: 11px var(--ui); color: var(--muted);">{{ o }}</small>{% endif %}</span>{{ claim(s, s.sentences[0], read=true) }}</li>
 {%- else %}
 <li class="none">No claim passed the checks in this report.</li>
 {%- endfor %}

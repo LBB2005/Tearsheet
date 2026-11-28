@@ -270,6 +270,7 @@ def render(d: ExportData, analysts: dict | None = None) -> str:
                 "lines": [p for p in map(shown_line, s.paragraphs) if p != hide],
                 "table": table,
                 "claims": s.claims,
+                "origin": s.origin,
             }
         )
     metrics = []
