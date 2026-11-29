@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from html import unescape
 from html.parser import HTMLParser
 
@@ -1069,8 +1069,9 @@ def test_origin_lines_by_status(origin, line):
 
 
 def test_a_late_section_with_figures_says_as_of_when():
-    o = _origin("late", "2026-11-05T10:00:00+00:00", "Its figures moved more than 10%")
-    o["figures_as_of"] = "2026-11-05T10:00:00+00:00"
+    written = datetime(2026, 11, 5, 10).astimezone().isoformat()  # 10 am on this Mac's clock
+    o = _origin("late", written, "Its figures moved more than 10%")
+    o["figures_as_of"] = written
     assert origin_line(o, sentences=[{"text": "Up 3%."}]) == (
         "Written 5 Nov · its figures moved more than 10% · figures as of 5 Nov"
     )
