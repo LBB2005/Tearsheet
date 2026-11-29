@@ -15,7 +15,7 @@ import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from jinja2 import Environment, PackageLoader, select_autoescape
@@ -229,10 +229,21 @@ def _local_day(value: Any) -> date | None:
     return (moment.astimezone() if moment.tzinfo else moment).date()
 
 
+# How a report's `run_at` is written (pipeline.save): "27 Nov 2026 06:02 UTC".
+_RUN_AT = "%d %b %Y %H:%M UTC"
+
+
 def version_year(report: dict[str, Any]) -> int | None:
-    """The year of the version a page shows (its run date), for dating its sections' lines."""
-    day = _local_day(report.get("run_at"))
-    return day.year if day else None
+    """The year of the version a page shows (its run date, on the Mac's calendar), for dating
+    its sections' lines. `run_at` reads "27 Nov 2026 06:02 UTC"; an ISO date or time is read
+    too."""
+    run_at = str(report.get("run_at") or "")
+    try:
+        moment = datetime.strptime(run_at, _RUN_AT).replace(tzinfo=UTC)
+    except ValueError:
+        day = _local_day(run_at)
+        return day.year if day else None
+    return moment.astimezone().year
 
 
 def origin_line(
@@ -240,7 +251,10 @@ def origin_line(
 ) -> str | None:
     """The date line under a section heading of an updated version, from the section's `origin`
     (section_refresh), or None for a section of a full report. Dates read "5 Nov", with the year
-    added when it isn't `year`, the year of the version shown."""
+    added when it isn't `year`, the year of the version shown. A section carried late (found out
+    of date after the refresh was confirmed, and left as it was) says when it was written, then
+    why it is late: "Written 5 Nov · a new 10-Q came out on 27 Nov, after this refresh was
+    confirmed"."""
     if not origin:
         return None
     why = str(origin.get("why") or "")
@@ -253,22 +267,25 @@ def origin_line(
         return f"{d.day} {d:%b}" + (f" {d.year}" if year is not None and d.year != year else "")
 
     written = day(origin.get("written_at"))
-    if status not in ("rewritten", "carried") or written is None:
+    if status not in ("rewritten", "carried", "late") or written is None:
         return why or None
     parts = []
     if status == "rewritten":
         parts.append(HEADING_UPDATED.format(day=written))
         if why and not _AGE_WHY.fullmatch(why) and not why.startswith("No new"):
             parts.append(_lower_first(_ON_DATE.sub("", why)))
-    else:
-        parts.append(HEADING_WRITTEN.format(day=written))
-        if why.startswith("No new"):
-            parts.append(HEADING_SINCE.format(why=_lower_first(why)))
-        elif why and not _AGE_WHY.fullmatch(why):
+        return HEADING_JOIN.join(parts)
+    parts.append(HEADING_WRITTEN.format(day=written))
+    if status == "late":
+        if why:
             parts.append(_lower_first(why))
-        if any(re.search(r"\d", str(s.get("text") or "")) for s in sentences):
-            as_of = day(origin.get("figures_as_of")) or written
-            parts.append(HEADING_FIGURES.format(day=as_of))
+    elif why.startswith("No new"):
+        parts.append(HEADING_SINCE.format(why=_lower_first(why)))
+    elif why and not _AGE_WHY.fullmatch(why):
+        parts.append(_lower_first(why))
+    if any(re.search(r"\d", str(s.get("text") or "")) for s in sentences):
+        as_of = day(origin.get("figures_as_of")) or written
+        parts.append(HEADING_FIGURES.format(day=as_of))
     return HEADING_JOIN.join(parts)
 
 

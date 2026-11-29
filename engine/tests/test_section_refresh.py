@@ -51,6 +51,7 @@ from tearsheet.section_refresh import (
     newest_version,
     numbers_moved,
     open_flags,
+    out_of_date_on_record,
 )
 from tearsheet.sources import Doc
 from tests.fakes.ai import FakeConnector, answer
@@ -291,10 +292,14 @@ def seed_report(
     origins=None,
     mode="full",
     name=None,
+    bodies=None,
+    complete=True,
 ):
     """One report built straight into the tables. `sections` maps a key to its sentence ids
     (an empty list is a section the run cut); `filings` is the accessions its run used;
-    `origins` maps a key to (written_at, written_report_id, checked_rating) for an update."""
+    `origins` maps a key to (written_at, written_report_id, checked_rating) for an update.
+    `bodies` adds to a section's JSON (its paragraphs or links); `complete` is the report's
+    narrative_complete."""
     n = conn.execute("SELECT COUNT(*) FROM reports").fetchone()[0]
     name = name or f"{n:03d}"
     run_id, report_id = f"run-{name}", f"rep-{name}"
@@ -318,14 +323,15 @@ def seed_report(
         )
         conn.execute(
             "INSERT INTO reports (report_id, run_id, created_at, narrative_complete)"
-            " VALUES (?, ?, ?, 1)",
-            (report_id, run_id, created_at.isoformat()),
+            " VALUES (?, ?, ?, ?)",
+            (report_id, run_id, created_at.isoformat(), int(complete)),
         )
         removed = []
         for key, ids in sections.items():
             body = {
                 "key": key,
                 "sentences": [{"id": f"{key}-{i}", "text": f"text {i}"} for i in ids],
+                **(bodies or {}).get(key, {}),
             }
             conn.execute(
                 "INSERT INTO sections (report_id, key, json) VALUES (?, ?, ?)",
@@ -454,6 +460,109 @@ def test_a_section_cut_in_the_latest_version_is_carried_from_an_earlier_one(data
     src = carry_sources(conn, CIK)
     assert SectionKey.WATCH not in src
     assert SectionKey.BUSINESS in src
+
+
+# News and trends written with nothing to write them from: a run with no press release and
+# article reading off lists links only; one with no trend peer's 10-K says so.
+NOTHING = {
+    "news": {
+        "paragraphs": [
+            "No press releases from the company were found, so this section has no news."
+        ],
+        "links": [{"title": "Coverage", "url": "https://example.com/a", "note": "Not read"}],
+    },
+    "trends": {"paragraphs": ["The trends section has no peer filings in this run."]},
+}
+EMPTY_NEWS_AND_TRENDS = dict(FULL, news=[], trends=[])
+
+
+def test_news_and_trends_written_with_nothing_to_write_from_are_dated_by_that_version(database):
+    """With nothing to write them from, a version's News and trends have no sentence, but
+    they are still its own: they are dated from it, and carried whole, not read as never
+    written (or as an older version's text)."""
+    conn = database.conn
+    seed_report(conn, created_at=DAY1, filings=["K1", "P1"], sections=FULL, name="a")
+    seed_report(
+        conn,
+        created_at=DAY2,
+        filings=["K1", "Q1", "E1", "P1"],
+        sections=EMPTY_NEWS_AND_TRENDS,
+        bodies=NOTHING,
+        prompts=V1,
+        name="b",
+    )
+    src = carry_sources(conn, CIK)
+    for key in (SectionKey.NEWS, SectionKey.TRENDS):
+        assert (src[key].report_id, src[key].written_at) == ("rep-b", DAY2)
+        assert src[key].section["sentences"] == [] and src[key].claims
+    assert src[SectionKey.NEWS].section["links"] == NOTHING["news"]["links"]
+    soon = DAY2 + timedelta(days=3)
+    s = check(src, CURRENT, now=soon, prompts=V1)
+    assert out_of_date(s) == []
+    assert s[SectionKey.NEWS].why == "No press releases or articles to write from"
+    assert s[SectionKey.TRENDS].why == "No peer filings to write from"
+    assert s[SectionKey.NEWS].from_report_id == "rep-b"
+    assert not out_of_date_on_record(conn, CIK, now=soon, prompts=V1)
+    # The 7-day and 90-day rules run from it, and a new filing still dates the trends.
+    later = DAY2 + timedelta(days=8)
+    s = check(src, CURRENT, now=later, prompts=V1)
+    assert out_of_date(s) == [SectionKey.NEWS]
+    assert s[SectionKey.NEWS].why == "8 days old"
+    assert out_of_date_on_record(conn, CIK, now=later, prompts=V1)
+    peer = dict(CURRENT, **{"peer 2003": SourceDoc("P2", date(2026, 10, 12))})
+    s = check(src, peer, now=soon, prompts=V1)
+    assert out_of_date(s) == [SectionKey.TRENDS]
+    assert s[SectionKey.TRENDS].why == "New peer 10-K on 12 Oct"
+    assert check(src, CURRENT, now=DAY2 + timedelta(days=91), prompts=V1)[
+        SectionKey.TRENDS
+    ].why == ("91 days old")
+
+
+def test_news_and_trends_no_version_wrote_text_for_are_dated_too(database):
+    """The company's only version had nothing for its News and trends: they are current from
+    it, not "Not written in any version yet" for good."""
+    conn = database.conn
+    seed_report(
+        conn,
+        created_at=DAY2,
+        filings=["K1", "Q1", "E1", "P1"],
+        sections=EMPTY_NEWS_AND_TRENDS,
+        bodies=NOTHING,
+        prompts=V1,
+    )
+    s = check(carry_sources(conn, CIK), CURRENT, now=DAY2 + timedelta(days=1), prompts=V1)
+    assert out_of_date(s) == []
+    assert "Not written in any version yet" not in {v.why for v in s.values()}
+
+
+def test_an_empty_news_or_trends_counts_only_from_a_complete_version_that_shows_why(database):
+    """A version that stopped (its narrative isn't complete) may never have tried them, and a
+    section cut shows nothing: neither dates them, so the older text is the source."""
+    conn = database.conn
+    seed_report(conn, created_at=DAY1, filings=["K1", "P1"], sections=FULL, name="a")
+    seed_report(
+        conn,
+        created_at=DAY2,
+        filings=["K1"],
+        sections=EMPTY_NEWS_AND_TRENDS,
+        bodies=NOTHING,
+        complete=False,
+        name="b",
+    )
+    seed_report(conn, created_at=DAY3, filings=["K1"], sections=EMPTY_NEWS_AND_TRENDS, name="c")
+    src = carry_sources(conn, CIK)
+    assert src[SectionKey.NEWS].report_id == "rep-a" and src[SectionKey.NEWS].section["sentences"]
+    assert src[SectionKey.TRENDS].report_id == "rep-a"
+    # Only News and trends may be written with no sentence: any other section is cut.
+    seed_report(
+        conn,
+        created_at=DAY3 + timedelta(days=1),
+        filings=["K1"],
+        sections=dict(FULL, business=[]),
+        bodies={"business": {"paragraphs": ["This section couldn't be written in this run."]}},
+        name="d",
+    )
+    assert carry_sources(conn, CIK)[SectionKey.BUSINESS].report_id == "rep-c"
 
 
 def test_a_twice_carried_section_keeps_its_first_date_and_filings(database):
@@ -1159,8 +1268,10 @@ def claim_rows(database, report_id: str, key: str) -> list[dict]:
 
 
 def origin_rows(database, report_id: str) -> dict[str, dict]:
+    """An update's section_origins rows by key, without the writing run's filings they keep
+    (test_a_carried_section_keeps_its_writers_filings_when_that_report_is_erased checks those)."""
     return {
-        r["key"]: dict(r)
+        r["key"]: {k: r[k] for k in r.keys() if k != "written_filings"}
         for r in database.conn.execute(
             "SELECT * FROM section_origins WHERE report_id = ?", (report_id,)
         )
@@ -1448,6 +1559,43 @@ def test_a_twice_carried_section_keeps_its_first_written_date(database, tmp_path
     assert claim_count(database, second.report_id, "business") == claim_count(
         database, base.report_id, "business"
     )
+
+
+def test_a_carried_section_keeps_its_writers_filings_when_that_report_is_erased(database, tmp_path):
+    """The first update carries the business from the base. Once the base is erased (its
+    report and run are gone), the business is still dated by the filings the base's run used,
+    which the update's origin row kept: a second update finds nothing new in it."""
+    conn = database.conn
+    base, first, _ = base_and_update(database, tmp_path)  # Base data: only the news is old
+    business = carry_sources(conn, COMPANY)[SectionKey.BUSINESS]
+    assert (business.report_id, business.written_report_id) == (first.report_id, base.report_id)
+    used = business.filings
+    assert used and used == {
+        f["accession"] for f in section(database, base.report_id, "report")["filings"]
+    }
+    kept = conn.execute(
+        "SELECT key, written_filings FROM section_origins WHERE report_id = ?",
+        (first.report_id,),
+    ).fetchall()
+    written_now = set(json.loads(dict(kept)["news"]))  # rewritten: the first update's own
+    assert written_now == {
+        f["accession"] for f in section(database, first.report_id, "report")["filings"]
+    }
+    assert set(json.loads(dict(kept)["business"])) == used
+
+    report_marks.hide(conn, [base.report_id])
+    assert report_marks.erase(conn, [base.report_id])["erased"] == [base.report_id]
+    assert not conn.execute("SELECT 1 FROM runs WHERE run_id = ?", (base.run_id,)).fetchone()
+    after = carry_sources(conn, COMPANY)[SectionKey.BUSINESS]
+    assert (after.report_id, after.written_report_id, after.filings) == (
+        first.report_id,
+        base.report_id,
+        used,
+    )
+    _, second, ai = run_update(database, tmp_path / "second")
+    assert ai.requests_after_base() == []  # nothing new: nothing rewritten, nothing read
+    origin = section(database, second.report_id, "business")["origin"]
+    assert (origin["status"], origin["why"]) == ("carried", "No new 10-K")
 
 
 def test_templates_are_saved_for_the_numbers_check(database, tmp_path):
@@ -2068,6 +2216,97 @@ def test_an_empty_news_rewrite_shows_todays_news(database, tmp_path):
     assert report["mode_note"].startswith("Updated version: 1 of 6 sections rewritten.")
 
 
+def test_news_and_trends_with_nothing_to_write_from_are_carried_whole(database, tmp_path):
+    """A full report with no press release (article reading off, its true default) and no
+    trend peer's 10-K: its News lists links only and its trends say there are no peer filings.
+    They date the sections from that report, so an update finds nothing out of date, carries
+    them whole and checks nothing in them against a new rating."""
+    conn = database.conn
+    with conn:
+        conn.execute("DELETE FROM settings WHERE key = 'news_articles'")
+    full = Run(
+        conn,
+        LinksOnly(),
+        _client(conn, FakeConnector(default=news_ai)),
+        load(),
+        mode="full",
+        now=RUN_AT,
+        out_dir=tmp_path / "full",
+    )
+    base = asyncio.run(full.run("T0"))
+    old = {key: section(database, base.report_id, key) for key in ("news", "trends")}
+    assert old["news"]["sentences"] == [] and old["news"]["links"]
+    assert old["trends"]["sentences"] == []
+    src = carry_sources(conn, COMPANY)
+    assert {src[k].report_id for k in (SectionKey.NEWS, SectionKey.TRENDS)} == {base.report_id}
+    rated_before(database, base, "an earlier rating")  # every carried section is checked again
+
+    run, update, ai = run_update(database, tmp_path, data=LinksOnly(), fake=news_ai)
+    assert update.status == "done"
+    assert run.writes == frozenset()  # nothing is out of date
+    assert drafted(ai) == set() and "link_search" not in {r.task for r in ai.requests}
+    # The sections with sentences are checked against the new rating; these two have none,
+    # so the call budget counts no check for them either.
+    assert set(checks(ai)) == {"business", "risks", "results", "watch"}
+    assert run._recheck_calls == 4
+    whys = {"news": wording.NOTHING_FOR_NEWS, "trends": wording.NOTHING_FOR_TRENDS}
+    for key, why in whys.items():
+        new = section(database, update.report_id, key)
+        assert new["sentences"] == [] and new["origin"] == {
+            "status": "carried",
+            "written_at": created_at(database, base.report_id),
+            "from_report_id": base.report_id,
+            "why": why,
+            "figures_as_of": None,
+        }
+    news = section(database, update.report_id, "news")
+    assert (news["paragraphs"], news["links"]) == (old["news"]["paragraphs"], old["news"]["links"])
+    complete = conn.execute(
+        "SELECT narrative_complete FROM reports WHERE report_id = ?", (update.report_id,)
+    ).fetchone()[0]
+    assert complete == 1
+    # Carried twice, they keep the first report's date.
+    again = carry_sources(conn, COMPANY)[SectionKey.NEWS]
+    assert (again.report_id, again.written_report_id) == (update.report_id, base.report_id)
+
+
+def test_trends_with_nothing_to_write_from_again_are_todays(database, tmp_path):
+    """Trends with no peer filings, 91 days old: the update's rewrite has nothing to write from
+    either, so it is today's trends, not the old empty one labelled "Couldn't be updated", and
+    the next plan finds it current."""
+    conn = database.conn
+    with conn:
+        conn.execute("DELETE FROM settings WHERE key = 'news_articles'")
+    full = Run(
+        conn,
+        LinksOnly(),
+        _client(conn, FakeConnector(default=news_ai)),
+        load(),
+        mode="full",
+        now=RUN_AT,
+        out_dir=tmp_path / "full",
+    )
+    base = asyncio.run(full.run("T0"))
+    with conn:
+        conn.execute(
+            "UPDATE reports SET created_at = ? WHERE report_id = ?",
+            ((RUN_AT - timedelta(days=TRENDS_DAYS + 1)).isoformat(), base.report_id),
+        )
+    run, update, _ = run_update(database, tmp_path, data=LinksOnly(), fake=news_ai)
+    assert SectionKey.TRENDS in run.writes
+    trends = section(database, update.report_id, "trends")
+    assert trends["sentences"] == []
+    assert (trends["origin"]["status"], trends["origin"]["written_at"]) == (
+        "rewritten",
+        created_at(database, update.report_id),
+    )
+    statuses = check(
+        carry_sources(conn, COMPANY), {}, now=RUN_AT + timedelta(days=1), prompts=current_prompts()
+    )
+    assert not statuses[SectionKey.TRENDS].out_of_date
+    assert statuses[SectionKey.TRENDS].why == wording.NOTHING_FOR_TRENDS
+
+
 def test_a_stopped_update_never_shows_an_unwritten_section_as_updated(database, tmp_path):
     base = run_base(database, tmp_path)
     # A confirmed error stops the business being carried, so nothing can stand in for it.
@@ -2247,6 +2486,33 @@ def test_a_resumed_update_keeps_the_rating_checks_it_made(database, tmp_path, mo
         "carried",
         result.rating,
     )
+
+
+def test_each_rating_check_is_saved_as_it_comes_back(database, tmp_path, monkeypatch):
+    """Tearsheet quits while the carried sections are checked against the new rating: the
+    checks that came back are kept, so a resume never asks them again. Here the trends' check
+    never comes back, and the run ends with it."""
+    monkeypatch.setattr(membership, "MIN_ROWS", 1)
+    base = run_base(database, tmp_path)
+    rated_before(database, base, "Buy")
+
+    class Quit(Exception):
+        pass
+
+    def quits(request):
+        if request.task == "skeptic" and Asked.of(request).task_section == "trends":
+            return Quit("Tearsheet quit")
+        return marking("business")(request)
+
+    with pytest.raises(Quit):
+        logged_update(database, tmp_path, fake=quits)
+    row = database.conn.execute(
+        "SELECT json FROM step_outputs WHERE run_id = 'run-update' AND step = 'recheck'"
+    ).fetchone()
+    assert row is not None, "the business's check wasn't saved"
+    saved = json.loads(row[0])
+    assert saved["rating"] != "Buy"
+    assert saved["checked"] == {"business": True}  # flagged, so a resume rewrites it
 
 
 def test_an_update_without_its_stored_choices_is_not_resumed(database, tmp_path, monkeypatch):

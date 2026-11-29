@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from tearsheet import goal1
+from tearsheet import goal1, wording
 from tearsheet.ai.schemas import SectionKey
 from tearsheet.data.membership import Holdings
 from tearsheet.methodology import Methodology
@@ -75,6 +75,15 @@ _LABELS = {
     "peer": "peer 10-K",
 }
 _NUMERIC_KINDS = {"percent", "ratio", "price", "amount", "count"}
+# The sections a run can write complete with no sentence, because it had nothing to write them
+# from: News with no company press release and no readable article (with article reading off,
+# the default, it lists links only), and Industry trends with no trend peer's 10-K. Such a
+# version is still the section's newest (_written_empty): it dates the section, so the 7-day
+# and 90-day rules run from it, and an update carries it whole, as that version shows it.
+_MAY_BE_EMPTY = {
+    SectionKey.NEWS: wording.NOTHING_FOR_NEWS,
+    SectionKey.TRENDS: wording.NOTHING_FOR_TRENDS,
+}
 
 
 @dataclass(frozen=True)
@@ -226,7 +235,8 @@ def _templates_of(conn: sqlite3.Connection, report_id: str, key: SectionKey) -> 
 
 # A company's versions of the full report that aren't hidden, newest first.
 _VISIBLE_VERSIONS = (
-    "SELECT r.report_id, r.created_at FROM reports r JOIN runs u ON u.run_id = r.run_id"
+    "SELECT r.report_id, r.created_at, r.narrative_complete FROM reports r"
+    " JOIN runs u ON u.run_id = r.run_id"
     " WHERE u.cik = ? AND u.mode = 'full'"
     " AND r.report_id NOT IN (SELECT report_id FROM hidden_reports)"
     " ORDER BY r.created_at DESC, r.report_id DESC"
@@ -239,6 +249,19 @@ def newest_version(conn: sqlite3.Connection, cik: int) -> str | None:
     return row[0] if row else None
 
 
+def _written_empty(key: SectionKey, section: dict[str, Any], complete: bool) -> bool:
+    """Whether a version wrote this section complete with no sentence, having nothing to write
+    it from (_MAY_BE_EMPTY): News or Industry trends, in a version whose narrative is complete
+    (its run didn't stop, and wrote every section it had something for), showing what it found
+    instead: News's paragraph and links, the trends' paragraph. A section cut, or one a run
+    that stopped never wrote, is not: an earlier version may still have it."""
+    return (
+        key in _MAY_BE_EMPTY
+        and complete
+        and bool(section.get("paragraphs") or section.get("links"))
+    )
+
+
 def _version_source(
     conn: sqlite3.Connection,
     report_id: str,
@@ -247,25 +270,32 @@ def _version_source(
     errored: set[str],
     *,
     light: bool = False,
+    complete: bool = True,
 ) -> tuple[CarrySource | None, bool]:
     """This version's copy of a section as a carry source, with whether a confirmed error stops
     it: one in this version (`errored`, its errored sections) or in the version that first wrote
     the text. (None, False) when the version didn't write the section complete (it was cut,
-    left empty or never written here), so an earlier version may have it. `light`: see
+    left empty or never written here), so an earlier version may have it; but a News or trends
+    section written with nothing to write it from is a source, with no sentence
+    (_written_empty). `complete` is the version's narrative_complete. `light`: see
     carry_sources."""
     row = conn.execute(
         "SELECT json FROM sections WHERE report_id = ? AND key = ?", (report_id, key.value)
     ).fetchone()
     section = _json(row[0]) if row else None
-    if not isinstance(section, dict) or not section.get("sentences"):
+    if not isinstance(section, dict):
+        return None, False
+    if not section.get("sentences") and not _written_empty(key, section, complete):
         return None, False
     origin = conn.execute(
-        "SELECT written_at, written_report_id, checked_rating FROM section_origins"
-        " WHERE report_id = ? AND key = ?",
+        "SELECT written_at, written_report_id, checked_rating, written_filings"
+        " FROM section_origins WHERE report_id = ? AND key = ?",
         (report_id, key.value),
     ).fetchone()
+    kept_filings = None
     if origin:
         written_at, written_report_id, checked = _parse_time(origin[0]), origin[1], origin[2]
+        kept_filings = _json(origin[3])
     else:
         written_at, written_report_id = _parse_time(created_at), report_id
         checked = None if light else _rating_of(conn, report_id)
@@ -279,7 +309,11 @@ def _version_source(
     filings: frozenset[str] = frozenset()
     templates = None
     if not light:
-        filings = _run_filings(conn, written_report_id)
+        # The writing run's filings, from its report; once that report is erased, from what
+        # this version's origin row kept of them (an update saves them on every row).
+        filings = _run_filings(conn, written_report_id) or frozenset(
+            a for a in (kept_filings or []) if isinstance(a, str)
+        )
         claims = conn.execute(
             "SELECT * FROM claims WHERE report_id = ? AND section = ? ORDER BY claim_id",
             (report_id, key.value),
@@ -312,21 +346,24 @@ def _version_source(
 
 def carry_sources(conn: sqlite3.Connection, cik: int, *, light: bool = False) -> CarrySources:
     """For each AI section, the newest version that isn't hidden and wrote it complete, with
-    where its text was first written. A section that a confirmed error stops, or that no
-    version wrote complete, is left out. `light` reads only what `check` needs with no filing
+    where its text was first written (News and trends may have been written complete with no
+    sentence, having nothing to write from: _written_empty). A section that a confirmed error
+    stops, or that no version wrote complete, is left out. `light` reads only what `check` needs with no filing
     list (where and when each section was written, and with which prompts), not its claims,
     filings, templates or rating, for counting what is out of date without asking SEC
     (out_of_date_on_record): a light source is never carried."""
     reports = conn.execute(_VISIBLE_VERSIONS, (cik,)).fetchall()
     found: dict[SectionKey, CarrySource] = {}
     stopped: set[SectionKey] = set()
-    for report_id, created_at in reports:
+    for report_id, created_at, complete in reports:
         wanted = [k for k in REPORT_ORDER if k not in found and k not in stopped]
         if not wanted:
             break
         errored = _errored_sections(conn, report_id)
         for key in wanted:
-            source, stop = _version_source(conn, report_id, created_at, key, errored, light=light)
+            source, stop = _version_source(
+                conn, report_id, created_at, key, errored, light=light, complete=bool(complete)
+            )
             if stop:
                 stopped.add(key)
             elif source is not None:
@@ -352,7 +389,8 @@ def chosen_sources(
         report_id = chosen.get(key)
         row = (
             conn.execute(
-                "SELECT created_at FROM reports WHERE report_id = ?", (report_id,)
+                "SELECT created_at, narrative_complete FROM reports WHERE report_id = ?",
+                (report_id,),
             ).fetchone()
             if report_id is not None and report_id not in hidden
             else None
@@ -360,7 +398,12 @@ def chosen_sources(
         if row is None:
             continue
         source, stop = _version_source(
-            conn, report_id, row[0], key, _errored_sections(conn, report_id)
+            conn,
+            report_id,
+            row[0],
+            key,
+            _errored_sections(conn, report_id),
+            complete=bool(row[1]),
         )
         if stop:
             stopped.add(key)
@@ -421,7 +464,8 @@ def check(
 ) -> dict[SectionKey, Status]:
     """Which carried sections are out of date, and why. `current` is today's chosen document
     for each filing role ("10-K", "10-Q", "earnings 8-K", "peer <cik>"); `prompts` the current
-    version of every prompt."""
+    version of every prompt. A News or trends source written with nothing to write it from
+    (_written_empty) is dated as any other; while it is current, its why says so."""
     now = _aware(now)
     result: dict[SectionKey, Status] = {}
     for key in REPORT_ORDER:
@@ -438,6 +482,8 @@ def check(
         new_roles = tuple(role for role, _ in new)
         age = now - _aware(source.written_at)
         days = age.days
+        # Written with nothing to write it from: what it says while it is current.
+        nothing = None if source.section.get("sentences") else _MAY_BE_EMPTY.get(key)
 
         if any(
             _prompt_version(source.prompts, name) != _prompt_version(prompts, name)
@@ -445,14 +491,15 @@ def check(
         ):
             out, why = True, "Written with an older prompt"
         elif key is SectionKey.NEWS:
-            out, why = age > timedelta(days=NEWS_DAYS), f"{days} days old"
+            out = age > timedelta(days=NEWS_DAYS)
+            why = f"{days} days old" if out or nothing is None else nothing
         elif new:
             out = True
             why = "; ".join(f"New {role_label(role)} on {doc.filed:%-d %b}" for role, doc in new)
         elif key is SectionKey.TRENDS and age > timedelta(days=TRENDS_DAYS):
             out, why = True, f"{days} days old"
         else:
-            out, why = False, _no_new(key)
+            out, why = False, nothing or _no_new(key)
         result[key] = Status(key, out, why, source.written_at, source.report_id, new_roles)
     return result
 

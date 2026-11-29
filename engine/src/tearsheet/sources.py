@@ -132,6 +132,12 @@ async def _current_sources(
         "10-K": doc(sec_data.latest(filings, "10-K")),
         "10-Q": doc(sec_data.latest(filings, "10-Q")),
     }
+    # A known limit: the filing list says which 8-K is an earnings one (item 2.02), but not
+    # whether it carries the EX-99.1 release, so this names it even when it has none. `fetch`
+    # reads the 8-K's index and takes only its EX-99.1, so it uses no earnings 8-K for such a
+    # company. Its Recent results can then read out of date at every Refresh confirm ("New
+    # earnings release on …"), while the run itself decides from the documents it fetched
+    # (pipeline._decide_writes) and finds nothing new.
     for role, filing in _release_filings(filings, today):
         if role == "earnings 8-K":
             chosen[role] = doc(filing)

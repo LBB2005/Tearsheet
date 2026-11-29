@@ -609,7 +609,8 @@ class Run:
            against, the skeptic checks it once against today's. One it flags (a sentence
            removed or noted) is rewritten, in either mode (the confirm's "up to M"); one it
            passes is carried as checked against today's rating. Each check's outcome is saved
-           (the `recheck` output), so a resume of the run makes only the checks it never made.
+           as it comes back (the `recheck` output), so a resume of the run, even after a quit
+           in the middle of the checks, makes only the checks it never made.
 
         It runs before step 9's link search and call budget projection, so a rewrite it adds
         is searched for and counted there, and step 10 starts the reads that rewrite needs."""
@@ -624,20 +625,29 @@ class Run:
             if numbers_moved(source.templates, self._section_placeholders(key, values)):
                 self.whys.setdefault(key, wording.FIGURES_MOVED)  # a late filing's why stays
                 (writes if self.update.ticked is None else late).add(key)
+        # A section carried with no sentence (News or trends that had nothing to write from)
+        # has nothing to check.
         keys = [
             key
             for key in self.sections
             if key not in writes
             and key in self.carry
+            and self.carry[key].section.get("sentences")
             and self.carry[key].checked_rating != rating.rating
         ]
         outcomes = self._saved_checks(rating.rating) if keys else {}
         asked = [key for key in keys if key not in outcomes] if self.ai is not None else []
         if asked:
             self._recheck_calls = len(asked)
-            made = await self._parallel([lambda key=key: self._check_carried(key) for key in asked])
-            outcomes.update((k, f) for k, f in zip(asked, made, strict=True) if f is not None)
-            self._save_checks(rating.rating, outcomes)
+
+            async def check_and_save(key: SectionKey) -> bool | None:
+                flagged = await self._check_carried(key)
+                if flagged is not None:
+                    outcomes[key] = flagged
+                    self._save_checks(rating.rating, outcomes)
+                return flagged
+
+            await self._parallel([lambda key=key: check_and_save(key) for key in asked])
         for key in keys:
             flagged = outcomes.get(key)
             if flagged:
@@ -777,8 +787,11 @@ class Run:
         kept_old, dated the day of this version. News with nothing to be written from today
         (no press release, no readable article) is the exception: it is today's News, with the
         links this run's search found, as a full report shows it, because old news only gets
-        older. With nothing to carry, a stopped one is still not_updated; any other is left
-        unwritten, as a full report leaves it."""
+        older. So are trends with nothing to be written from today (no trend peer's 10-K) when
+        what there is to carry has no sentence either (it had nothing to write from then): it is
+        today's, with today's date, rather than the old one labelled. With nothing to carry, a
+        stopped one is still not_updated; any other is left unwritten, as a full report leaves
+        it."""
         # The labels' days are the Mac's calendar days, as every date this feature shows.
         today = _local_date(datetime.fromisoformat(created_at))
         for key in self.sections:
@@ -791,7 +804,9 @@ class Run:
                     self.whys[key] = wording.NOT_UPDATED_YET.format(
                         written=_local_date(source.written_at)
                     )
-            elif key is SectionKey.NEWS and key in self.empty_sections:
+            elif key in self.empty_sections and (
+                key is SectionKey.NEWS or source is None or not source.section.get("sentences")
+            ):
                 continue
             elif source is not None:
                 self.fallbacks[key] = "kept_old"
@@ -822,11 +837,13 @@ class Run:
         body["origin"] = self._origin(key)
         return body
 
-    def _save_carried(self, report_id: str) -> None:
+    def _save_carried(self, report_id: str, filings: list[str]) -> None:
         """Inside save()'s transaction: the carried sections' claims under the new version (kept
         and removed, with their checks; only the claim and report IDs change), and one
         section_origins row per AI section. Sentence IDs start with their section's key
-        (narrate.py), so a copied claim can't take a rewritten section's ID."""
+        (narrate.py), so a copied claim can't take a rewritten section's ID. Each row keeps the
+        accessions of the run that wrote its text (`filings`, this run's, for one written now),
+        so a later update still dates it once that run's report is erased."""
         created_at = self.conn.execute(
             "SELECT created_at FROM reports WHERE report_id = ?", (report_id,)
         ).fetchone()[0]
@@ -858,6 +875,7 @@ class Run:
                     source.written_report_id if source else report_id,
                     source.checked_rating if source and key not in self.rechecked else rating,
                     origin["why"],
+                    json.dumps(sorted(source.filings) if source else filings),
                 )
             )
         self.conn.executemany(
@@ -867,7 +885,7 @@ class Run:
         )
         self.conn.executemany(
             "INSERT INTO section_origins (report_id, key, status, written_at, written_report_id,"
-            " checked_rating, why) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            " checked_rating, why, written_filings) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             origins,
         )
 
@@ -3237,7 +3255,7 @@ class Run:
             ]
             self.conn.executemany("INSERT INTO claims VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
             if self.update is not None:
-                self._save_carried(report_id)
+                self._save_carried(report_id, [d.accession for d in docs])
             if self.mode == "full":
                 # Not through `_save_step`, and replay doesn't compare it (replay.COMPARED_STEPS).
                 self.conn.execute(

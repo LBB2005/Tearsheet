@@ -90,9 +90,6 @@ SECTION_CALLS = 3
 # Each new filing a rewritten section reads (its items' reads), and News's link search.
 CALLS_PER_NEW_FILING = 2
 LINK_SEARCH_CALLS = 1
-# Seconds per AI call before a typical report is known: a full report is about 30 AI calls and 2
-# minutes (the section refresh design's figures). Afterwards the typical report's own pace.
-SECONDS_PER_CALL = 4
 # The steps that make AI calls (pipeline.STEPS): the link search, the filings' reads, the
 # sections' writing and their checks. The rest is code, which every update runs (R28).
 AI_STEPS = frozenset({"news", "extract", "narrate", "verify"})
@@ -514,14 +511,14 @@ def update_estimate(
     *,
     writes: Iterable[SectionKey],
     per_section: float | None = None,
-) -> tuple[int, int, int]:
-    """An updated version's (calls, calls_max, seconds). `calls` adds up the rewrites of the
-    sections in `writes` (rewrite_calls, so it is the sum of those sections' own calls).
-    `calls_max` adds, for each carried section (one with a version to carry it from), one
-    skeptic check against a changed rating and the rewrite it may send the section to, its new
-    filings' reads included. Seconds scale the typical report's time by calls (SECONDS_PER_CALL
-    a call before a typical report is known). `per_section` is section_calls(conn), when the
-    caller already has it."""
+) -> tuple[int, int]:
+    """An updated version's (calls, calls_max). `calls` adds up the rewrites of the sections in
+    `writes` (rewrite_calls, so it is the sum of those sections' own calls). `calls_max` adds,
+    for each carried section (one with a version to carry it from), one skeptic check against a
+    changed rating and the rewrite it may send the section to, its new filings' reads included.
+    `per_section` is section_calls(conn), when the caller already has it. Its time is the app's
+    to work out (updateSeconds, from typical_report's code_seconds and its calls), so the plan
+    card, the Refresh confirm and the line's strip all time an update the same way."""
     if per_section is None:
         per_section = section_calls(conn)
     writes = set(writes)
@@ -531,12 +528,7 @@ def update_estimate(
         for s in statuses
         if s.key not in writes and s.from_report_id is not None
     )
-    typical = typical_report(conn)
-    if typical and typical["ai_calls"] > 0:
-        seconds = round(typical["seconds"] * calls / typical["ai_calls"])
-    else:
-        seconds = calls * SECONDS_PER_CALL
-    return calls, calls_max, seconds
+    return calls, calls_max
 
 
 @dataclass

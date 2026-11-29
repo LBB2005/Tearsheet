@@ -1654,7 +1654,7 @@ class Server:
             }
             for s in statuses
         ]
-        entry.calls, entry.calls_max, _ = update_estimate(
+        entry.calls, entry.calls_max = update_estimate(
             self.db.conn, statuses, writes=writes, per_section=per_section
         )
 

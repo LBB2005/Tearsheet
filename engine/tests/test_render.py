@@ -17,6 +17,7 @@ from tearsheet.render import (
     open_link,
     origin_line,
     render_html,
+    version_year,
 )
 from tests.test_report_numbers import TABLES
 
@@ -52,7 +53,7 @@ def report(sentence_text: str) -> dict:
     return {
         "company": "Example <Co>",
         "ticker": "EXM",
-        "run_at": "2026-11-05",
+        "run_at": "5 Nov 2026 01:00 UTC",  # as pipeline.save writes it
         "mode_note": "",
         "sections": [
             {
@@ -1041,11 +1042,23 @@ def test_full_reports_have_no_origin_line():
             _origin("not_updated", None, "Not written in any version yet"),
             "Not written in any version yet",
         ),
+        # A late section says when it was written, then why it is late.
         (
             _origin(
                 "late",
                 "2026-11-05T09:00:00+00:00",
                 "A new 10-Q came out on 27 Nov, after this refresh was confirmed",
+            ),
+            "Written 5 Nov · a new 10-Q came out on 27 Nov, after this refresh was confirmed",
+        ),
+        (
+            _origin("late", "2026-11-05T09:00:00+00:00", "Its figures moved more than 10%"),
+            "Written 5 Nov · its figures moved more than 10%",
+        ),
+        # One with nothing to carry has no date to give: its why alone.
+        (
+            _origin(
+                "late", None, "A new 10-Q came out on 27 Nov, after this refresh was confirmed"
             ),
             "A new 10-Q came out on 27 Nov, after this refresh was confirmed",
         ),
@@ -1053,6 +1066,14 @@ def test_full_reports_have_no_origin_line():
 )
 def test_origin_lines_by_status(origin, line):
     assert origin_line(origin, sentences=[{"text": "No figures here."}]) == line
+
+
+def test_a_late_section_with_figures_says_as_of_when():
+    o = _origin("late", "2026-11-05T10:00:00+00:00", "Its figures moved more than 10%")
+    o["figures_as_of"] = "2026-11-05T10:00:00+00:00"
+    assert origin_line(o, sentences=[{"text": "Up 3%."}]) == (
+        "Written 5 Nov · its figures moved more than 10% · figures as of 5 Nov"
+    )
 
 
 def test_the_year_is_added_when_it_isnt_the_versions():
@@ -1069,6 +1090,27 @@ def test_an_updated_reports_headings_carry_their_line_in_the_html():
     r["sections"][0]["origin"] = _origin("carried", "2025-12-05T10:00:00+00:00", "No new 10-K")
     html = render_html(r, mode="file")
     assert "Written 5 Dec 2025 · no new 10-K since" in html
+
+
+def test_the_versions_year_is_read_from_its_run_date():
+    assert version_year({"run_at": "27 Nov 2026 06:02 UTC"}) == 2026
+    assert version_year({"run_at": "2026-11-05"}) == 2026  # an ISO date is read too
+    assert version_year({"run_at": None}) is None
+    assert version_year({}) is None
+
+
+@pytest.mark.parametrize(("zone", "year"), [("America/Los_Angeles", 2026), ("UTC", 2027)])
+def test_the_versions_year_is_the_local_one(monkeypatch, zone, year):
+    import time
+
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    try:
+        # 06:02 UTC on New Year's Day is still New Year's Eve in California.
+        assert version_year({"run_at": "1 Jan 2027 06:02 UTC"}) == year
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 @pytest.mark.parametrize(

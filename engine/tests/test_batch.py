@@ -1584,8 +1584,8 @@ def test_an_update_estimate_counts_each_rewrite_and_what_the_rating_check_could_
     statuses = _statuses()
     news = [SectionKey.NEWS]
     # No full run measured yet: 3 calls a section, 2 more for each new filing it reads, 1 more
-    # for News's link search, and about 4 seconds a call.
-    assert update_estimate(conn, statuses, writes=news) == (4, 4 + (1 + 3) + 6 + 8 + 4, 16)
+    # for News's link search. (Its time is the app's to work out: updateSeconds.)
+    assert update_estimate(conn, statuses, writes=news) == (4, 4 + (1 + 3) + 6 + 8 + 4)
     # (narrate + skeptic calls) / sections written, over the latest full runs: 4, 5 and 6 a
     # section, so 5. An update's own runs are left out.
     _measured_run(conn, 0, narrate=6, skeptic=18, sections=6)
@@ -1596,21 +1596,15 @@ def test_an_update_estimate_counts_each_rewrite_and_what_the_rating_check_could_
     calls = (5 + 2) + (5 + 4) + (5 + 1) + 5  # risks, results, news, watch
     # Up to: one skeptic check and a rewrite for each carried section (business, trends).
     most = calls + (1 + 5) + (1 + 5)
-    # Seconds scale from the typical report (240 seconds, 34 calls) by calls.
-    assert update_estimate(conn, statuses, writes=out_of_date) == (
-        calls,
-        most,
-        round(240 * calls / 34),
-    )
+    assert update_estimate(conn, statuses, writes=out_of_date) == (calls, most)
     # Ticked News only: the other carried sections may each be checked and rewritten, their
     # new filings read; What to watch has nothing to carry, so nothing to check.
     assert update_estimate(conn, statuses, writes=news) == (
         6,
         6 + (1 + 5) + (1 + 7) + (1 + 9) + (1 + 5),
-        round(240 * 6 / 34),
     )
     # The numbers only: no call, unless the rating changes.
-    calls_none, most_none, seconds_none = update_estimate(conn, statuses, writes=[])
-    assert (calls_none, seconds_none) == (0, 0)
+    calls_none, most_none = update_estimate(conn, statuses, writes=[])
+    assert calls_none == 0
     assert most_none == (1 + 5) + (1 + 7) + (1 + 9) + (1 + 6) + (1 + 5)
     db.close()

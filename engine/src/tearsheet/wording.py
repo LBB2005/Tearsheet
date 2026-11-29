@@ -43,6 +43,12 @@ LINE_CLEARED_WHILE_CHECKING = (
     "The line was cleared while this was being checked, so nothing was added."
 )
 
+# Why a News or Industry trends section that is current has no sentence (section_refresh.check):
+# the version it comes from had nothing to write it from. The Refresh confirm shows it in its
+# Why column, and an updated version's heading after the date.
+NOTHING_FOR_NEWS = "No press releases or articles to write from"
+NOTHING_FOR_TRENDS = "No peer filings to write from"
+
 # The date line under each section heading of an updated version (render.origin_line), e.g.
 # "Written 5 Nov · no new 10-K since" or "Updated 26 Nov · new 10-Q · figures as of 5 Nov".
 HEADING_JOIN = " · "

@@ -538,6 +538,36 @@ def test_line_groups_count_whats_out_of_date_without_asking_sec(tmp_path):
     h.server.close()
 
 
+def test_news_and_trends_with_nothing_to_write_from_settle(tmp_path):
+    """Companies whose News lists links only and whose trends had no peer filings: the "Out
+    of date" count (from what is stored) and the plan's SEC check agree. Current, such a
+    company is up to date; its News is out of date once it is more than 7 days old."""
+    from tests.test_section_refresh import EMPTY_NEWS_AND_TRENDS, NOTHING
+
+    h = lists_server(tmp_path)
+    conn = h.server.db.conn
+    _seed(h, 1000, 1, sections=EMPTY_NEWS_AND_TRENDS, bodies=NOTHING)  # all current
+    _seed(h, 1001, 10, sections=EMPTY_NEWS_AND_TRENDS, bodies=NOTHING)  # its news 10 days old
+    for cik in (1000, 1001):
+        _log_official(conn, tmp_path, cik, NOW - timedelta(days=1))
+
+    async def go():
+        await h.server.start()
+        groups = await h.call("line_groups", {})
+        plan = await h.call("plan_line", {"group": "out_of_date"}, id_=2)
+        return groups["result"], plan["result"]
+
+    groups, plan = run(go())
+    assert groups["out_of_date"] == 1
+    assert [i["ticker"] for i in plan["items"]] == ["T1"]
+    statuses = {s["key"]: s for s in plan["items"][0]["statuses"]}
+    assert [k for k, s in statuses.items() if s["out_of_date"]] == ["news"]
+    assert statuses["news"]["why"] == "10 days old"
+    assert statuses["trends"]["why"] == "No peer filings to write from"
+    assert [(s["query"], s["kind"]) for s in plan["skipped"]] == [("T0", "up_to_date")]
+    h.server.close()
+
+
 @pytest.mark.parametrize(
     "error",
     [
