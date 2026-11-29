@@ -108,15 +108,20 @@ export function freshSettings(over: Partial<SettingsResult> = {}): SettingsResul
   return settings({ keys: { massive: 'missing', fred: 'missing' }, sec_contact_email: null, primary_tool: null, setup_done: false, lockdown: {}, price_download: { state: 'no_key', companies_ready: 0, companies: 503 }, ...over })
 }
 
+// When the fake reports were written: 2 pm on this Mac's clock, so each is on its day ("Nov 5")
+// in every time zone the tests run in, as the app shows a report's local day. (A fixed UTC time
+// is the next day east of about UTC+10.)
+const writtenOn = (month: number, day: number) => new Date(2026, month - 1, day, 14).toISOString()
+
 export const COMPANIES: CompanyRow[] = [
-  { cik: 320193, ticker: 'AAPL', name: 'Apple Inc.', report_id: 'r-aapl-2', report_date: '2026-11-05', created_at: '2026-11-05T14:00:00Z', reports: 2, report_ids: ['r-aapl-2', 'r-aapl-1'], price: 230.1, price_date: '2026-11-06', since_report: 0.012, rating: 'Buy', official: true, sector: 'Information Technology', pinned: false },
-  { cik: 789019, ticker: 'MSFT', name: 'Microsoft Corp', report_id: 'r-msft-1', report_date: '2026-11-03', created_at: '2026-11-03T14:00:00Z', reports: 1, report_ids: ['r-msft-1'], price: 420.5, price_date: '2026-11-06', since_report: -0.03, rating: 'Hold', official: false, sector: 'Information Technology', pinned: false }
+  { cik: 320193, ticker: 'AAPL', name: 'Apple Inc.', report_id: 'r-aapl-2', report_date: '2026-11-05', created_at: writtenOn(11, 5), reports: 2, report_ids: ['r-aapl-2', 'r-aapl-1'], price: 230.1, price_date: '2026-11-06', since_report: 0.012, rating: 'Buy', official: true, sector: 'Information Technology', pinned: false },
+  { cik: 789019, ticker: 'MSFT', name: 'Microsoft Corp', report_id: 'r-msft-1', report_date: '2026-11-03', created_at: writtenOn(11, 3), reports: 1, report_ids: ['r-msft-1'], price: 420.5, price_date: '2026-11-06', since_report: -0.03, rating: 'Hold', official: false, sector: 'Information Technology', pinned: false }
 ]
 
 export const REPORTS: ReportSummary[] = [
-  { report_id: 'r-aapl-2', run_id: 'run-a2', cik: 320193, ticker: 'AAPL', name: 'Apple Inc.', created_at: '2026-11-05T14:00:00Z', rating: 'Buy', narrative_complete: true, kept_because: 'official' },
-  { report_id: 'r-msft-1', run_id: 'run-m1', cik: 789019, ticker: 'MSFT', name: 'Microsoft Corp', created_at: '2026-11-03T14:00:00Z', rating: 'Hold', narrative_complete: true, kept_because: null },
-  { report_id: 'r-aapl-1', run_id: 'run-a1', cik: 320193, ticker: 'AAPL', name: 'Apple Inc.', created_at: '2026-10-01T14:00:00Z', rating: 'Hold', narrative_complete: true, kept_because: null }
+  { report_id: 'r-aapl-2', run_id: 'run-a2', cik: 320193, ticker: 'AAPL', name: 'Apple Inc.', created_at: writtenOn(11, 5), rating: 'Buy', narrative_complete: true, kept_because: 'official' },
+  { report_id: 'r-msft-1', run_id: 'run-m1', cik: 789019, ticker: 'MSFT', name: 'Microsoft Corp', created_at: writtenOn(11, 3), rating: 'Hold', narrative_complete: true, kept_because: null },
+  { report_id: 'r-aapl-1', run_id: 'run-a1', cik: 320193, ticker: 'AAPL', name: 'Apple Inc.', created_at: writtenOn(10, 1), rating: 'Hold', narrative_complete: true, kept_because: null }
 ]
 
 export const BAR: ReportBar = { close: 230.1, close_date: '2026-11-06', previous_close: 228.4, rating: 'Buy', capped: false, red_flags: [], range: { bear: 190, base: 250, bull: 290 }, percentile: 72, peers: 38 }

@@ -4,6 +4,9 @@ import type { ReportSummary } from '../../shared/protocol'
 import { flagClaimId, nextView, oneColumn, otherReports, renderOptions, reportChoice, reportSubtitle, shownSide, TWO_COLUMNS_MIN } from './view'
 
 const NOW = new Date(2026, 10, 6, 12)
+// A time on this Mac's clock, as the engine stores it (an ISO time in UTC): the dates below are
+// the local day in every time zone the tests run in, as the app shows them.
+const at = (year: number, month: number, day: number, hour: number, minute = 0) => new Date(year, month - 1, day, hour, minute).toISOString()
 
 const summary = (report_id: string, created_at: string, cik: number | null = 1045810, rating: string | null = 'Hold'): ReportSummary => ({
   report_id,
@@ -19,17 +22,18 @@ const summary = (report_id: string, created_at: string, cik: number | null = 104
 
 describe('reportSubtitle', () => {
   it('gives the date and the claims kept', () => {
-    expect(reportSubtitle('2026-11-05T22:25:18.528109+00:00', 41, NOW)).toBe('Report of Nov 5, 41 claims kept')
-    expect(reportSubtitle('2026-11-05T22:25:18+00:00', 1, NOW)).toBe('Report of Nov 5, 1 claim kept')
-    expect(reportSubtitle('2026-11-05T22:25:18+00:00', 0, NOW)).toBe('Report of Nov 5, 0 claims kept')
+    // The engine writes microseconds too.
+    expect(reportSubtitle(at(2026, 11, 5, 22, 25).replace('.000Z', '.528109+00:00'), 41, NOW)).toBe('Report of Nov 5, 41 claims kept')
+    expect(reportSubtitle(at(2026, 11, 5, 22, 25), 1, NOW)).toBe('Report of Nov 5, 1 claim kept')
+    expect(reportSubtitle(at(2026, 11, 5, 22, 25), 0, NOW)).toBe('Report of Nov 5, 0 claims kept')
   })
 
   it('leaves the count out when it is not stored', () => {
-    expect(reportSubtitle('2026-11-05T22:25:18+00:00', null, NOW)).toBe('Report of Nov 5')
+    expect(reportSubtitle(at(2026, 11, 5, 22, 25), null, NOW)).toBe('Report of Nov 5')
   })
 
   it('adds the year for an older year', () => {
-    expect(reportSubtitle('2025-03-02T10:00:00+00:00', 12, NOW)).toBe('Report of Mar 2, 2025, 12 claims kept')
+    expect(reportSubtitle(at(2025, 3, 2, 10), 12, NOW)).toBe('Report of Mar 2, 2025, 12 claims kept')
   })
 })
 
@@ -55,13 +59,13 @@ describe('otherReports', () => {
 
 describe('reportChoice', () => {
   it('names a report by its date, with its rating, and says it is a full one', () => {
-    expect(reportChoice(summary('rep-old', '2026-11-03T12:30:00+00:00'), NOW)).toEqual({ label: 'Report of Nov 3 · full', note: 'Hold' })
-    expect(reportChoice(summary('rep-old', '2026-11-03T12:30:00+00:00', 1045810, null), NOW)).toEqual({ label: 'Report of Nov 3 · full', note: 'No rating' })
-    expect(reportChoice({ ...summary('rep-old', '2026-11-03T12:30:00+00:00'), updated: null }, NOW).label).toBe('Report of Nov 3 · full')
+    expect(reportChoice(summary('rep-old', at(2026, 11, 3, 12, 30)), NOW)).toEqual({ label: 'Report of Nov 3 · full', note: 'Hold' })
+    expect(reportChoice(summary('rep-old', at(2026, 11, 3, 12, 30), 1045810, null), NOW)).toEqual({ label: 'Report of Nov 3 · full', note: 'No rating' })
+    expect(reportChoice({ ...summary('rep-old', at(2026, 11, 3, 12, 30)), updated: null }, NOW).label).toBe('Report of Nov 3 · full')
   })
 
   it('an updated version says how much was rewritten', () => {
-    const row = { ...summary('rep-up', '2026-11-26T09:00:00Z'), updated: { rewritten: 4, sections: 6 } }
+    const row = { ...summary('rep-up', at(2026, 11, 26, 9)), updated: { rewritten: 4, sections: 6 } }
     expect(reportChoice(row, NOW)).toEqual({ label: 'Nov 26 · updated (4 of 6 sections)', note: 'Hold' })
     expect(reportChoice({ ...row, updated: { rewritten: 0, sections: 6 } }, NOW).label).toBe('Nov 26 · updated (0 of 6 sections)')
   })
@@ -77,7 +81,7 @@ describe('reportChoice', () => {
   })
 
   it('adds the year to an older date, as shortDate does', () => {
-    expect(reportChoice(summary('rep-old', '2025-11-03T12:30:00+00:00'), NOW).label).toBe('Report of Nov 3, 2025 · full')
+    expect(reportChoice(summary('rep-old', at(2025, 11, 3, 12, 30)), NOW).label).toBe('Report of Nov 3, 2025 · full')
   })
 })
 
