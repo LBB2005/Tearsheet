@@ -277,6 +277,12 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _local_date(moment: datetime) -> date:
+    """A stored time's day on the Mac's calendar: every date a section refresh shows is the
+    local day. A time with no zone is UTC, as the engine stores every time."""
+    return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).astimezone().date()
+
+
 def new_run_id(now: datetime | None = None) -> str:
     return f"run-{(now or _now()):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:6]}"
 
@@ -728,8 +734,9 @@ class Run:
 
     def _origin(self, key: SectionKey, created_at: str | None = None) -> dict[str, Any]:
         """Where an update's AI section comes from: rewritten now (at `created_at`, the new
-        version's time), or carried with the date its text was first written. `figures_as_of`
-        is that date when a carried sentence quotes a figure (it has a digit). A rewrite that
+        version's time), or carried with the time its text was first written. `figures_as_of`
+        is that time when a carried sentence quotes a figure (it has a digit), stored whole as
+        `written_at` is, so the heading shows its day on the Mac's calendar. A rewrite that
         ended with no sentence carries the old text as kept_old, or as not_updated when the run
         stopped before drafting it. A section no version can give (a confirmed error, or never
         written), not late and not rewritten, isn't updated."""
@@ -759,7 +766,7 @@ class Run:
             "written_at": source.written_at.isoformat(),
             "from_report_id": source.report_id,
             "why": why,
-            "figures_as_of": source.written_at.date().isoformat() if figures else None,
+            "figures_as_of": source.written_at.isoformat() if figures else None,
         }
 
     def _fall_back(self, claims, drafts, created_at: str) -> None:
@@ -772,7 +779,8 @@ class Run:
         links this run's search found, as a full report shows it, because old news only gets
         older. With nothing to carry, a stopped one is still not_updated; any other is left
         unwritten, as a full report leaves it."""
-        today = datetime.fromisoformat(created_at).date()
+        # The labels' days are the Mac's calendar days, as every date this feature shows.
+        today = _local_date(datetime.fromisoformat(created_at))
         for key in self.sections:
             if key not in self.writes or claims.get(key):
                 continue
@@ -780,12 +788,16 @@ class Run:
             if self.ai_stopped is not None and key not in drafts:
                 self.fallbacks[key] = "not_updated"
                 if source is not None:
-                    self.whys[key] = wording.NOT_UPDATED_YET.format(written=source.written_at)
+                    self.whys[key] = wording.NOT_UPDATED_YET.format(
+                        written=_local_date(source.written_at)
+                    )
             elif key is SectionKey.NEWS and key in self.empty_sections:
                 continue
             elif source is not None:
                 self.fallbacks[key] = "kept_old"
-                self.whys[key] = wording.KEPT_OLD.format(today=today, written=source.written_at)
+                self.whys[key] = wording.KEPT_OLD.format(
+                    today=today, written=_local_date(source.written_at)
+                )
 
     def _without_fallen(self, removed: list[Claim], split: dict[str, int]):
         """The sentences the checks removed, without those of a rewrite whose old text is
@@ -3129,7 +3141,7 @@ class Run:
                 methodology.insert(
                     4,
                     wording.UPDATED_FROM.format(
-                        day=format_value("date", datetime.fromisoformat(base_at[0]).date())
+                        day=format_value("date", _local_date(datetime.fromisoformat(base_at[0])))
                     ),
                 )
         methodology += self.notes

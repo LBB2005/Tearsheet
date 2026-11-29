@@ -1226,7 +1226,8 @@ def test_carried_sections_are_copied_exactly(database, tmp_path):
         "written_at": created_at(database, base.report_id),
         "from_report_id": base.report_id,
         "why": "No new 10-K",
-        "figures_as_of": base_day,  # its sentences quote figures
+        # Its sentences quote figures: as of when they were written, the whole time stored.
+        "figures_as_of": created_at(database, base.report_id),
     }
     assert "origin" not in old
     # Only a claim's ID and report change; its checks, citations and stance are the base's.
@@ -1304,9 +1305,10 @@ def test_rewritten_sections_say_so(database, tmp_path):
     assert (
         report["mode_note"] == "Updated version: 4 of 6 sections rewritten. No prediction logged."
     )
+    base_on = (RUN_AT - timedelta(days=21)).astimezone()  # the base's day on the Mac's calendar
     assert (
-        "Updated from the report of 15 Oct 2026; the other sections are carried over with their dates."
-        in report["methodology"]
+        f"Updated from the report of {base_on.day} {base_on:%b %Y}; the other sections are"
+        " carried over with their dates." in report["methodology"]
     )
     # The code-written sections carry no origin: they are always today's.
     assert [s["key"] for s in report["sections"] if "origin" not in s] == [
@@ -1427,7 +1429,7 @@ def test_a_twice_carried_section_keeps_its_first_written_date(database, tmp_path
     business = section(database, second.report_id, "business")
     assert business["origin"]["from_report_id"] == first.report_id
     assert business["origin"]["written_at"].startswith(base_day)
-    assert business["origin"]["figures_as_of"] == base_day
+    assert business["origin"]["figures_as_of"] == created_at(database, base.report_id)
     assert business["sentences"] == section(database, base.report_id, "business")["sentences"]
     rows = origin_rows(database, second.report_id)
     assert rows["business"]["written_report_id"] == base.report_id
@@ -1440,7 +1442,7 @@ def test_a_twice_carried_section_keeps_its_first_written_date(database, tmp_path
         first_day,
         first.report_id,
     )
-    assert risks["figures_as_of"] == first_day[:10]
+    assert risks["figures_as_of"] == first_day
     assert rows["risks"]["written_report_id"] == first.report_id
     # Its claims came along twice, under each version's own IDs.
     assert claim_count(database, second.report_id, "business") == claim_count(
@@ -1753,7 +1755,7 @@ def test_moved_numbers_in_a_ticked_refresh_label_the_section_late(database, tmp_
         "written_at": created_at(database, base.report_id),
         "from_report_id": base.report_id,
         "why": "Its figures moved more than 10%",
-        "figures_as_of": (RUN_AT - timedelta(days=1)).date().isoformat(),
+        "figures_as_of": created_at(database, base.report_id),
     }
     row = origin_rows(database, update.report_id)["business"]
     assert (row["status"], row["why"]) == ("late", "Its figures moved more than 10%")
@@ -1860,8 +1862,9 @@ def test_the_newest_late_filing_names_the_why(database, tmp_path):
 
 # --- Fallbacks, resume and the same prediction -------------------------------------------------
 
-# The day the base report is dated, as a label prints it.
-BASE_DAY = f"{RUN_AT - timedelta(days=21):%-d %b}"  # 15 Oct
+# The day the base report is dated, as a label prints it: on the Mac's calendar (14 Oct in
+# California, 15 Oct in UTC).
+BASE_DAY = f"{(RUN_AT - timedelta(days=21)).astimezone():%-d %b}"
 STOPPED = f"Not updated yet: the run stopped. This is the {BASE_DAY} text."
 
 
@@ -1896,7 +1899,8 @@ def refusing(*sections: str, fake=clean_ai):
 
 
 def day_of(stamp: str) -> str:
-    return f"{datetime.fromisoformat(stamp):%-d %b}"
+    """A stored time's day as a label prints it: on the Mac's calendar."""
+    return f"{datetime.fromisoformat(stamp).astimezone():%-d %b}"
 
 
 def without_ids(rows: list[dict]) -> list[dict]:
@@ -1923,6 +1927,49 @@ def test_the_fallback_labels_read_as_the_spec_says():
     )
 
 
+@pytest.mark.parametrize(("zone", "day"), [("America/Los_Angeles", "14 Oct"), ("UTC", "15 Oct")])
+def test_every_date_an_update_shows_is_the_local_day(database, tmp_path, monkeypatch, zone, day):
+    """The base was written at 01:00 UTC on 15 Oct: 6 pm on 14 Oct in California. A carried
+    heading's date and its "figures as of", the labels of a rewrite that kept its old text or
+    never ran, and the methodology's line all give that day on the Mac's calendar."""
+    import time
+
+    from tearsheet.render import origin_line, version_year
+
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    try:
+        # News, 21 days old, is rewritten; its checks remove every sentence, so it keeps its
+        # old text. The business is carried, and its sentences quote figures.
+        base, kept, _ = base_and_update(database, tmp_path, fake=refusing("news"))
+        assert created_at(database, base.report_id) == "2026-10-15T01:00:00+00:00"
+        report = section(database, kept.report_id, "report")
+        by_key = {s["key"]: s for s in report["sections"]}
+        business = by_key["business"]
+        assert origin_line(
+            business["origin"], sentences=business["sentences"], year=version_year(report)
+        ) == (f"Written {day} · no new 10-K since · figures as of {day}")
+        today = day_of(created_at(database, kept.report_id))
+        assert by_key["news"]["origin"]["why"] == (
+            f"Couldn't be updated on {today}; this is the {day} text."
+        )
+        assert (
+            f"Updated from the report of {day} 2026; the other sections are carried over with"
+            " their dates." in report["methodology"]
+        )
+        # A new 10-Q sends the risks to a rewrite, and the drafts meet a usage limit: the risks
+        # keep the base's text, carried through the first update.
+        _, stopped, _ = run_update(database, tmp_path / "stopped", data=NewQuarter(), fake=limited)
+        assert stopped.status == "stopped"
+        risks = section(database, stopped.report_id, "risks")
+        assert (
+            risks["origin"]["why"] == f"Not updated yet: the run stopped. This is the {day} text."
+        )
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
 def test_an_empty_rewrite_carries_the_old_text_labelled(database, tmp_path):
     # The news, 21 days old, is the only section rewritten. Its checks remove every sentence,
     # in its draft and again in its one rewrite.
@@ -1940,7 +1987,7 @@ def test_an_empty_rewrite_carries_the_old_text_labelled(database, tmp_path):
         "written_at": created_at(database, base.report_id),
         "from_report_id": base.report_id,
         "why": label,
-        "figures_as_of": base_day,
+        "figures_as_of": created_at(database, base.report_id),
     }
     assert origin_rows(database, update.report_id)["news"] == {
         "report_id": update.report_id,
@@ -2056,7 +2103,7 @@ def test_a_stopped_update_never_shows_an_unwritten_section_as_updated(database, 
             "written_at": created_at(database, base.report_id),
             "from_report_id": base.report_id,
             "why": STOPPED,
-            "figures_as_of": base_day,
+            "figures_as_of": created_at(database, base.report_id),
         }
         assert claim_count(database, update.report_id, key) == claim_count(
             database, base.report_id, key
