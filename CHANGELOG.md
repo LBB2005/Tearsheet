@@ -8,6 +8,28 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ### Added
 
+- Refresh, section by section. **Refresh** now makes a new, dated version of a report that rewrites
+  only the sections that are out of date and carries the rest over with their dates, their
+  citations and any open flags. The rating, range, score and valuation are always worked out again
+  from today's data, so an updated version makes the same prediction a full report would, and it is
+  official by the same 30-day rule. The confirm lists each section with when it was written and why
+  it is out of date (a newer 10-K or 10-Q, an earnings release, a peer's 10-K, News older than 7
+  days, Trends older than 90 days, a newer prompt), with a tick box each, the AI calls and time, and
+  "Write a full report instead". Nothing out of date offers **Update the numbers only** (no AI
+  calls). A carried section is checked again by the skeptic when the rating has moved.
+- Each section of an updated version shows its date under its heading, in the report and in the
+  PDF, Excel and slide-deck downloads: "Written 5 Nov · no new 10-K since · figures as of 5 Nov",
+  "Updated 27 Nov".
+- The report's date menu labels each version "full" or "updated (4 of 6 sections)" and lists every
+  version of the company.
+- The line plans updates. For companies that already have a report, the plan card offers **Update
+  what's out of date** (the default), **Write full reports** or **Leave out**, counts each kind,
+  gives the AI calls and time, and says when the next official slots open. A new quick add,
+  **Out of date (N)**, queues an update for every company with something out of date, oldest first.
+- The Watchlist's **Queue** plans updates too, and when nothing needs one it says why and when the
+  next official slot opens ("All 11 are up to date. The next official slot opens Dec 9.").
+- The engine CLI's `run --full --update [--sections risks,news]`, for tests.
+
 - Export all data: **File → Export All Data…**, or **Export… → Excel, all data** in the
   prediction log, saves one Excel file to Downloads with every company's latest prediction, every
   prediction, the report's key numbers with peer medians and percentiles, the factor scores, and
@@ -24,6 +46,10 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ### Fixed
 
+- The report's date at the top shows the day it was written where you are: a report written at
+  10 pm on Nov 27 no longer reads Nov 28.
+- Time and AI-call estimates for the line come from your own finished reports, not a fixed 40
+  calls a report.
 - A REIT that tags its rent only as lease income now has the right revenue. Camden's read $15M
   for $1.55B (an operating margin of 8,627.9%), and Equity Residential's was blank. A REIT with no
   total revenue tag now takes the larger of its lease income and its contract revenue. Other
