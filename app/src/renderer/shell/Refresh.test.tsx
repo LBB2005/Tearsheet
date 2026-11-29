@@ -9,7 +9,7 @@ import { describe, expect, test, vi } from 'vitest'
 
 import type { SectionName } from '../../preload/api'
 import type { LineItem, SectionStatus } from '../../shared/protocol'
-import { ALWAYS_REDONE, EACH_AT_ITS_TURN } from '../../shared/wording'
+import { ALWAYS_REDONE, allUpToDate, EACH_AT_ITS_TURN } from '../../shared/wording'
 import { RefreshSheet } from '../overlays/RefreshSheet'
 import { openReport, renderApp } from '../test/app'
 import { bridge, emit, fail, line, lineItem, ok } from '../test/bridge'
@@ -29,7 +29,7 @@ describe('Refresh from the sidebar', () => {
   test('asks first, saying how old the report is and that it will be official, then adds it to the line', async () => {
     const { user } = await renderApp()
     await refreshFromMenu(user, 'AAPL')
-    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL'], { existing: 'update' })
+    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL'], { existing: 'update', sections: [] })
     expect(await confirm().findByText(/^Your latest AAPL report is from Nov 5/)).toBeInTheDocument()
     expect(confirm().getByText('It will be a new official prediction in your log.')).toBeInTheDocument()
     expect(confirm().getByText('Your old report stays. Switch between them from the report’s date at the top.')).toBeInTheDocument()
@@ -125,7 +125,7 @@ describe('Refresh on the report page', () => {
     const { user } = await renderApp()
     await openReport(user, 'AAPL')
     await user.click(screen.getByRole('button', { name: 'Refresh' }))
-    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL'], { existing: 'update' })
+    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL'], { existing: 'update', sections: [] })
     expect(await confirm().findByText(/^Your latest AAPL report is from Nov 5/)).toBeInTheDocument()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -146,7 +146,7 @@ describe('a second Refresh while the confirm is open', () => {
     expect(await confirm().findByText(/^Your latest AAPL report is from Nov 5/)).toBeInTheDocument()
     // The sidebar stays clickable beside the sheet (its scrim covers the page only).
     await refreshFromMenu(user, 'MSFT')
-    await waitFor(() => expect(bridge.planLine).toHaveBeenLastCalledWith(['MSFT'], { existing: 'update' }))
+    await waitFor(() => expect(bridge.planLine).toHaveBeenLastCalledWith(['MSFT'], { existing: 'update', sections: [] }))
     expect(await confirm().findByText(/^Your latest MSFT report is from Nov 3/)).toBeInTheDocument()
     await user.click(confirm().getByRole('button', { name: 'Write a new report' }))
     expect(bridge.addToLine).toHaveBeenCalledWith(['MSFT'], { existing: 'full' })
@@ -157,7 +157,8 @@ describe('a second Refresh while the confirm is open', () => {
 
 // plan_line with existing "update", as the engine answers for AAPL: four of its six sections out
 // of date, each with the calls its rewrite takes (19 in all, at most 27 if the rating changes).
-const WRITTEN = '2026-11-05T12:00:00+00:00'
+// Written at noon on 5 Nov on this Mac's clock, so it is 5 Nov in every time zone.
+const WRITTEN = new Date(2026, 10, 5, 12).toISOString()
 const status = (key: SectionName, title: string, out: boolean, why: string, calls = 3): SectionStatus => ({
   key,
   title,
@@ -177,6 +178,11 @@ const STATUSES: SectionStatus[] = [
 ]
 const updateItem = (ticker: string, over: Partial<LineItem> = {}): LineItem => lineItem(ticker, { kind: 'update', statuses: STATUSES, calls: 19, calls_max: 27, ...over })
 const updatePlan = (items: LineItem[] = [updateItem('AAPL')]) => ok({ items, skipped: [], line: line() })
+// What the engine answers the one-company check (sections: []) for a company with nothing out of
+// date and no official slot open: an update with every section current, which the line's queue
+// (several companies, a group, the Watchlist) would leave out as up to date.
+const CURRENT = STATUSES.map((s) => ({ ...s, out_of_date: false }))
+const upToDateItem = (ticker: string) => updateItem(ticker, { official: false, sections: [], statuses: CURRENT, calls: 0, calls_max: 31 })
 
 // The sheet on its own, as App opens it for AAPL.
 function openConfirm() {
@@ -192,7 +198,7 @@ const sections = async () => within(await confirm().findByRole('table', { name: 
 describe('the per-section confirm', () => {
   test('the confirm ticks the out-of-date sections and sends exactly those', async () => {
     const { user, onStart } = openConfirm()
-    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL'], { existing: 'update' })
+    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL'], { existing: 'update', sections: [] })
     const table = await sections()
     // One row per section: its title, the day it was written, why, and the tick box.
     const rows = table.getAllByRole('row').slice(1)
@@ -245,7 +251,7 @@ describe('the per-section confirm', () => {
     for (const name of ['Risks', 'Recent results', 'News and views', 'What to watch']) await user.click(table.getByRole('checkbox', { name }))
     expect(confirm().queryByRole('button', { name: /^Rewrite/ })).toBeNull()
     // Each carried section may still be checked against a changed rating, and rewritten.
-    expect(confirm().getByText('No AI calls (up to 31 if the rating changes).')).toBeInTheDocument()
+    expect(confirm().getByText('No AI calls (up to 31 if the rating changes), about a minute.')).toBeInTheDocument()
     await user.click(confirm().getByRole('button', { name: 'Update the numbers only' }))
     expect(onStart).toHaveBeenCalledWith({ tickers: ['AAPL'], existing: 'update', sections: [] })
   })
@@ -270,6 +276,67 @@ describe('the per-section confirm', () => {
     expect(await confirm().findByText('The line is full.')).toBeInTheDocument()
     expect(onClose).not.toHaveBeenCalled()
     expect(table.getByRole('checkbox', { name: 'Risks' })).toBeEnabled()
+  })
+})
+
+describe('a confirm with nothing out of date', () => {
+  test('one company still lists its sections, and offers the numbers only, any section or a full report', async () => {
+    bridge.planLine.mockResolvedValueOnce(updatePlan([upToDateItem('AAPL')]))
+    const onStart = vi.fn<(ask: RefreshAsk) => Promise<string | null>>(async () => null)
+    const user = userEvent.setup()
+    render(<RefreshSheet asked={[{ ticker: 'AAPL', created_at: WRITTEN }]} busy={false} onStart={onStart} onClose={vi.fn()} />)
+    // Asked with no section ticked yet, so the check never leaves it out as up to date.
+    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL'], { existing: 'update', sections: [] })
+    const table = await sections()
+    expect(table.getAllByRole('checkbox').map((box) => (box as HTMLInputElement).checked)).toEqual([false, false, false, false, false, false])
+    expect(confirm().getByText('No AI calls (up to 31 if the rating changes), about a minute.')).toBeInTheDocument()
+    expect(confirm().getByText('It won’t be an official prediction: AAPL was rated in the last 30 days.')).toBeInTheDocument()
+    expect(confirm().getByRole('button', { name: 'Write a full report instead' })).toBeEnabled()
+    await user.click(confirm().getByRole('button', { name: 'Update the numbers only' }))
+    expect(onStart).toHaveBeenCalledWith({ tickers: ['AAPL'], existing: 'update', sections: [] })
+  })
+
+  test('one company: a section ticked by hand is rewritten, and the full report is one click away', async () => {
+    bridge.planLine.mockResolvedValueOnce(updatePlan([upToDateItem('AAPL')]))
+    const onStart = vi.fn<(ask: RefreshAsk) => Promise<string | null>>(async () => null)
+    const user = userEvent.setup()
+    render(<RefreshSheet asked={[{ ticker: 'AAPL', created_at: WRITTEN }]} busy={false} onStart={onStart} onClose={vi.fn()} />)
+    await user.click((await sections()).getByRole('checkbox', { name: 'Risks' }))
+    await user.click(confirm().getByRole('button', { name: 'Rewrite 1 section' }))
+    expect(onStart).toHaveBeenLastCalledWith({ tickers: ['AAPL'], existing: 'update', sections: ['risks'] })
+  })
+
+  test('several all up to date offer full reports only, for all of them', async () => {
+    const skipped = ['AAPL', 'MSFT'].map((t) => ({ query: t, reason: `${t} is up to date.`, kind: 'up_to_date' as const }))
+    bridge.planLine.mockResolvedValueOnce(ok({ items: [], skipped, line: line(), next_slots: [{ day: '2026-12-08', count: 2 }] }))
+    const onStart = vi.fn<(ask: RefreshAsk) => Promise<string | null>>(async () => null)
+    const user = userEvent.setup()
+    const asked = [
+      { ticker: 'AAPL', created_at: WRITTEN },
+      { ticker: 'MSFT', created_at: WRITTEN }
+    ]
+    render(<RefreshSheet asked={asked} busy={false} onStart={onStart} onClose={vi.fn()} />)
+    // Several are asked as the line's queue would write them.
+    expect(bridge.planLine).toHaveBeenCalledWith(['AAPL', 'MSFT'], { existing: 'update' })
+    expect(await confirm().findByText(allUpToDate(2))).toBeInTheDocument()
+    expect(confirm().getByText('The next 2 official slots open Dec 8.')).toBeInTheDocument()
+    expect(confirm().queryByRole('button', { name: /^Update/ })).toBeNull()
+    await user.click(confirm().getByRole('button', { name: 'Write full reports instead' }))
+    expect(onStart).toHaveBeenCalledWith({ tickers: ['AAPL', 'MSFT'], existing: 'full' })
+  })
+
+  test('of several, the full reports include those found up to date', async () => {
+    bridge.planLine.mockResolvedValueOnce(ok({ items: [updateItem('AAPL')], skipped: [{ query: 'MSFT', reason: 'MSFT is up to date.', kind: 'up_to_date' }], line: line() }))
+    const onStart = vi.fn<(ask: RefreshAsk) => Promise<string | null>>(async () => null)
+    const user = userEvent.setup()
+    const asked = [
+      { ticker: 'AAPL', created_at: WRITTEN },
+      { ticker: 'MSFT', created_at: WRITTEN }
+    ]
+    render(<RefreshSheet asked={asked} busy={false} onStart={onStart} onClose={vi.fn()} />)
+    expect(within(await confirm().findByRole('list', { name: 'Left out' })).getByText('MSFT is up to date.')).toBeInTheDocument()
+    await user.click(confirm().getByRole('button', { name: 'Write full reports instead' }))
+    expect(onStart).toHaveBeenCalledWith({ tickers: ['AAPL', 'MSFT'], existing: 'full' })
   })
 })
 

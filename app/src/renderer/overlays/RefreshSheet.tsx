@@ -8,7 +8,10 @@
 // with what is out of date at its turn, or written as full reports. Start adds them to the line;
 // Esc or Cancel closes it. Tab stays inside the sheet, and the focus goes back where it was once
 // it closes. The sheet takes the focus as it opens, so Return alone starts nothing: AI calls are
-// spent only once a button is clicked, or pressed from the keyboard after tabbing to it.
+// spent only once a button is clicked, or pressed from the keyboard after tabbing to it. One
+// company is checked with no section ticked yet (`sections: []`), so it always comes back with
+// its sections, even with nothing out of date and no official slot open (which the line's queue,
+// asked for several companies, leaves out as up to date).
 
 import { useEffect, useId, useRef, useState } from 'react'
 
@@ -43,7 +46,8 @@ export function RefreshSheet({ asked, busy, onStart, onClose }: RefreshSheetProp
     let live = true
     // A company with a finished report comes back as an update, with its sections; one without, a full report.
     const tickers = asked.map((a) => a.ticker)
-    void window.tearsheet.planLine(tickers, { existing: 'update' }).then((reply) => {
+    const opts = asked.length === 1 ? { existing: 'update' as const, sections: [] } : { existing: 'update' as const }
+    void window.tearsheet.planLine(tickers, opts).then((reply) => {
       if (!live) return
       if (reply.ok && reply.result) setPlan(reply.result)
       else setProblem(reply.error?.message || 'The companies couldn’t be checked.')
@@ -76,8 +80,8 @@ export function RefreshSheet({ asked, busy, onStart, onClose }: RefreshSheetProp
   const one = asked.length === 1
   const text = plan ? refreshText(asked, plan, { busy, ticked: ticked ?? undefined }) : null
   const title = text?.title ?? (one ? (asked[0].created_at ? `Refresh ${asked[0].ticker}?` : `Write a ${asked[0].ticker} report?`) : `Refresh ${asked.length} reports?`)
-  // "Write a full report instead": the same companies, written whole.
-  const full: RefreshAsk | null = text?.full && text.ask ? { tickers: text.ask.tickers, existing: 'full' } : null
+  // "Write a full report instead": the same companies (and any found up to date), written whole.
+  const full: RefreshAsk | null = text?.full ? text.fullAsk : null
   // A tick on or off; the rest stay as they are, in report order.
   const flip = (key: SectionName) => setTicked((text?.sections ?? []).filter((row) => (row.key === key ? !row.ticked : row.ticked)).map((row) => row.key))
 

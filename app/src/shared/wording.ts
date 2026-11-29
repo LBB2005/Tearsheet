@@ -14,3 +14,7 @@ export const ALWAYS_REDONE = 'Rating, range, score and valuation are always work
 // Under the per-company list when several companies are refreshed: each update finds what is out
 // of date when its turn in the line comes, which may be more than the confirm found.
 export const EACH_AT_ITS_TURN = 'Each one rewrites what’s out of date when its turn comes.'
+// The Refresh confirm for several companies when the engine's check finds every one up to date
+// (nothing out of date, and no official slot open, so an update would change nothing): the
+// confirm offers full reports only.
+export const allUpToDate = (n: number): string => `${n === 2 ? 'Both' : `All ${n}`} are up to date, so there’s nothing to update.`

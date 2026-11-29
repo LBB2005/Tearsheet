@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { SectionName } from '../../preload/api'
 import type { LineItem, LinePlan, LineTypical, SectionStatus } from '../../shared/protocol'
-import { ALWAYS_REDONE, EACH_AT_ITS_TURN } from '../../shared/wording'
+import { ALWAYS_REDONE, allUpToDate, EACH_AT_ITS_TURN } from '../../shared/wording'
 import { CALLS_PER_REPORT } from '../home/line'
 import { ageText, refreshNote, refreshText, sectionRows, updateCost } from './refresh'
 
@@ -18,8 +18,9 @@ const plan = (items: LineItem[], skipped: LinePlan['skipped'] = [], typical: Lin
 })
 
 // A company with a report, as plan_line's SEC check finds it with existing "update": four of its
-// six sections out of date (the spec's drawing), each with the calls its rewrite takes.
-const WRITTEN = '2026-11-05T12:00:00+00:00'
+// six sections out of date (the spec's drawing), each with the calls its rewrite takes. Written at
+// noon on 5 Nov on this Mac's clock, so it is 5 Nov in every time zone the tests run in.
+const WRITTEN = new Date(2026, 10, 5, 12).toISOString()
 const status = (key: SectionName, title: string, out: boolean, why: string, calls = 3, from: string | null = 'r-aapl-2'): SectionStatus => ({
   key,
   title,
@@ -182,6 +183,58 @@ describe('refreshText for several companies', () => {
     expect(t.start).toBe('Write 2 new reports')
   })
 
+  it('the full choice writes those found up to date too, in the order asked', () => {
+    // JPM has nothing out of date and no official slot open: the line's queue leaves it out.
+    const skipped = [{ query: 'JPM', reason: 'JPM is up to date.', kind: 'up_to_date' as const }]
+    const t = refreshText(asked, plan([update('AAPL'), update('MSFT')], skipped), { busy: false, now: NOW })
+    expect(t.start).toBe('Update 2 reports')
+    expect(t.ask).toEqual({ tickers: ['AAPL', 'MSFT'], existing: 'update' })
+    expect(t.skipped).toEqual(skipped)
+    expect(t.full).toBe('Write full reports instead')
+    expect(t.fullAsk).toEqual({ tickers: ['AAPL', 'MSFT', 'JPM'], existing: 'full' })
+    // One that is in the line already can't be written either way.
+    const inLine = [{ query: 'MSFT', reason: 'MSFT is already in the line.', kind: 'in_line' as const }, ...skipped]
+    expect(refreshText(asked, plan([update('AAPL')], inLine), { busy: false, now: NOW }).fullAsk).toEqual({ tickers: ['AAPL', 'JPM'], existing: 'full' })
+  })
+
+  it('every one up to date offers full reports only, and says so', () => {
+    const skipped = asked.map((a) => ({ query: a.ticker, reason: `${a.ticker} is up to date.`, kind: 'up_to_date' as const }))
+    const t = refreshText(asked, { ...plan([], skipped), next_slots: [{ day: '2026-12-08', count: 3 }] }, { busy: false, now: NOW })
+    expect(t.title).toBe('Refresh 3 reports?')
+    expect(t.lines).toEqual([allUpToDate(3), 'The next 3 official slots open Dec 8.'])
+    expect(allUpToDate(3)).toBe('All 3 are up to date, so there’s nothing to update.')
+    expect(allUpToDate(2)).toBe('Both are up to date, so there’s nothing to update.')
+    // The line says it once, in place of the same reason three times.
+    expect(t.skipped).toEqual([])
+    expect(t.start).toBeNull()
+    expect(t.ask).toBeNull()
+    expect(t.full).toBe('Write full reports instead')
+    expect(t.fullAsk).toEqual({ tickers: ['AAPL', 'MSFT', 'JPM'], existing: 'full' })
+  })
+
+  it('with nothing to update but some up to date, lists why and offers those as full reports', () => {
+    const skipped = [
+      { query: 'AAPL', reason: 'AAPL is already in the line.', kind: 'in_line' as const },
+      { query: 'MSFT', reason: 'MSFT is up to date.', kind: 'up_to_date' as const },
+      { query: 'JPM', reason: 'JPM is up to date.', kind: 'up_to_date' as const }
+    ]
+    const t = refreshText(asked, plan([], skipped), { busy: false, now: NOW })
+    expect(t.lines).toEqual([])
+    expect(t.skipped).toEqual(skipped)
+    expect(t.start).toBeNull()
+    expect(t.full).toBe('Write full reports instead')
+    expect(t.fullAsk).toEqual({ tickers: ['MSFT', 'JPM'], existing: 'full' })
+  })
+
+  it('when the rest have no report yet, a second choice writes the up-to-date ones too', () => {
+    const skipped = [{ query: 'MSFT', reason: 'MSFT is up to date.', kind: 'up_to_date' as const }]
+    const t = refreshText(asked, plan([item('AAPL'), item('JPM')], skipped), { busy: false, now: NOW, perReport: 300 })
+    expect(t.start).toBe('Write 2 new reports')
+    expect(t.ask).toEqual({ tickers: ['AAPL', 'JPM'], existing: 'full' })
+    expect(t.full).toBe('Write full reports for all 3')
+    expect(t.fullAsk).toEqual({ tickers: ['AAPL', 'MSFT', 'JPM'], existing: 'full' })
+  })
+
   it('none that can be added says so, with no Start', () => {
     const skipped = asked.map((a) => ({ query: a.ticker, reason: `${a.ticker} is already in the line.`, kind: 'in_line' as const }))
     const t = refreshText(asked, plan([], skipped), { busy: true, now: NOW })
@@ -189,6 +242,7 @@ describe('refreshText for several companies', () => {
     expect(t.lines).toEqual([])
     expect(t.skipped).toEqual(skipped)
     expect(t.start).toBeNull()
+    expect(t.full).toBeNull()
   })
 })
 
@@ -255,7 +309,8 @@ describe('refreshText for one company with a report: an updated version, section
 
     const none = refreshText(asked, plan([update('AAPL')]), { busy: false, now: NOW, ticked: [] })
     expect(none.start).toBe('Update the numbers only')
-    expect(none.after[1]).toBe('No AI calls (up to 31 if the rating changes).')
+    // The numbers only still take their steps without AI: 60 s before a typical report is known.
+    expect(none.after[1]).toBe('No AI calls (up to 31 if the rating changes), about a minute.')
     expect(none.ask).toEqual({ tickers: ['AAPL'], existing: 'update', sections: [] })
   })
 
@@ -270,7 +325,32 @@ describe('refreshText for one company with a report: an updated version, section
     const t = refreshText(asked, plan([update('AAPL', { statuses: fresh })]), { busy: false, now: NOW })
     expect(t.after[1]).toBe('About 19 AI calls, about 2 min.')
     const none = refreshText(asked, plan([update('AAPL', { statuses: fresh.map((s) => ({ ...s, from_report_id: null })) })]), { busy: false, now: NOW, ticked: [] })
-    expect(none.after[1]).toBe('No AI calls.')
+    expect(none.after[1]).toBe('No AI calls, about a minute.')
+    // The typical report's steps without AI (90 s), when it is known.
+    const typical = plan([update('AAPL', { statuses: fresh.map((s) => ({ ...s, from_report_id: null })) })], [], { seconds: 300, ai_calls: 30, runs: 5, code_seconds: 90 })
+    expect(refreshText(asked, typical, { busy: false, now: NOW, ticked: [] }).after[1]).toBe('No AI calls, about 2 min.')
+  })
+
+  it('with nothing out of date and no official slot open, still offers every section, the numbers only and a full report', () => {
+    // As the engine answers the confirm's one-company check (sections: []): an update with every
+    // section current, which the line's queue would leave out as up to date.
+    const current = STATUSES.map((s) => ({ ...s, out_of_date: false }))
+    const t = refreshText(asked, plan([update('AAPL', { official: false, statuses: current, sections: [], calls: 0, calls_max: 31 })]), { busy: false, now: NOW })
+    expect(t.title).toBe('Refresh AAPL?')
+    expect(t.sections.map((r) => [r.key, r.ticked])).toEqual(STATUSES.map((s) => [s.key, false]))
+    expect(t.after).toEqual([
+      ALWAYS_REDONE,
+      'No AI calls (up to 31 if the rating changes), about a minute.',
+      'It won’t be an official prediction: AAPL was rated in the last 30 days.',
+      'Your old report stays. Switch between them from the report’s date at the top.'
+    ])
+    expect(t.start).toBe('Update the numbers only')
+    expect(t.ask).toEqual({ tickers: ['AAPL'], existing: 'update', sections: [] })
+    expect(t.full).toBe('Write a full report instead')
+    expect(t.fullAsk).toEqual({ tickers: ['AAPL'], existing: 'full' })
+    // Any section can still be ticked.
+    const ticked = refreshText(asked, plan([update('AAPL', { official: false, statuses: current, sections: [], calls: 0, calls_max: 31 })]), { busy: false, now: NOW, ticked: ['business'] })
+    expect(ticked.start).toBe('Rewrite 1 section')
   })
 
   it('inside 30 days it won’t be official, and while busy it waits its turn', () => {
@@ -301,7 +381,7 @@ describe('sectionRows', () => {
   })
 
   it('marks a section never written with a dash, and a year that isn’t this one', () => {
-    const rows = sectionRows(update('AAPL', { statuses: [{ ...STATUSES[0], written_at: null }, { ...STATUSES[1], written_at: '2025-12-30T12:00:00+00:00' }] }), NOW)
+    const rows = sectionRows(update('AAPL', { statuses: [{ ...STATUSES[0], written_at: null }, { ...STATUSES[1], written_at: new Date(2025, 11, 30, 12).toISOString() }] }), NOW)
     expect(rows.map((r) => r.written)).toEqual(['—', 'Dec 30, 2025'])
   })
 

@@ -7,16 +7,20 @@
 // A company with a finished report gets an updated version (spec 2026-11-26 section refresh, §2):
 // the confirm lists its sections, each with the day it was written and why it would be rewritten,
 // and ticks the out-of-date ones. Exactly the ticked ones are rewritten; none ticked updates the
-// numbers only; a full report is one click away. Several companies selected in the sidebar go
-// into the line together: updated, each rewriting whatever is out of date at its turn (a full
-// report for one with none yet), or all written as full reports. When none of them has a finished
-// report, they are full reports, as before. A stock's right-click menu asks the same confirm for a
-// company with no report yet ("Write a report…"): then there is no latest report.
+// numbers only; a full report is one click away. For one company the check is asked with no
+// section ticked yet (`sections: []`), so a company with nothing out of date and no official
+// slot open still comes back as an update, with its sections: the confirm always offers them, the
+// numbers only and a full report. Several companies selected in the sidebar go into the line
+// together: updated, each rewriting whatever is out of date at its turn (a full report for one
+// with none yet), or all written as full reports, those found up to date included. When none of
+// them has a finished report, they are full reports, as before. A stock's right-click menu asks
+// the same confirm for a company with no report yet ("Write a report…"): then there is no latest
+// report.
 
 import type { SectionName } from '../../preload/api'
 import type { LineItem, LinePlan, LineSkip } from '../../shared/protocol'
-import { ALWAYS_REDONE, EACH_AT_ITS_TURN } from '../../shared/wording'
-import { aboutLong, callsPerReportOf, joinNames, lineTime, officialNote, perReportOf, plural, updateSeconds, usualReport } from '../home/line'
+import { ALWAYS_REDONE, allUpToDate, EACH_AT_ITS_TURN } from '../../shared/wording'
+import { aboutLong, callsPerReportOf, joinNames, lineTime, officialNote, perReportOf, plural, slotsOpen, updateSeconds, usualReport } from '../home/line'
 import { dayFirstToMonthFirst, localDate, localDay } from '../nav'
 
 // What the confirm asks the line for (useRun.refresh, the engine's add_to_line): a full report, or
@@ -99,11 +103,11 @@ export function updateCost(item: LineItem, ticked: SectionName[]): { calls: numb
 }
 
 // "About 14 AI calls (up to 22 if the rating changes), about a minute.", the parenthesis only
-// when the most is more; "No AI calls." for the numbers only. `inAll`: several companies' total.
+// when the most is more; "No AI calls, about a minute." for the numbers only, which still take
+// their steps without AI (updateSeconds). `inAll`: several companies' total.
 export function costText(cost: { calls: number; max: number; seconds: number }, inAll = false): string {
   const upTo = cost.max > cost.calls ? ` (up to ${cost.max.toLocaleString('en-US')} if the rating changes)` : ''
-  if (cost.calls === 0) return `No AI calls${upTo}.`
-  const calls = `About ${cost.calls.toLocaleString('en-US')} AI ${cost.calls === 1 ? 'call' : 'calls'}`
+  const calls = cost.calls === 0 ? 'No AI calls' : `About ${cost.calls.toLocaleString('en-US')} AI ${cost.calls === 1 ? 'call' : 'calls'}`
   return `${calls}${upTo}, ${aboutLong(cost.seconds)}${inAll ? ' in all' : ''}.`
 }
 
@@ -129,14 +133,27 @@ export interface RefreshText {
   // The Start button's words, or null when nothing can be written.
   start: string | null
   // The second choice under it, for an update: "Write a full report instead" (several: "Write
-  // full reports instead"), which asks for the same companies as full reports.
+  // full reports instead"), and what it asks the line for (`fullAsk`): the same companies as full
+  // reports, with any the check found up to date (several companies only).
   full: string | null
+  fullAsk: RefreshAsk | null
   // What Start asks the line for, or null when nothing can be written.
   ask: RefreshAsk | null
 }
 
 // The parts a confirm without them leaves empty.
-const nothing = (): Pick<RefreshText, 'ages' | 'sections' | 'after' | 'cost' | 'skipped' | 'full'> => ({ ages: [], sections: [], after: [], cost: null, skipped: [], full: null })
+const nothing = (): Pick<RefreshText, 'ages' | 'sections' | 'after' | 'cost' | 'skipped' | 'full' | 'fullAsk'> => ({ ages: [], sections: [], after: [], cost: null, skipped: [], full: null, fullAsk: null })
+
+// What a plan for these companies asks the line for, in the order they were asked: one for every
+// company it plans and every one its check found up to date (a full report writes those too).
+function fullOf(asked: Refreshing[], plan: LinePlan): RefreshAsk {
+  const tickers = [...plan.items.map((it) => it.ticker), ...plan.skipped.filter((s) => s.kind === 'up_to_date').map((s) => s.query)]
+  const place = (ticker: string) => {
+    const at = asked.findIndex((a) => a.ticker === ticker)
+    return at < 0 ? asked.length : at
+  }
+  return { tickers: [...tickers].sort((a, b) => place(a) - place(b)), existing: 'full' }
+}
 
 // What the confirm says. `busy`: a report is being written, or the line has more to come, so
 // these wait their turn. `ticked`: one company's update, the sections ticked so far (the
@@ -178,6 +195,7 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
         ],
         start: sections.length === 0 ? 'Update the numbers only' : `Rewrite ${plural(sections.length, 'section', 'sections')}`,
         full: 'Write a full report instead',
+        fullAsk: full,
         ask: { tickers: [it.ticker], existing: 'update', sections }
       }
     }
@@ -209,7 +227,28 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
     }
   }
 
-  if (n === 0) return { ...nothing(), title: 'None of these can be refreshed now', lines: [], skipped: plan.skipped, start: null, ask: null }
+  // Those the check found up to date (nothing out of date, no official slot open) can still be
+  // written as full reports, so the full choice covers them too.
+  const upToDate = plan.skipped.filter((s) => s.kind === 'up_to_date')
+  const fullAsk = fullOf(asked, plan)
+  const fullLabel = fullAsk.tickers.length === 1 ? 'Write a full report instead' : 'Write full reports instead'
+  if (n === 0 && upToDate.length === 0) return { ...nothing(), title: 'None of these can be refreshed now', lines: [], skipped: plan.skipped, start: null, ask: null }
+  if (n === 0) {
+    // Nothing to update: full reports are the one choice. When every one is up to date, a line
+    // says so (and when official slots open again), in place of a list of the same reason.
+    const all = upToDate.length === asked.length && plan.skipped.length === upToDate.length
+    const next = plan.next_slots?.[0]
+    return {
+      ...nothing(),
+      title: `Refresh ${plural(asked.length, 'report', 'reports')}?`,
+      lines: all ? [allUpToDate(asked.length), ...(next ? [slotsOpen(next, now)] : [])] : [],
+      skipped: all ? [] : plan.skipped,
+      start: null,
+      full: fullLabel,
+      fullAsk,
+      ask: null
+    }
+  }
   const tickers = items.map((it) => it.ticker)
   // None with a finished report: full reports, as Refresh wrote them before updates.
   if (!items.some(isUpdate))
@@ -228,6 +267,8 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
       ],
       skipped: plan.skipped,
       start: n === 1 ? 'Write a new report' : `Write ${n} new reports`,
+      // Those found up to date aren't in Start's: the second choice writes them too.
+      ...(upToDate.length > 0 ? { full: `Write full reports for all ${fullAsk.tickers.length}`, fullAsk } : {}),
       ask: { tickers, existing: 'full' }
     }
   // Each update rewrites what is out of date at its turn, timed by its steps without AI and its
@@ -255,7 +296,8 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
     lines: [EACH_AT_ITS_TURN, costText(total, true), officialNote(items), ...(opts.busy ? ['They start once the reports before them are done.'] : []), 'Your old reports stay.'],
     skipped: plan.skipped,
     start: `Update ${plural(n, 'report', 'reports')}`,
-    full: n === 1 ? 'Write a full report instead' : 'Write full reports instead',
+    full: fullLabel,
+    fullAsk,
     ask: { tickers, existing: 'update' }
   }
 }

@@ -42,6 +42,7 @@ import {
   perReportOf,
   planSummary,
   plansUpdates,
+  planTitle,
   plural,
   REOPENED,
   slotClause,
@@ -108,8 +109,6 @@ export function LinePlanCard({ plan, starting, existing = 'update', onExisting, 
   const groups = skipGroups(plan.skipped)
   // Companies with a report being updated: the counts of each kind say what it costs and does.
   const updating = plansUpdates(plan)
-  const updatesOnly = n > 0 && plan.items.every(isUpdate)
-  const verb = updatesOnly ? 'Update' : 'Write'
   const awake = `Keep your Mac open; Tearsheet keeps it awake until ${n > 1 ? 'they’re' : 'it’s'} done.`
   // When none can be official, the soonest day official predictions open again.
   const next = plan.next_slots?.[0]
@@ -117,7 +116,7 @@ export function LinePlanCard({ plan, starting, existing = 'update', onExisting, 
     <div className="card lineplan mv" style={at(0)} role="group" aria-label="Several reports">
       {n > 0 ? (
         <>
-          <b>{n === 1 ? `${verb} the ${tickers[0]} report?` : `${verb} ${plural(n, 'report', 'reports')}, one after another?`}</b>
+          <b>{planTitle(plan.items)}</b>
           <span className="tk">
             {shown.join(' · ')}
             {tickers.length > FOLD_TICKERS && !allTickers ? ' …' : ''}

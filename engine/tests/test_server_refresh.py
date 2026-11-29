@@ -403,6 +403,40 @@ def test_an_update_with_nothing_to_do_and_no_open_slot_is_up_to_date(tmp_path):
     h.server.close()
 
 
+def test_one_company_asked_with_no_ticks_yet_is_never_left_out_as_up_to_date(tmp_path):
+    """The Refresh confirm asks for one company with `sections: []` (nothing ticked yet), so a
+    company with nothing out of date and its slot closed still comes back as an update, with
+    every section's status, for the confirm to offer the numbers only, any section or a full
+    report. The queue (no ticks) leaves the same company out as up to date."""
+    h, base_id = refresh_server(tmp_path, base_age_days=1)
+    _log_official(h.server.db.conn, tmp_path, 1000, NOW - timedelta(days=1))
+
+    async def go():
+        await h.server.start()
+        confirm = await h.call(
+            "plan_line", {"queries": ["T0"], "existing": "update", "sections": []}
+        )
+        queue = await h.call("plan_line", {"queries": ["T0"], "existing": "update"}, id_=2)
+        return confirm["result"], queue["result"]
+
+    confirm, queue = run(go())
+    assert confirm["skipped"] == []
+    [item] = confirm["items"]
+    assert (item["kind"], item["sections"], item["calls"], item["official"]) == (
+        "update",
+        [],
+        0,
+        False,
+    )
+    assert [s["key"] for s in item["statuses"]] == [k.value for k in REPORT_ORDER]
+    assert not any(s["out_of_date"] for s in item["statuses"])
+    assert {s["from_report_id"] for s in item["statuses"]} == {base_id}
+    assert item["calls_max"] > 0  # each carried section's check, if the rating changes
+    assert queue["items"] == []
+    assert [s["kind"] for s in queue["skipped"]] == ["up_to_date"]
+    h.server.close()
+
+
 def test_an_open_slot_with_nothing_out_of_date_is_a_numbers_only_entry(tmp_path):
     """A numbers-only entry rewrites whatever is out of date at its turn (sections None), so a
     filing that comes out before then is still written; today it would make no AI call."""

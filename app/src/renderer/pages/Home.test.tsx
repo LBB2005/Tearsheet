@@ -206,6 +206,18 @@ describe('several companies with a report', () => {
     expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA', 'MSFT'], { existing: 'update' })
   })
 
+  test('a plan of updates and full reports says how many of each', async () => {
+    // NVDA and MSFT have a report to update; LULU has none, so it is written whole.
+    const MIXED: LinePlan = { ...UPDATES, items: [...UPDATES.items, lineItem('LULU', { kind: 'full', official: false })] }
+    bridge.planLine.mockResolvedValue(ok(MIXED))
+    const { user } = await renderApp()
+    await user.type(field(), 'nvda, msft, lulu{Enter}')
+    expect(await card().findByText('Update 2 and write 1 report, one after another?')).toBeInTheDocument()
+    expect(card().getByText(/^2 updates, 1 full report, 1 up to date\./)).toBeInTheDocument()
+    await user.click(card().getByRole('button', { name: 'Start 3 reports' }))
+    expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA', 'MSFT', 'LULU'], { existing: 'update' })
+  })
+
   test('the choice goes back to Update once the card is put away', async () => {
     bridge.planLine.mockResolvedValue(ok(UPDATES))
     const { user } = await renderApp()
@@ -615,10 +627,35 @@ describe('a report being written', () => {
     await user.click(box.getByRole('button', { name: 'Start again' }))
     expect(bridge.resume).not.toHaveBeenCalled()
     const sheet = within(await screen.findByRole('dialog'))
-    expect(bridge.planLine).toHaveBeenCalledWith(['NVDA'], { existing: 'update' })
+    expect(bridge.planLine).toHaveBeenCalledWith(['NVDA'], { existing: 'update', sections: [] })
     expect(bridge.addToLine).not.toHaveBeenCalled()
     await user.click(await sheet.findByRole('button', { name: /^Write/ }))
     expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA'], { existing: 'full' })
+  })
+
+  test('Start again on a company with a report asks section by section, even with nothing out of date', async () => {
+    // NVDA's last finished report is current, and its official slot is closed: the check still
+    // answers with its sections, so Start again can update the numbers or write it whole.
+    const current = (['business', 'risks', 'results', 'news', 'trends', 'watch'] as const).map((key) => ({
+      key,
+      title: key,
+      written_at: new Date(2026, 10, 5, 12).toISOString(),
+      out_of_date: false,
+      why: 'No new 10-K',
+      from_report_id: 'r-nvda-1',
+      calls: 3
+    }))
+    const { user } = await startNvda()
+    emit('run_failed', { run_id: 'run-new', message: 'SEC refused the request.', code: 'SEC_BLOCKED', step: 'fetch', resumable: false })
+    bridge.planLine.mockResolvedValueOnce(ok({ items: [lineItem('NVDA', { kind: 'update', official: false, sections: [], statuses: current, calls: 0, calls_max: 24 })], skipped: [], line: line() }))
+    await user.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Start again' }))
+    const sheet = within(await screen.findByRole('dialog'))
+    expect(bridge.planLine).toHaveBeenCalledWith(['NVDA'], { existing: 'update', sections: [] })
+    const table = within(await sheet.findByRole('table', { name: 'Sections' }))
+    expect(table.getAllByRole('checkbox')).toHaveLength(6)
+    expect(sheet.getByRole('button', { name: 'Write a full report instead' })).toBeInTheDocument()
+    await user.click(sheet.getByRole('button', { name: 'Update the numbers only' }))
+    expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA'], { existing: 'update', sections: [] })
   })
 
   test('a stopped run still offers Resume', async () => {

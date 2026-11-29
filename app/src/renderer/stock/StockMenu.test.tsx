@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, test } from 'vitest'
 
 import type { PredictionSummary } from '../../shared/protocol'
 import { renderApp, win } from '../test/app'
-import { bridge, linePlan, ok } from '../test/bridge'
+import { bridge, line, lineItem, linePlan, ok } from '../test/bridge'
 
 const side = () => within(screen.getByRole('complementary', { name: 'Sidebar' }))
 const menuOf = (ticker: string) => within(screen.getByRole('menu', { name: `${ticker} options` }))
@@ -199,6 +199,30 @@ describe('on the home page and in the look-up box', () => {
     expect(await screen.findByRole('dialog', { name: /Refresh MSFT/ })).toBeInTheDocument()
     // The sheet's check has answered before the test ends.
     expect(await screen.findByRole('button', { name: 'Write a new report' })).toBeInTheDocument()
+  })
+
+  test('Refresh report… asks section by section, even with nothing out of date', async () => {
+    // MSFT was rated in the last 30 days and nothing in it is out of date: the one-company check
+    // (sections: []) still answers with its sections.
+    const current = (['business', 'risks', 'results', 'news', 'trends', 'watch'] as const).map((key) => ({
+      key,
+      title: key,
+      written_at: new Date(2026, 10, 3, 12).toISOString(),
+      out_of_date: false,
+      why: 'No new 10-K',
+      from_report_id: 'r-msft-1',
+      calls: 3
+    }))
+    bridge.planLine.mockResolvedValueOnce(ok({ items: [lineItem('MSFT', { kind: 'update', official: false, sections: [], statuses: current, calls: 0, calls_max: 24 })], skipped: [], line: line() }))
+    const { user } = await renderApp()
+    await user.type(screen.getByRole('combobox', { name: 'Look up a company' }), 'msft')
+    fireEvent.contextMenu(await screen.findByRole('option', { name: /MSFT/ }))
+    await user.click(menuOf('MSFT').getByRole('menuitem', { name: 'Refresh report…' }))
+    const sheet = within(await screen.findByRole('dialog', { name: /Refresh MSFT/ }))
+    expect(bridge.planLine).toHaveBeenCalledWith(['MSFT'], { existing: 'update', sections: [] })
+    expect(within(await sheet.findByRole('table', { name: 'Sections' })).getAllByRole('checkbox')).toHaveLength(6)
+    await user.click(sheet.getByRole('button', { name: 'Write a full report instead' }))
+    await waitFor(() => expect(bridge.addToLine).toHaveBeenCalledWith(['MSFT'], { existing: 'full' }))
   })
 
   test('in the look-up box, an option closes the box', async () => {

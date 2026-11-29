@@ -23,6 +23,7 @@ import {
   pastedList,
   perReportOf,
   planSummary,
+  planTitle,
   safetyPause,
   safetyPauseText,
   SECONDS_PER_CALL,
@@ -206,9 +207,21 @@ describe('the plan card’s summary', () => {
     expect(planSummary(plan, 250, 35, NOW)).toBe('1 update, 2 up to date. About 4 AI calls, about a minute. None will be official predictions; the next 20 open Dec 8.')
   })
 
-  it('says the numbers only take no AI calls', () => {
+  it('says the numbers only take no AI calls, and how long their steps without AI take', () => {
+    // 2 × 60 s before a typical report is known; 2 × 75 s with Liam's.
     const plan: LinePlan = { items: [update('A', 0, true), update('B', 0, true)], skipped: [], line: state(), next_slots: [] }
-    expect(planSummary(plan, 250, 35, NOW)).toBe('2 updates. No AI calls. 2 will be official predictions.')
+    expect(planSummary(plan, 250, 35, NOW)).toBe('2 updates. No AI calls, about 2 min. 2 will be official predictions.')
+    const typical: LinePlan = { ...plan, items: [update('A', 0, true)], line: state({ typical: { seconds: 240, ai_calls: 30, runs: 20, code_seconds: 75 } }) }
+    expect(planSummary(typical, 240, 30, NOW)).toBe('1 update. No AI calls, about a minute. 1 will be an official prediction.')
+  })
+
+  it('asks by the kinds of report it holds', () => {
+    expect(planTitle([...range(490, 'N').map((t) => update(t, 4)), ...range(9, 'F').map((t) => full(t))])).toBe('Update 490 and write 9 reports, one after another?')
+    expect(planTitle([update('A', 4), update('B', 4), full('C')])).toBe('Update 2 and write 1 report, one after another?')
+    expect(planTitle(range(490, 'N').map((t) => update(t, 4)))).toBe('Update 490 reports, one after another?')
+    expect(planTitle(range(212, 'F').map((t) => full(t)))).toBe('Write 212 reports, one after another?')
+    expect(planTitle([update('AAPL', 4)])).toBe('Update the AAPL report?')
+    expect(planTitle([full('AAPL')])).toBe('Write the AAPL report?')
   })
 
   it('with nothing to write, says what is up to date and when the next slot opens', () => {

@@ -287,7 +287,8 @@ export function planSummary(plan: LinePlan, perReport: number, callsPerReport: n
   const updateCalls = updates.reduce((sum, item) => sum + (item.calls ?? 0), 0)
   const calls = updateCalls + full * callsPerReport
   const seconds = updates.reduce((sum, item) => sum + updateSeconds(item.calls ?? 0, plan.line.typical), 0) + full * perReport
-  if (plan.items.length > 0) out.push(calls > 0 ? `About ${count(calls)} AI ${calls === 1 ? 'call' : 'calls'}, ${aboutLong(seconds)}.` : 'No AI calls.')
+  // The numbers only still take their steps without AI: "No AI calls, about 2 min."
+  if (plan.items.length > 0) out.push(`${calls > 0 ? `About ${count(calls)} AI ${calls === 1 ? 'call' : 'calls'}` : 'No AI calls'}, ${aboutLong(seconds)}.`)
   const next = plan.next_slots?.[0]
   if (plan.items.length > 0) {
     const official = plan.items.filter((item) => item.official).length
@@ -298,6 +299,18 @@ export function planSummary(plan: LinePlan, perReport: number, callsPerReport: n
   }
   if (unchecked > 0) out.push(`${count(unchecked)} couldn’t be checked: SEC’s filing list didn’t answer.`)
   return out.join(' ')
+}
+
+// The plan card's question, by the kinds of report it holds: "Update 490 reports, one after
+// another?", "Write 12 reports, …", or for a mix "Update 490 and write 9 reports, one after
+// another?". One company: "Update the AAPL report?" or "Write the AAPL report?".
+export function planTitle(items: LineItem[]): string {
+  const updates = items.filter(isUpdate).length
+  const full = items.length - updates
+  const reports = (n: number) => `${count(n)} ${n === 1 ? 'report' : 'reports'}`
+  if (items.length === 1) return `${updates ? 'Update' : 'Write'} the ${items[0].ticker} report?`
+  if (updates > 0 && full > 0) return `Update ${count(updates)} and write ${reports(full)}, one after another?`
+  return `${updates > 0 ? 'Update' : 'Write'} ${reports(items.length)}, one after another?`
 }
 
 // While a plan checks SEC's filing list for each company with a report (plan_progress notes):
