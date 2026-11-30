@@ -73,7 +73,8 @@ describe('the sidebar button', () => {
       ['home', async () => menu('new')],
       ['report', async () => openReport(user)],
       ['log', async () => user.click(screen.getByRole('button', { name: /Prediction log/ }))],
-      ['settings', async () => menu('settings')]
+      // ⌘, on Settings goes back, so it is pressed only when Settings isn't already open.
+      ['settings', async () => void (win().classList.contains('on-settings') || menu('settings'))]
     ]
     const seen: string[] = []
     for (const [page, open] of pages) {

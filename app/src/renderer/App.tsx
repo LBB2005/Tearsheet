@@ -118,6 +118,8 @@ export function App() {
 
   // The page being shown, or the one on its way in while the old one leaves.
   const target = useRef<Page>('home')
+  // The page Settings was opened from: Esc and ⌘, go back to it.
+  const beforeSettings = useRef<Page>('home')
   const switchTimer = useRef<number | undefined>(undefined)
   const noticeId = useRef(0)
   // The home page's field, for ⌘K.
@@ -127,6 +129,7 @@ export function App() {
   // Under Animations Full, the content first fades and lifts away (motion.ts).
   const go = useCallback((next: Page) => {
     if (next === target.current) return
+    if (next === 'settings') beforeSettings.current = target.current === 'setup' ? 'home' : target.current
     target.current = next
     window.clearTimeout(switchTimer.current)
     const away = pageLeaveMs()
@@ -486,6 +489,13 @@ export function App() {
     setFinding(false)
   }, [page])
 
+  // Leaving Settings (⌘, again, or Esc): back to the page it was opened from, or the home page
+  // when that page has nothing left to show.
+  const leaveSettings = () => {
+    const back = beforeSettings.current
+    go((back === 'report' && !openReport) || (back === 'dig' && !digOf) ? 'home' : back)
+  }
+
   const onMenu = (command: MenuCommand) => {
     // Send Feedback opens the person's own Mail at any time, even during setup.
     if (command === 'feedback') {
@@ -500,7 +510,10 @@ export function App() {
     else if (command === 'next') step(1)
     else if (command === 'sidebar') toggleSidebar()
     else if (command === 'find') openFind()
-    else if (command === 'settings') go('settings')
+    else if (command === 'settings') {
+      if (target.current === 'settings') leaveSettings()
+      else go('settings')
+    }
     else if (command === 'log') go('log')
     else if (command === 'watch') go('watch')
     else if (command === 'exportAll') void window.tearsheet.exportAll()
@@ -518,6 +531,26 @@ export function App() {
   const menu = useRef(onMenu)
   menu.current = onMenu
   useEffect(() => window.tearsheet.onMenu((c) => menu.current(c)), [])
+
+  // Esc on Settings goes back too, unless something else on screen takes it: a field, a menu,
+  // a sheet, or a pop-up that closes on Esc (the sidebar over the page, the safety chip's
+  // popover, Look up, find).
+  const leave = useRef(leaveSettings)
+  leave.current = leaveSettings
+  const popUpOpen = useRef(false)
+  popUpOpen.current = sideOver || chipOpen || lookUp || finding
+  useEffect(() => {
+    if (page !== 'settings') return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+      if (popUpOpen.current) return
+      const at = e.target
+      if (at instanceof Element && at.closest('input, textarea, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]')) return
+      leave.current()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [page])
   // A download from the end of the report (main/downloads.ts): its progress as a toast.
   useEffect(
     () =>

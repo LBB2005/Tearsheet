@@ -102,6 +102,48 @@ describe('moving between pages', () => {
     await waitFor(() => expect(win()).toHaveClass('on-report'))
   })
 
+  test('Esc and ⌘, leave Settings for the page it was opened from', async () => {
+    const { user } = await renderApp()
+    await user.click(sidebar().getByRole('button', { name: /Prediction log/ }))
+    menu('settings')
+    expect(win()).toHaveClass('on-settings')
+    await user.keyboard('{Escape}')
+    expect(win()).toHaveClass('on-log')
+
+    await openReport(user, 'MSFT')
+    menu('settings')
+    expect(win()).toHaveClass('on-settings')
+    menu('settings')
+    await waitFor(() => expect(win()).toHaveClass('on-report'))
+    expect(sidebar().getByRole('button', { name: /^MSFT/ })).toHaveAttribute('aria-current', 'page')
+
+    // Opened from the home page, it goes back there.
+    await user.click(sidebar().getByRole('button', { name: /New report/ }))
+    await user.click(sidebar().getByRole('button', { name: /Settings/ }))
+    await user.keyboard('{Escape}')
+    expect(win()).toHaveClass('on-home')
+  })
+
+  test('Esc in a Settings field, or with a pop-up open, stays on Settings', async () => {
+    const { user } = await renderApp()
+    await user.click(sidebar().getByRole('button', { name: /Prediction log/ }))
+    menu('settings')
+    await user.click(await screen.findByRole('button', { name: 'Change SEC contact email' }))
+    await user.click(screen.getByRole('textbox', { name: 'SEC contact email' }))
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('textbox', { name: 'SEC contact email' })).toBeNull()
+    expect(win()).toHaveClass('on-settings')
+
+    // Look up (⌘K) takes the first Esc; the second leaves.
+    menu('lookup')
+    expect(await screen.findByRole('dialog', { name: /Look up/ })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Look up/ })).toBeNull())
+    expect(win()).toHaveClass('on-settings')
+    await user.keyboard('{Escape}')
+    expect(win()).toHaveClass('on-log')
+  })
+
   test('the sidebar’s status line follows grading, a refused key and a sign-out', async () => {
     let graded: (v: ReturnType<typeof ok<{ graded: number }>>) => void = () => undefined
     bridge.gradeDue.mockReturnValue(new Promise((resolve) => (graded = resolve)))

@@ -43,6 +43,8 @@ All notable changes to Tearsheet are listed here. The format follows
   are still signed ad hoc.
 - Contributing guide, code of conduct, security policy, issue forms and a pull-request template.
 - A secret scan (gitleaks) in CI, and an optional pre-commit hook.
+- **Esc** or **⌘,** on Settings goes back to the page you opened it from. Esc in a field, a menu or
+  a pop-up still only closes that.
 
 ### Fixed
 
