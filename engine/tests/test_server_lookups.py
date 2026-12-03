@@ -26,6 +26,7 @@ COMPANY_KEYS = {
     "price",
     "price_date",
     "since_report",
+    "move_note",
     "rating",
     "official",
     "sector",

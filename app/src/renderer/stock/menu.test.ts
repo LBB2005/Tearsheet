@@ -140,6 +140,7 @@ describe('stockFacts', () => {
     price: 230,
     price_date: '2026-11-06',
     since_report: 0,
+    move_note: null,
     rating: 'Buy',
     official: true,
     sector: null,

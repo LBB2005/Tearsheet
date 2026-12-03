@@ -21,6 +21,7 @@ iframe.report-frame.on { visibility: inherit; }
    its first picture, and until then the report under it shows through, not an empty box. */
 iframe.report-frame.wait { opacity: 0; pointer-events: none; background: transparent; }
 iframe.report-frame.fadein { animation: fade var(--dur-1) var(--ease-out) both; background: transparent; }
+.rmove { flex: none; margin: 0; padding: 7px 16px; border-bottom: 1px solid var(--edge); font-size: var(--fs-sm); color: var(--text2); }
 .rerror { display: flex; align-items: center; gap: 14px; margin: 14px 16px 0; }
 .rerror span { flex: 1; min-width: 0; }
 .rerror b { color: var(--bad-text2); font-weight: calc(600 + var(--wt)); }

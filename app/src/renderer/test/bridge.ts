@@ -114,8 +114,8 @@ export function freshSettings(over: Partial<SettingsResult> = {}): SettingsResul
 const writtenOn = (month: number, day: number) => new Date(2026, month - 1, day, 14).toISOString()
 
 export const COMPANIES: CompanyRow[] = [
-  { cik: 320193, ticker: 'AAPL', name: 'Apple Inc.', report_id: 'r-aapl-2', report_date: '2026-11-05', created_at: writtenOn(11, 5), reports: 2, report_ids: ['r-aapl-2', 'r-aapl-1'], price: 230.1, price_date: '2026-11-06', since_report: 0.012, rating: 'Buy', official: true, sector: 'Information Technology', pinned: false },
-  { cik: 789019, ticker: 'MSFT', name: 'Microsoft Corp', report_id: 'r-msft-1', report_date: '2026-11-03', created_at: writtenOn(11, 3), reports: 1, report_ids: ['r-msft-1'], price: 420.5, price_date: '2026-11-06', since_report: -0.03, rating: 'Hold', official: false, sector: 'Information Technology', pinned: false }
+  { cik: 320193, ticker: 'AAPL', name: 'Apple Inc.', report_id: 'r-aapl-2', report_date: '2026-11-05', created_at: writtenOn(11, 5), reports: 2, report_ids: ['r-aapl-2', 'r-aapl-1'], price: 230.1, price_date: '2026-11-06', since_report: 0.012, move_note: 'Up 1.2% in the day since the 5 Nov 2026 report, 0.4 points ahead of the S&P 500. The move is in line with its Buy rating.', rating: 'Buy', official: true, sector: 'Information Technology', pinned: false },
+  { cik: 789019, ticker: 'MSFT', name: 'Microsoft Corp', report_id: 'r-msft-1', report_date: '2026-11-03', created_at: writtenOn(11, 3), reports: 1, report_ids: ['r-msft-1'], price: 420.5, price_date: '2026-11-06', since_report: -0.03, move_note: null, rating: 'Hold', official: false, sector: 'Information Technology', pinned: false }
 ]
 
 export const REPORTS: ReportSummary[] = [
@@ -124,7 +124,7 @@ export const REPORTS: ReportSummary[] = [
   { report_id: 'r-aapl-1', run_id: 'run-a1', cik: 320193, ticker: 'AAPL', name: 'Apple Inc.', created_at: writtenOn(10, 1), rating: 'Hold', narrative_complete: true, kept_because: null }
 ]
 
-export const BAR: ReportBar = { close: 230.1, close_date: '2026-11-06', previous_close: 228.4, rating: 'Buy', capped: false, red_flags: [], range: { bear: 190, base: 250, bull: 290 }, percentile: 72, peers: 38 }
+export const BAR: ReportBar = { close: 230.1, close_date: '2026-11-06', previous_close: 228.4, rating: 'Buy', capped: false, red_flags: [], range: { bear: 190, base: 250, bull: 290 }, percentile: 72, peers: 38, move_note: 'Up 1.2% in the day since this report, 0.4 points ahead of the S&P 500. The move is in line with its Buy rating.' }
 
 // The Key numbers under the chart, as the engine writes them (key_numbers.py): one row missing
 // with its reason, one coloured down, and peer medians where the report has them.

@@ -393,6 +393,7 @@ export type Capped1 = boolean;
 export type RedFlags = string[];
 export type Percentile = number | null;
 export type Peers = number | null;
+export type MoveNote = string | null;
 export type Key5 = string;
 export type Label5 = string;
 export type Text3 = string | null;
@@ -429,6 +430,7 @@ export type ReportIds1 = string[];
 export type Price1 = number | null;
 export type PriceDate2 = string | null;
 export type SinceReport2 = number | null;
+export type MoveNote1 = string | null;
 export type Rating3 = string | null;
 export type Official1 = boolean;
 export type Sector2 = string | null;
@@ -751,6 +753,8 @@ export type PriceDate4 = string | null;
 export type PreviousClose1 = number | null;
 export type Stale1 = boolean;
 export type SinceReport3 = number | null;
+export type MoveNote2 = string | null;
+export type SincePath = number[];
 export type ToBase = number | null;
 export type RangePosition = number | null;
 export type Outside = ("below" | "above") | null;
@@ -1721,6 +1725,7 @@ export interface ReportBar {
   range: PriceRange | null;
   percentile: Percentile;
   peers: Peers;
+  move_note?: MoveNote;
 }
 /**
  * One number in the Key numbers table (key_numbers.py), written as the table shows it.
@@ -1794,6 +1799,7 @@ export interface CompanyRow {
   price: Price1;
   price_date: PriceDate2;
   since_report: SinceReport2;
+  move_note: MoveNote1;
   rating: Rating3;
   official: Official1;
   sector: Sector2;
@@ -2578,6 +2584,8 @@ export interface WatchRow {
   stale: Stale1;
   levels: WatchLevels | null;
   since_report: SinceReport3;
+  move_note: MoveNote2;
+  since_path: SincePath;
   to_base: ToBase;
   range_position: RangePosition;
   outside: Outside;

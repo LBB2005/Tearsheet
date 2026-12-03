@@ -214,6 +214,7 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
             </button>
           </div>
         )}
+        {report?.bar?.move_note && texts.frames.length > 0 && <p className="rmove">{report.bar.move_note}</p>}
         {texts.frames.length > 0 && (
           <div className="rframe">
             {/* A sandbox: no forms, pop-ups or top-level navigation (Technical Plan §12), and no

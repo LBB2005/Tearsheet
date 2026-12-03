@@ -17,6 +17,7 @@ from typing import Any
 
 import yaml
 
+from tearsheet import move_note
 from tearsheet.data import membership
 from tearsheet.data.prices import PriceStore, last_completed_session
 from tearsheet.peers import build_peer_group
@@ -87,13 +88,9 @@ def rating_of(row: sqlite3.Row) -> str | None:
     return str(rating) if rating else None
 
 
-def since_report(
-    prices: PriceStore, cik: int, started_at: str, latest: tuple[date, float] | None
-) -> float | None:
-    """How far the price has moved since the close the report was priced at (the last close
-    when its run started), with any split since then taken out. None without both closes."""
-    if latest is None:
-        return None
+def report_close(prices: PriceStore, cik: int, started_at: str) -> tuple[date, float] | None:
+    """The close the report was priced at: the last close when its run started. None when it
+    isn't stored."""
     try:
         started = datetime.fromisoformat(started_at)
     except ValueError:
@@ -101,7 +98,18 @@ def since_report(
     if started.tzinfo is None:
         started = started.replace(tzinfo=UTC)
     then = prices.latest_close(cik, up_to=last_completed_session(started))
-    if then is None or then[1] <= 0:
+    return then if then is not None and then[1] > 0 else None
+
+
+def since_report(
+    prices: PriceStore, cik: int, started_at: str, latest: tuple[date, float] | None
+) -> float | None:
+    """How far the price has moved since the close the report was priced at (the last close
+    when its run started), with any split since then taken out. None without both closes."""
+    if latest is None:
+        return None
+    then = report_close(prices, cik, started_at)
+    if then is None:
         return None
     factor = prices.split_factor(cik, after=then[0], up_to=latest[0])
     return round(latest[1] * factor / then[1] - 1, 4)
@@ -163,6 +171,7 @@ def list_companies(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     holdings = membership.load_bundled()
     prices = PriceStore(conn)
     pinned = pinned_ciks(conn)
+    spy = move_note.Spy(conn)
     out: dict[int, dict[str, Any]] = {}
     for row in _report_rows(conn):
         cik = row["cik"]
@@ -173,6 +182,20 @@ def list_companies(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         ticker = _ticker_of(row, holdings)
         name = display_name(holdings, cik, row["name"]) or ticker
         latest = prices.latest_close(cik)
+        since = since_report(prices, cik, row["started_at"], latest)
+        then = report_close(prices, cik, row["started_at"]) if since is not None else None
+        rating = rating_of(row)
+        note = (
+            move_note.sentence(
+                since,
+                end=latest[0],
+                report_date=row["created_at"],
+                spy=spy.move(then[0], latest[0]),
+                rating=rating,
+            )
+            if since is not None and then is not None and latest is not None
+            else None
+        )
         out[cik] = {
             "cik": cik,
             "ticker": ticker,
@@ -184,8 +207,9 @@ def list_companies(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             "report_ids": [row["report_id"]],
             "price": latest[1] if latest else None,
             "price_date": latest[0].isoformat() if latest else None,
-            "since_report": since_report(prices, cik, row["started_at"], latest),
-            "rating": rating_of(row),
+            "since_report": since,
+            "move_note": note,
+            "rating": rating,
             "official": bool(row["official"]),
             "sector": (holdings.company(cik).sector or None) if holdings.has(cik) else None,
             "pinned": cik in pinned,

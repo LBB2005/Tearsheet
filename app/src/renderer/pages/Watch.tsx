@@ -25,6 +25,7 @@ import { Spinner } from '../setup/parts'
 import { money } from '../shell/Sidebar'
 import { useStockMenu, type StockMenu } from '../stock/StockMenu'
 import { PriceChart } from '../watch/PriceChart'
+import { Spark } from '../watch/Spark'
 import { TakeStrip } from '../watch/TakeStrip'
 import {
   attention,
@@ -459,7 +460,7 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
   const rowButton = (r: WatchRow, group: string) => (
     <div className={`wrow${r.cik === row?.cik && !compareOn ? ' on' : ''}`} key={`${group}:${r.cik}`} {...menuOf(r)}>
       <input type="checkbox" aria-label={`Compare ${r.ticker}`} checked={ticked.includes(r.cik)} disabled={!ticked.includes(r.cik) && ticked.length >= 6} onChange={() => tickOne(r.cik)} />
-      <button data-cik={r.cik} onClick={() => setPick(r.cik)} title={readable(topReason(r)?.text ?? '') || undefined}>
+      <button data-cik={r.cik} onClick={() => setPick(r.cik)} title={readable(topReason(r)?.text ?? r.move_note ?? '') || undefined}>
         <b>
           {r.ticker}
           {needsLook(r) && <i className={r.unseen ? 'dot new' : 'dot'} aria-label={r.unseen ? 'New alert' : 'Needs a look'} />}
@@ -856,9 +857,16 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
         {row.queued && <span className="pill run">{row.queued === 'writing' ? 'Being written now' : 'In the report line'}</span>}
       </div>
 
-      {row.reasons.length > 0 && (
+      {row.move_note && (
+        <p className={`wmove${row.reasons.some((r) => r.kind === 'moved') ? ' big' : ''}`}>
+          <Spark path={row.since_path} />
+          <span>{readable(row.move_note)}</span>
+        </p>
+      )}
+
+      {row.reasons.some((r) => r.kind !== 'moved' || !row.move_note) && (
         <ul className="reasons">
-          {row.reasons.map((r) => (
+          {row.reasons.filter((r) => r.kind !== 'moved' || !row.move_note).map((r) => (
             <li key={r.kind} className={r.kind}>
               {readable(r.text)}
             </li>

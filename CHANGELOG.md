@@ -45,6 +45,10 @@ All notable changes to Tearsheet are listed here. The format follows
 - A secret scan (gitleaks) in CI, and an optional pre-commit hook.
 - **Esc** or **⌘,** on Settings goes back to the page you opened it from. Esc in a field, a menu or
   a pop-up still only closes that.
+- A move note: one sentence on how the stock has moved since its report, beside the S&P 500 over
+  the same days, and whether the move agrees with the rating. It shows above each report, in the
+  sidebar's hover and in the Watchlist's detail, with a small line of the move.
+- The app runs on Electron 45.
 
 ### Fixed
 
