@@ -157,7 +157,8 @@ export interface IpcDeps {
   // The home folder Copy diagnostics takes out of the text; os.homedir() when not given.
   home?: string
   // Puts Copy diagnostics' text (and Copy ticker's ticker) on the clipboard; Electron's clipboard when not given.
-  writeClipboard?: (text: string) => void
+  // Electron's write answers with a promise (since Electron 44), and the call answers once it has finished.
+  writeClipboard?: (text: string) => Promise<void> | void
   // The update banner and "Check for updates" (updates.ts). Without it the window is told the
   // setting is on and there is no update.
   updates?: Pick<UpdateCheck, 'status' | 'setCheck' | 'dismiss' | 'shown'>
@@ -253,7 +254,7 @@ export function registerIpc(window: BrowserWindow, engine: Engine, deps: IpcDeps
       log: deps.engineLogFile ? readLogTail(deps.engineLogFile) : null,
       home: deps.home ?? homedir()
     })
-    ;(deps.writeClipboard ?? ((t: string) => clipboard.writeText(t)))(text)
+    await (deps.writeClipboard ?? ((t: string) => clipboard.writeText(t)))(text)
     return true
   })
   // The update banner (updates.ts): its status, the setting, Dismiss, and its two links. Download
@@ -273,9 +274,9 @@ export function registerIpc(window: BrowserWindow, engine: Engine, deps: IpcDeps
     return true
   })
   // Copy ticker, from a stock's right-click menu: a ticker and nothing else onto the clipboard.
-  ipcMain.handle('tearsheet:copyTicker', (_event, ticker: unknown) => {
+  ipcMain.handle('tearsheet:copyTicker', async (_event, ticker: unknown) => {
     if (!isTicker(ticker)) return false
-    ;(deps.writeClipboard ?? ((t: string) => clipboard.writeText(t)))(ticker)
+    await (deps.writeClipboard ?? ((t: string) => clipboard.writeText(t)))(ticker)
     return true
   })
   // The query of the find session under way, if any. Stopping, or a new page or report in the

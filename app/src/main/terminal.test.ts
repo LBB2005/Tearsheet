@@ -10,10 +10,10 @@ import { copyAndOpen, type Clipboard } from './terminal'
 function clipboard(readBack?: string): Clipboard & { text: string } {
   const board = {
     text: '',
-    writeText: (t: string) => {
+    writeText: async (t: string) => {
       board.text = t
     },
-    readText: () => readBack ?? board.text
+    readText: async () => readBack ?? board.text
   }
   return board
 }
@@ -53,9 +53,24 @@ describe('copyAndOpen', () => {
     expect(entries).toEqual([['copy_terminal', { copied: false, opened: false }]])
   })
 
-  it('a clipboard that throws counts as a failed copy', async () => {
-    const board = { writeText: () => { throw new Error('locked') }, readText: () => '' }
-    expect(await copyAndOpen(COMMAND, { clipboard: board, spawn: spawner({ code: 0 }), home: '/Users/you' })).toEqual({ copied: false, opened: false })
+  it('a clipboard that throws or refuses counts as a failed copy', async () => {
+    const throws = { writeText: () => { throw new Error('locked') }, readText: async () => '' }
+    expect(await copyAndOpen(COMMAND, { clipboard: throws, spawn: spawner({ code: 0 }), home: '/Users/you' })).toEqual({ copied: false, opened: false })
+    const refuses = { writeText: () => Promise.reject(new Error('locked')), readText: async () => COMMAND }
+    const spawn = spawner({ code: 0 })
+    expect(await copyAndOpen(COMMAND, { clipboard: refuses, spawn, home: '/Users/you' })).toEqual({ copied: false, opened: false })
+    const unreadable = { writeText: async () => undefined, readText: () => Promise.reject(new Error('locked')) }
+    expect(await copyAndOpen(COMMAND, { clipboard: unreadable, spawn, home: '/Users/you' })).toEqual({ copied: false, opened: false })
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it('reads the clipboard back only once the write has finished', async () => {
+    let text = ''
+    const slow = {
+      writeText: (t: string) => new Promise<void>((resolve) => setTimeout(() => ((text = t), resolve()), 5)),
+      readText: async () => text
+    }
+    expect(await copyAndOpen(COMMAND, { clipboard: slow, spawn: spawner({ code: 0 }), home: '/Users/you' })).toEqual({ copied: true, opened: true })
   })
 
   it.each([
