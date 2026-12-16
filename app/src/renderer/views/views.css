@@ -1,47 +1,41 @@
 /* What the bigger views draw inside the panel's body (panel/ViewFrame.tsx). Colours are the app's
-   tokens; nothing here animates. */
+   tokens; nothing here animates. Flat, as the report is: rows parted by hairlines, the one picked
+   with an accent edge, and no boxes. */
 
 /* A view with nothing stored says so, in a line of its own. */
 .vgap { margin: 24px 4px; color: var(--muted); font-size: var(--fs-md); line-height: 1.5; }
 
 /* Score by factor: one button for each factor, in three columns: its name, its bars, its percentile. */
-.frows { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 12px; }
-.frow { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: minmax(96px, 26%) 1fr 36px; gap: 12px; align-items: center;
-  padding: 8px 10px; border-radius: var(--r-md); border: 1px solid transparent; color: var(--text); font-size: var(--fs-md); }
-.frow:hover { background: rgb(var(--accent-rgb) / .06); }
-.frow:focus-visible { outline: var(--focus); }
-.frow.picked { border-color: var(--accent); background: rgb(var(--accent-rgb) / .08); }
+.frows { display: flex; flex-direction: column; padding: 4px 8px 12px; }
+.frow { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: minmax(96px, 26%) 1fr 36px; gap: 12px; align-items: center; }
 /* The engine names a factor in lower case ("capital discipline"); it starts with a capital, as in the report. */
 .fname { overflow-wrap: anywhere; }
 .fname::first-letter { text-transform: uppercase; }
 .fmid { position: relative; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.ftrack { display: block; height: 10px; border-radius: var(--r-sm); background: var(--line); overflow: hidden; }
-.fbar { display: block; height: 100%; border-radius: var(--r-sm); background: var(--accent); }
+.ftrack { display: block; height: 6px; border-radius: var(--r-xs); background: var(--track); overflow: hidden; }
+.fbar { display: block; height: 100%; background: var(--bar); }
 .fwrow { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-xs); }
-.fwtrack { flex: none; width: 56px; height: 3px; border-radius: var(--r-xs); background: var(--line); overflow: hidden; }
+.fwtrack { flex: none; width: 56px; height: 3px; border-radius: var(--r-xs); background: var(--track); overflow: hidden; }
 .fwbar { display: block; height: 100%; background: var(--accent2); }
-.fpct { text-align: right; font-weight: calc(600 + var(--wt)); font-variant-numeric: tabular-nums; }
+.fpct { text-align: right; font-family: var(--mono); font-weight: calc(600 + var(--wt)); letter-spacing: -.02em; }
 /* The line at 50 runs over the percentile bar and a little above and below it. */
-.fline { position: absolute; left: 50%; top: -3px; height: 16px; width: 0; border-left: 1px dashed var(--muted); pointer-events: none; }
-.fhead { cursor: default; padding-top: 0; padding-bottom: 0; }
+.fline { position: absolute; left: 50%; top: -3px; height: 12px; width: 0; border-left: 1px solid var(--muted); pointer-events: none; }
+.fhead { cursor: default; padding-top: 0; padding-bottom: 0; border-bottom: 0; }
 .fhead:hover { background: none; }
 .fmed { position: absolute; left: 50%; transform: translateX(-50%); bottom: 0; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 .fhead .fmid { height: 16px; }
 
 /* Key metrics: one row for each metric, with its name and the company's value above a track that
    holds the company's dot, the median tick and, when asked, a small dot for each peer. */
-.mrows { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 12px; }
-.mrow { box-sizing: border-box; display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: baseline; padding: 8px 10px 10px; border-radius: var(--r-md); border: 1px solid transparent; color: var(--text); font-size: var(--fs-md); }
-.mrow:hover { background: rgb(var(--accent-rgb) / .06); }
-.mrow:focus-visible { outline: var(--focus); }
-.mrow.picked { border-color: var(--accent); background: rgb(var(--accent-rgb) / .08); }
+.mrows { display: flex; flex-direction: column; padding: 4px 8px 12px; }
+.mrow { box-sizing: border-box; display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: baseline; }
 .mname { overflow-wrap: anywhere; }
-.mval { font-weight: calc(600 + var(--wt)); font-variant-numeric: tabular-nums; }
+.mval { font-family: var(--mono); font-weight: calc(600 + var(--wt)); letter-spacing: -.02em; }
 .mtrack { position: relative; grid-column: 1 / -1; height: 14px; }
-.mtrack::before { content: ''; position: absolute; left: 0; right: 0; top: 6px; height: 2px; border-radius: var(--r-xs); background: var(--line); }
+.mtrack::before { content: ''; position: absolute; left: 0; right: 0; top: 6px; height: 2px; border-radius: var(--r-xs); background: var(--track); }
 .mdot, .mpeer, .mmed { position: absolute; transform: translateX(-50%); }
-.mdot { top: 1px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
-.mmed { top: 0; height: 14px; width: 0; border-left: 2px solid var(--muted); }
+.mdot { top: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.mmed { top: 1px; height: 12px; width: 0; border-left: 1px solid var(--muted); }
 .mpeer { all: unset; box-sizing: border-box; cursor: pointer; position: absolute; transform: translateX(-50%); top: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent2); }
 .mpeer:hover { outline: 2px solid var(--accent2); }
 .mpeer:focus-visible { outline: var(--focus); outline-offset: 1px; }
@@ -50,10 +44,10 @@
    which carry the readouts), one row for each method below it. Each row's track draws the band
    and the two lines again, under the method's dot, so they line up with the strip and never run
    across a method's name or value. The strip lines up with the tracks, which sit --vpad in from
-   the rows' edges: keep it equal to .mrow's horizontal padding plus its border (10px + 1px). */
-.vplot { --vpad: 11px; position: relative; padding: 4px 0 12px; }
-.vhead { position: relative; height: 22px; margin: 0 var(--vpad) 4px; }
-.vrows { display: flex; flex-direction: column; gap: 4px; }
+   the rows' edges. The rows run --vpad past the plot on both sides, so it is their padding. */
+.vplot { --vpad: 8px; position: relative; padding: 4px var(--vpad) 12px; }
+.vhead { position: relative; height: 22px; margin: 0 0 4px; }
+.vrows { display: flex; flex-direction: column; }
 .vband { position: absolute; top: 2px; height: 10px; border-radius: var(--r-xs); background: rgb(var(--accent2-rgb) / .22); }
 .vline { position: absolute; top: -2px; height: 18px; width: 0; transform: translateX(-1px); }
 .vline.price { border-left: 2px dashed var(--hold); }
@@ -69,10 +63,10 @@
 .vmark:hover, .vmark:focus-visible { outline: var(--focus); outline-offset: 1px; }
 
 /* Total return reuses the metric rows: the track holds a bar that runs from the zero line. */
-.rrows { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 12px; }
+.rrows { display: flex; flex-direction: column; padding: 4px 8px 12px; }
 .rtrack::before { display: none; }
-.rzero { position: absolute; top: 0; height: 14px; width: 0; border-left: 1px dashed var(--muted); }
-.retbar { position: absolute; top: 3px; height: 8px; border-radius: var(--r-xs); min-width: 2px; }
+.rzero { position: absolute; top: 0; height: 14px; width: 0; border-left: 1px solid var(--muted); }
+.retbar { position: absolute; top: 4px; height: 6px; border-radius: var(--r-xs); min-width: 2px; }
 
 /* A Full-report table: the filter and its count above, then the table, whose header cells sort. */
 .tctl { display: flex; align-items: center; gap: 12px; padding: 4px 0 10px; }
@@ -82,48 +76,44 @@
 .tscroll { overflow-x: auto; padding-bottom: 12px; }
 .ttable { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
 .ttable th, .ttable td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-.ttable td.num, .ttable th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.ttable td.num, .ttable th.num { text-align: right; }
+.ttable td.num { font-family: var(--mono); letter-spacing: -.02em; }
 .ttable th { padding: 0; font-weight: calc(600 + var(--wt)); }
 .tsort { all: unset; box-sizing: border-box; display: flex; width: 100%; gap: 6px; padding: 7px 10px; cursor: pointer; color: var(--muted); }
 .num .tsort { justify-content: flex-end; }
 .tsort:hover { color: var(--text); }
 .tsort:focus-visible { outline: var(--focus); outline-offset: -2px; }
 th[aria-sort='ascending'] .tsort, th[aria-sort='descending'] .tsort { color: var(--accent); }
-.ttable tbody tr.picked { background: rgb(var(--accent-rgb) / .08); outline: 1px solid var(--accent); outline-offset: -1px; }
+.ttable tbody tr.picked { background: rgb(var(--accent-rgb) / .08); box-shadow: inset 2px 0 0 var(--accent); }
 .tnone { color: var(--muted); padding: 12px 10px; }
 
 /* Red flags: the meter is one cell for each check, then one button for each check. A check that
    found nothing is a faint green cell (an empty grey one read as still loading), one that found a
-   flag amber. The meter's right edge lines up with the rows' (their padding and border). */
-.rfmeter { display: flex; align-items: center; gap: 12px; padding: 6px 11px 14px; font-size: var(--fs-xl); }
+   flag amber. The meter's edges line up with the rows' words. */
+.rfmeter { display: flex; align-items: center; gap: 12px; padding: 6px 8px 14px; font-size: var(--fs-lg); }
 .rfcells { flex: 1; display: flex; gap: 4px; }
-.rfcells i { flex: 1; height: 14px; border-radius: var(--r-xs); background: rgb(var(--up-rgb) / .28); }
+.rfcells i { flex: 1; height: 8px; border-radius: var(--r-xs); background: rgb(var(--up-rgb) / .28); }
 .rfcells i.found { background: var(--hold); }
-.rfrows { display: flex; flex-direction: column; gap: 4px; padding-bottom: 12px; }
-.rfrow { all: unset; box-sizing: border-box; cursor: pointer; display: flex; justify-content: space-between; gap: 12px; padding: 10px; border-radius: var(--r-md);
-  border: 1px solid transparent; color: var(--text); font-size: var(--fs-md); }
-.rfrow:hover { background: rgb(var(--accent-rgb) / .06); }
-.rfrow:focus-visible { outline: var(--focus); }
-.rfrow.picked { border-color: var(--accent); background: rgb(var(--accent-rgb) / .08); }
+.rfrows { display: flex; flex-direction: column; padding: 0 8px 12px; }
+.rfrow { all: unset; box-sizing: border-box; cursor: pointer; display: flex; justify-content: space-between; gap: 12px; }
 .rfstate { flex: none; color: var(--muted); }
 .rfstate.found { color: var(--hold); font-weight: calc(600 + var(--wt)); }
 
-/* Economy: a large tile for each figure. */
-.etiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 4px 0 12px; }
-.etile { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 4px; padding: 14px; border-radius: var(--r-lg);
-  border: 1px solid var(--line); background: var(--panel); color: var(--text); }
-.etile b { font-size: var(--fs-2xl); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* Economy: each figure large, parted by hairlines. */
+.etiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0; padding: 4px 8px 12px; }
+.etile { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 4px; margin: 0 8px 0 -8px; padding: 12px 8px; border-bottom: 1px solid var(--line); color: var(--text); }
+.etile b { font-family: var(--mono); font-size: var(--fs-xl); letter-spacing: -.02em; overflow-wrap: anywhere; }
 .etile small { color: var(--muted); font-size: var(--fs-sm); }
-.etile:hover { background: rgb(var(--accent-rgb) / .06); }
-.etile:focus-visible { outline: var(--focus); }
-.etile.picked { border-color: var(--accent); background: rgb(var(--accent-rgb) / .08); }
+.etile:hover { background: rgb(var(--ink) / .04); }
+.etile:focus-visible { outline: var(--focus); outline-offset: -2px; }
+.etile.picked { background: rgb(var(--accent-rgb) / .08); box-shadow: inset 2px 0 0 var(--accent); }
 
 /* Rings: each ring with its lists under it. */
 .rings { display: flex; flex-direction: column; gap: 24px; padding: 4px 0 12px; }
 .ringfig h3 { margin: 0 0 8px; font-size: var(--fs-md); }
 .ringsvg { display: block; margin: 0 auto 10px; fill: none; }
-.rarc { stroke-width: 18; cursor: pointer; }
-.rarc:hover, .rarc:focus-visible, .rarc.picked { stroke-width: 22; outline: none; }
+.rarc { stroke-width: 10; cursor: pointer; }
+.rarc:hover, .rarc:focus-visible, .rarc.picked { stroke-width: 14; outline: none; }
 .rtotal { fill: var(--text); font-size: var(--fs-2xl); font-weight: calc(600 + var(--wt)); stroke: none; }
 .rlists details { border-top: 1px solid var(--line); padding: 8px 4px; font-size: var(--fs-md); }
 .rlists summary { cursor: pointer; display: flex; align-items: center; gap: 8px; }
@@ -145,23 +135,32 @@ th[aria-sort='ascending'] .tsort, th[aria-sort='descending'] .tsort { color: var
 .atw { overflow-x: auto; }
 .atable { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
 .atable th { text-align: left; font-weight: calc(500 + var(--wt)); color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: bottom; }
-.atable td { padding: 6px 8px; border-bottom: 1px solid rgb(var(--ink) / .05); white-space: nowrap; }
+.atable td { padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 /* In a narrow pane the words wrap (a firm's name, its rating, the headers) and the figures don't. */
 .atable td:first-child, .atable td.awrap { white-space: normal; min-width: 7em; }
-.atable .num { text-align: right; font-variant-numeric: tabular-nums; }
+.atable .num { text-align: right; }
+.atable td.num { font-family: var(--mono); letter-spacing: -.02em; }
 .atable tbody tr { cursor: default; }
-.atable tbody tr:hover td { background: rgb(var(--accent-rgb) / .05); }
+.atable tbody tr:hover td { background: rgb(var(--ink) / .04); }
 .atable tbody tr:focus-visible { outline: var(--focus); outline-offset: -2px; }
 .atable .abuy, .atable .aup { color: var(--up); }
 .atable .ahold { color: var(--hold); }
 .atable .asell, .atable .adown { color: var(--down); }
 .atable .adim { color: var(--muted); }
 .atable .aoff { color: var(--hold); }
-.ahero { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-.ahero > div { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--panel); }
+.ahero { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px 0; }
+.ahero > div { display: flex; flex-direction: column; gap: 3px; padding: 4px 14px 4px 8px; }
+.ahero > div + div { border-left: 1px solid var(--line); padding-left: 14px; }
 .ahero span, .ahero small { color: var(--muted); font-size: var(--fs-sm); }
-.ahero b { font-size: var(--fs-xl); font-weight: calc(600 + var(--wt)); font-variant-numeric: tabular-nums; }
+.ahero b { font-family: var(--mono); font-size: var(--fs-xl); font-weight: calc(600 + var(--wt)); letter-spacing: -.02em; }
 .ahero b.aoff { color: var(--hold); }
 .anote { margin: 0; max-width: 78ch; color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
 .anote.warn { color: var(--hold); }
 .afoot { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-sm); }
+
+/* Every view's rows: a hairline under each, a faint fill under the pointer, and for the one a link
+   in the report picked, the accent at its edge. Last, so the buttons' own resets above don't undo it. */
+:is(.frow, .mrow, .rfrow) { margin: 0 -8px; padding: 9px 8px; border-bottom: 1px solid var(--line); color: var(--text); font-size: var(--fs-md); }
+:is(.frow, .mrow, .rfrow):hover { background: rgb(var(--ink) / .04); }
+:is(.frow, .mrow, .rfrow):focus-visible { outline: var(--focus); outline-offset: -2px; }
+:is(.frow, .mrow, .rfrow).picked { background: rgb(var(--accent-rgb) / .08); box-shadow: inset 2px 0 0 var(--accent); }

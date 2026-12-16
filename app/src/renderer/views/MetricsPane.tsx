@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react'
 
 import type { MetricItem } from '../../shared/protocol'
 import { ViewFrame, type ViewProps } from '../panel/ViewFrame'
+import { Tick } from '../panel/Tick'
 import { viewTitle } from '../panel/titles'
 import { metricScale, sortMetrics, withMinus, type MetricSort, type MetricsState } from './metrics'
 import { pickKey } from './pick'
@@ -49,20 +50,13 @@ export function Metrics({ chrome, numbers, ticker, item, state, setState }: View
           </button>
         ))}
       </div>
-      <button
-        className={state.peers && hasPeers ? 'tg on' : 'tg'}
-        aria-pressed={state.peers && hasPeers}
-        disabled={!hasPeers}
-        title={hasPeers ? undefined : 'No peer values are stored for this report.'}
-        onClick={() => setState({ ...state, peers: !state.peers })}
-      >
-        <i style={{ background: 'var(--accent2)' }} />
+      <Tick on={state.peers} off={!hasPeers} why="No peer values are stored for this report." onFlip={() => setState({ ...state, peers: !state.peers })}>
+        <i className="sw" style={{ background: 'var(--accent2)' }} />
         Each peer
-      </button>
-      <button className={state.median ? 'tg on' : 'tg'} aria-pressed={state.median} onClick={() => setState({ ...state, median: !state.median })}>
-        <i style={{ background: 'var(--muted)' }} />
+      </Tick>
+      <Tick on={state.median} onFlip={() => setState({ ...state, median: !state.median })}>
         Peer median
-      </button>
+      </Tick>
     </>
   )
 

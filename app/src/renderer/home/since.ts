@@ -1,6 +1,6 @@
-// Pure logic for the home page (the spec's "The home page" and "When something breaks later"):
-// the greeting, and the lines under the field. Lines with the tone 'down' are problems, shown in
-// the red box at the top of the page; the others are "Since you were last here".
+// Pure logic for the New report page's lines under the box (the spec's "The home page" and "When
+// something breaks later"). Lines with the tone 'down' are problems, shown in a red box; the others
+// are "Since you were last here".
 
 import type { CompanyRow, Keys, PredictionSummary } from '../../shared/protocol'
 import { shortDate } from '../nav'
@@ -168,13 +168,4 @@ export function sinceLines(s: SinceInput): SinceLine[] {
   }
   else if (s.rejected?.includes('fred')) lines.push({ tone: 'hold', text: 'FRED stopped accepting your key, so reports leave the economic figures out.', action: 'addFred' })
   return lines
-}
-
-// The small line above the question: a welcome the first time, then the time of day.
-export function greeting(now: Date, first: boolean): string {
-  if (first) return 'Welcome to Tearsheet'
-  const hour = now.getHours()
-  if (hour < 12) return 'Good morning'
-  if (hour < 18) return 'Good afternoon'
-  return 'Good evening'
 }

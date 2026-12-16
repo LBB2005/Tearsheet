@@ -280,7 +280,7 @@ describe('with the sidebar’s button and narrow windows', () => {
 
   test('no area that drags the window lies over it, in every way the sidebar shows, so a drag on it never moves the window', async () => {
     const { user } = await renderApp()
-    // The window drags only by the two 52 px strips at the top, which the edge starts below (the
+    // The window drags only by the two strips at the top, which the edge starts below (the
     // next test), and the edge itself is no-drag, after the sidebar's strip in the page.
     const check = () => {
       expect(dragAreas().every((el) => el.matches('.sidedrag, .top'))).toBe(true)
@@ -312,10 +312,10 @@ describe('with the sidebar’s button and narrow windows', () => {
     }
     const top = decl('.sizer4', 'top')
     expect(top).toBe('52px')
-    expect(decl('.sidedrag', 'height')).toBe(top)
     expect(decl('.top', 'height')).toBe(top)
+    expect(parseInt(decl('.sidedrag', 'height')!, 10)).toBeLessThanOrEqual(52)
     // And the sidebar doesn't glide behind the pointer while it is dragged.
     // (except as it closes, when it slides away as it does when hidden).
-    expect(decl('.win:has(> .sizer4.on:not(.closing)) .side4, .win:has(> .sizer4.on:not(.closing)) .side4 .in', 'transition')).toBe('none')
+    expect(decl('.win:has(> .sizer4.on:not(.closing)) .side4, .win:has(> .sizer4.on:not(.closing)) .side4 .in, .win:has(> .sizer4.on:not(.closing)) .sbt', 'transition')).toBe('none')
   })
 })

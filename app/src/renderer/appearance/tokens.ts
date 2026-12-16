@@ -1,11 +1,11 @@
 // From a look (Appearance) to the CSS names the window draws with (styles.css :root). A look is
 // made of a few colours (looks.ts Core); every other colour is worked out from them here, so a
-// light look or a custom one sets every name and nothing of the dark default shows through. The
-// dark Tearsheet look keeps the exact values the window was designed with (EXACT), so with no
-// changes the window draws exactly as before; tokens.test.ts holds this file and styles.css to it.
+// light look or a custom one sets every name and nothing of the dark default shows through.
+// Floating and the dark Tearsheet look keep the exact values they were designed with (EXACT);
+// tokens.test.ts holds this file and styles.css to it.
 
 import { contrast, luminance, mix, triple } from './colour'
-import { ACCENTS, fontStack, lookById, LOOKS, RATINGS, type Core, type RatingColours, type Shade } from './looks'
+import { ACCENTS, fontStack, lookById, LOOKS, RATINGS, type Core, type Look, type LookId, type RatingColours, type Shade } from './looks'
 import type { Appearance, ColourKey } from './themeFile'
 
 type Inputs = Core & RatingColours
@@ -96,49 +96,64 @@ const RULES: Record<string, Rule> = {
   '--accent-fg': { deps: ['accent', 'base', 'text'], make: (c) => accentFg(c) },
   // A text field: a touch lighter than its panel in dark mode, white in light (a Mac field is
   // lighter than what's around it).
-  '--field-bg': { deps: ['ink'], make: (c, s) => (s === 'dark' ? `rgb(${triple(c.ink)} / .06)` : '#FFFFFF') }
+  '--field-bg': { deps: ['ink'], make: (c, s) => (s === 'dark' ? `rgb(${triple(c.ink)} / .06)` : '#FFFFFF') },
+  // The new design's grounds (15 Dec 2026): a quiet fill, a stronger line, the hairline round a
+  // pane, the light along a pane's top edge, and the muted blue its charts' bars are filled with.
+  '--panel2': { deps: ['base', 'ink'], make: (c, s) => mix(c.base, c.ink, s === 'dark' ? 0.08 : 0.045) },
+  '--line2': { deps: ['ink'], make: (c, s) => see(c.ink, s === 'dark' ? '.2' : '.28') },
+  '--rim': { deps: ['ink'], make: (c, s) => see(c.ink, s === 'dark' ? '.08' : '.14') },
+  '--sheen': { deps: [], make: (_c, s) => see('#FFFFFF', s === 'dark' ? '.06' : '.9') },
+  '--bar': { deps: ['accent', 'base'], make: (c, s) => mix(c.accent, c.base, s === 'dark' ? 0.3 : 0.4) }
 }
 
-
-// The values the window was designed with (styles.css :root, report.html.j2 :root), kept while
-// the dark Tearsheet look's colours they come from are unchanged.
-export const EXACT: Record<string, string> = {
-  '--shade': '0 0 0',
-  '--shade-k': '1',
-  '--scrim': '4 6 12',
-  '--surface': '22 28 40',
-  '--menu-bg': 'rgba(23, 28, 39, .97)',
-  '--tip-bg': 'rgba(12, 16, 28, .94)',
-  '--card-bg': 'rgba(18, 24, 36, .985)',
-  '--option-bg': '#1C2230',
-  '--kbd-bg': '#101520',
-  '--veil': 'rgba(9, 13, 23, .55)',
-  '--well-bg': 'rgba(14, 20, 32, .94)',
-  '--well-bg2': 'rgba(16, 28, 40, .96)',
-  '--readout': '#0E1422',
-  '--hi': '#FFFFFF',
-  '--text3': '#D5DEE7',
-  '--text2': '#C3CDD8',
-  '--soft2': '#BAC7D4',
-  '--soft': '#B5C2CF',
-  '--soft3': '#AEBBC8',
-  '--icon': '#8C99A8',
-  '--faint': '#8A97A6',
-  '--faint2': '#7C8A9A',
-  // Lifted from #67768A / #637287 (3.6 / 3.4:1) to 4.5:1 on the Raised sidebar, 10 Nov 2026.
-  '--dim': '#7C8996',
-  '--dim2': '#7B8795',
-  '--edge': '#5D6B7D',
-  '--accent-text': '#D6F6FD',
-  '--accent-hover': '#A6EDFA',
-  '--on-accent': '#062029',
-  '--on-accent2': '#05222B',
-  '--accent-lo': '#4C8DFF',
-  '--accent2-text': '#B9C4FF',
-  '--bad-text': '#FFB3BA',
-  '--bad-text2': '#FFC2C8',
-  '--bad-text3': '#FF9AA3',
-  '--c-spy': '#D8DCE6'
+// Values a look was designed with that the rules above don't reach, kept while the look's colours
+// they come from are unchanged: Floating's, from the design kit (styles.css :root and
+// report.html.j2 :root carry its dark ones), and the dark Tearsheet look's.
+export const EXACT: Partial<Record<LookId, Partial<Record<Shade, Record<string, string>>>>> = {
+  floating: {
+    dark: { '--surface': '21 26 31', '--on-accent': '#05101C', '--on-accent2': '#05101C', '--c-spy': '#EFB062', '--bar': '#5E8AB4' },
+    light: { '--shade': '34 47 60', '--surface': '255 255 255', '--on-accent': '#FCFCFC', '--on-accent2': '#FCFCFC', '--c-spy': '#B46D10', '--bar': '#6790B8' }
+  },
+  tearsheet: {
+    dark: {
+      '--shade': '0 0 0',
+      '--shade-k': '1',
+      '--scrim': '4 6 12',
+      '--surface': '22 28 40',
+      '--menu-bg': 'rgba(23, 28, 39, .97)',
+      '--tip-bg': 'rgba(12, 16, 28, .94)',
+      '--card-bg': 'rgba(18, 24, 36, .985)',
+      '--option-bg': '#1C2230',
+      '--kbd-bg': '#101520',
+      '--veil': 'rgba(9, 13, 23, .55)',
+      '--well-bg': 'rgba(14, 20, 32, .94)',
+      '--well-bg2': 'rgba(16, 28, 40, .96)',
+      '--readout': '#0E1422',
+      '--hi': '#FFFFFF',
+      '--text3': '#D5DEE7',
+      '--text2': '#C3CDD8',
+      '--soft2': '#BAC7D4',
+      '--soft': '#B5C2CF',
+      '--soft3': '#AEBBC8',
+      '--icon': '#8C99A8',
+      '--faint': '#8A97A6',
+      '--faint2': '#7C8A9A',
+      // Lifted from #67768A / #637287 (3.6 / 3.4:1) to 4.5:1 on the Raised sidebar, 10 Nov 2026.
+      '--dim': '#7C8996',
+      '--dim2': '#7B8795',
+      '--edge': '#5D6B7D',
+      '--accent-text': '#D6F6FD',
+      '--accent-hover': '#A6EDFA',
+      '--on-accent': '#062029',
+      '--on-accent2': '#05222B',
+      '--accent-lo': '#4C8DFF',
+      '--accent2-text': '#B9C4FF',
+      '--bad-text': '#FFB3BA',
+      '--bad-text2': '#FFC2C8',
+      '--bad-text3': '#FF9AA3',
+      '--c-spy': '#D8DCE6'
+    }
+  }
 }
 
 // The colours a person sets one by one, and the look colour each replaces.
@@ -173,21 +188,28 @@ export const TOKEN_NAMES = [
   '--bg', '--side', '--base', '--ink', '--text', '--muted', '--accent', '--accent2', '--up', '--hold', '--down', '--g1', '--g2', '--g3',
   '--base-rgb', '--text-rgb', '--accent-rgb', '--accent2-rgb', '--up-rgb', '--hold-rgb', '--down-rgb',
   ...Object.keys(RULES),
-  '--glow', '--wt', '--round', '--frost', '--panel-a', '--line-a', '--panel', '--ui', '--c-co', '--c-peer'
+  '--glow', '--wt', '--round', '--frost', '--panel-a', '--line-a', '--panel', '--ui', '--c-co', '--c-peer',
+  '--sheet', '--pane', '--card'
 ]
 
 const PANEL_A = { clear: '.02', frosted: '.045', solid: '.045' }
-const LINE_A = { soft: '.055', standard: '.085', strong: '.2' }
+// Hairlines hold the new design's flat pages together, so they are a little stronger than the
+// first look's, and stronger again on a light page.
+const LINE_A = { dark: { soft: '.09', standard: '.14', strong: '.3' }, light: { soft: '.11', standard: '.18', strong: '.36' } }
+// How much of what is behind it each pane hides (the main sheet, the sidebar, a card). Solid glass
+// hides all of it.
+export const PANE = { dark: { sheet: 0.8, side: 0.74, card: 0.78 }, light: { sheet: 0.88, side: 0.84, card: 0.97 } }
 
 // The Raised sidebar (Liam's pick of five, 8 Nov 2026): in dark mode the sidebar is lifted toward
 // the text colour, 0.15% of the way per percent of Sidebar contrast, so his 50% is 7.5% and 0 is
 // the flat sidebar from before. A sidebar colour picked by hand is drawn exactly as picked, and
-// light mode keeps its grey sidebar on a white page.
+// light mode keeps its grey sidebar on a white page. Floating has its own lifts (looks.ts side).
 export const SIDEBAR_LIFT = 0.0015
 
-function sideOf(look: Appearance, c: Inputs, shade: Shade): string {
-  if (shade !== 'dark' || look.colours.sidebar) return c.bg
-  return mix(c.bg, c.text, SIDEBAR_LIFT * look.sidebarContrast)
+function sideOf(look: Appearance, c: Inputs, shade: Shade, base: Look): string {
+  if (look.colours.sidebar) return c.bg
+  if (shade === 'light') return base.side ? mix(c.bg, c.base, base.side.light) : c.bg
+  return mix(c.bg, c.text, (base.side ? base.side.dark / 50 : SIDEBAR_LIFT) * look.sidebarContrast)
 }
 
 // A number as the CSS writes it: ".4", "1", "1.5714".
@@ -196,14 +218,13 @@ export function num(n: number): string {
   return s.startsWith('0.') ? s.slice(1) : s.startsWith('-0.') ? `-${s.slice(2)}` : s
 }
 
-// The main area's colour where a growing window uncovers it (its right and bottom edges): the page
-// colour under the glows as styles.css .mainarea draws them. At the right edge, halfway down, the
-// purple glow (92% 30%, 720 x 520) reaches about 54% of its strength; at the bottom, 70% across,
-// the bottom glow (55% 112%, 520 x 420) about 46%; the top-left glow reaches neither. The two
-// edges are averaged (they differ by a step or two), at a 1,280 x 840 window.
-export function windowColour(c: Pick<Core, 'base' | 'g2' | 'g3'>, glow: number): string {
-  const right = mix(c.base, c.g2, 0.18 * glow * 0.54)
-  const bottom = mix(c.base, c.g3, 0.16 * glow * 0.46)
+// The main sheet's colour where a growing window uncovers it (its right and bottom edges): the
+// sheet over the window's colour and the soft lights behind it (styles.css .lights). At the right
+// edge, halfway down, the second light reaches about 60% of its strength; at the bottom, 70%
+// across, the third about 45%. The two edges are averaged (they differ by a step or two).
+export function windowColour(c: Pick<Core, 'bg' | 'base' | 'g2' | 'g3'>, glow: number, sheet: number): string {
+  const right = mix(mix(c.bg, c.g2, 0.75 * glow * 0.6), c.base, sheet)
+  const bottom = mix(mix(c.bg, c.g3, 0.67 * glow * 0.45), c.base, sheet)
   return mix(right, bottom, 0.5)
 }
 
@@ -214,8 +235,9 @@ export function shadeOf(look: Appearance, systemDark: boolean): Shade {
 export function resolve(look: Appearance, systemDark = true): Resolved {
   const shade = shadeOf(look, systemDark)
   const base = lookById(look.basedOn) ?? LOOKS[0]
-  const own: Inputs = { ...base[shade], ...RATINGS[0][shade] }
-  const c: Inputs = { ...own, ...(RATINGS.find((r) => r.id === look.ratings) ?? RATINGS[0])[shade] }
+  const standard = base.ratings?.[shade] ?? RATINGS[0][shade]
+  const own: Inputs = { ...base[shade], ...standard }
+  const c: Inputs = { ...own, ...(look.ratings === 'standard' ? standard : (RATINGS.find((r) => r.id === look.ratings) ?? RATINGS[0])[shade]) }
   const swatch = ACCENTS.find((a) => a.id === look.accent)
   if (swatch && swatch.id !== 'look') c.accent = (shade === 'dark' ? swatch.dark : swatch.light) ?? c.accent
   for (const [key, into] of Object.entries(COLOUR_INPUT) as [ColourKey, keyof Core][]) {
@@ -223,9 +245,10 @@ export function resolve(look: Appearance, systemDark = true): Resolved {
     if (hex) c[into] = hex.toUpperCase()
   }
 
-  const exact = base.id === 'tearsheet' && shade === 'dark'
-  const side = sideOf(look, c, shade)
-  if (shade === 'light') ratingsReadable(c, side)
+  const exact = EXACT[base.id]?.[shade]
+  const side = sideOf(look, c, shade, base)
+  // A look's own Buy, Hold and Sell are drawn exactly as it was designed with them.
+  if (shade === 'light' && !(base.ratings && look.ratings === 'standard')) ratingsReadable(c, side)
   const tokens: Record<string, string> = {
     '--bg': c.bg,
     '--side': side,
@@ -252,7 +275,7 @@ export function resolve(look: Appearance, systemDark = true): Resolved {
   }
   for (const [name, rule] of Object.entries(RULES)) {
     const same = rule.deps.every((d) => c[d].toUpperCase() === own[d].toUpperCase())
-    tokens[name] = exact && same && EXACT[name] ? EXACT[name] : rule.make(c, shade, side)
+    tokens[name] = same && exact?.[name] ? exact[name] : rule.make(c, shade, side)
   }
   const spy = look.colours['chart-sp500']
   if (spy) tokens['--c-spy'] = spy
@@ -267,8 +290,15 @@ export function resolve(look: Appearance, systemDark = true): Resolved {
   tokens['--frost'] = look.glass === 'frosted' ? '1' : '0'
   tokens['--panel-a'] = PANEL_A[look.glass]
   if (look.glass === 'solid') tokens['--panel'] = shade === 'dark' ? mix(c.base, c.ink, 0.07) : mix(c.base, '#FFFFFF', 0.85)
-  tokens['--line-a'] = LINE_A[look.lines]
+  tokens['--line-a'] = LINE_A[shade][look.lines]
   tokens['--ui'] = fontStack(look.font)
+  // The panes the window is made of, over its soft lights: the main sheet, the sidebar, and the
+  // cards some pages still draw (white paper in light mode).
+  const solid = look.glass === 'solid'
+  const pane = PANE[shade]
+  tokens['--sheet'] = see(c.base, num(solid ? 1 : pane.sheet))
+  tokens['--pane'] = see(side, num(solid ? 1 : pane.side))
+  tokens['--card'] = see(shade === 'dark' ? mix(c.base, c.ink, 0.045) : mix(c.base, '#FFFFFF', 0.85), num(solid ? 1 : pane.card))
 
   return {
     shade,
@@ -277,7 +307,7 @@ export function resolve(look: Appearance, systemDark = true): Resolved {
     chart: { company: company ?? c.accent, peers: peers ?? c.accent2, spy: tokens['--c-spy'] },
     tokens,
     zoom: look.size / 100,
-    background: windowColour(c, look.glow / 100)
+    background: windowColour(c, look.glow / 100, solid ? 1 : pane.sheet)
   }
 }
 

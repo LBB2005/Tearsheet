@@ -26,6 +26,8 @@ async function reportOpen() {
 
 const pane = async () => within(await screen.findByRole('region', { name: 'Analyst ratings' }))
 const vread = () => document.querySelector('.vpane .vread')?.textContent ?? ''
+// What the line says while nothing is pointed at.
+const REST = 'Point at anything here to read it out.'
 const bodyRows = (p: ReturnType<typeof within>) => p.getAllByRole('row').slice(1)
 
 describe('opening the view from the report', () => {
@@ -98,11 +100,11 @@ describe('the firms', () => {
       'UBS rates it Buy with a $700.00 target (4 Nov 2026). Track record: #38 of 77 ranked firms; its rating calls averaged −0.5% against the S&P 500.'
     )
     fireEvent.pointerLeave(row.closest('tbody') as HTMLElement)
-    expect(vread()).toBe('')
+    expect(vread()).toBe(REST)
     fireEvent.focus(row)
     expect(vread()).toContain('UBS rates it Buy')
     fireEvent.blur(row)
-    expect(vread()).toBe('')
+    expect(vread()).toBe(REST)
   })
 
   test('track records that didn’t load say so', async () => {

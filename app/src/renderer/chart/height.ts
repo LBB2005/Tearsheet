@@ -5,7 +5,7 @@
 
 export const VOL_MIN = 24
 export const PRICE_MIN = 90
-export const SHARE_DEFAULT = 0.1
+export const SHARE_DEFAULT = 0.17
 
 // The bars' height in px, in a plot `plotH` px tall (the price chart and the bars together).
 export function volumeHeight(share: number, plotH: number, on: boolean): number {

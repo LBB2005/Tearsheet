@@ -13,8 +13,9 @@ const RENDERER = join(dirname(fileURLToPath(import.meta.url)), '..')
 const OWN = ['views/views.css', 'panel/panel.css']
 
 // The panel builds on the price chart's pane (.cpane and its parts) and the shared skeleton, on
-// purpose; those stay listed here so a new clash still fails.
-const SHARED_ON_PURPOSE = new Set(['cpane', 'cpin', 'narrowp', 'skel'])
+// purpose, and `.num` is the app's one word for a figure; those stay listed here so a new clash
+// still fails.
+const SHARED_ON_PURPOSE = new Set(['cpane', 'cpin', 'narrowp', 'skel', 'num'])
 
 function sheets(dir = RENDERER, at = ''): string[] {
   return readdirSync(join(dir, at), { withFileTypes: true }).flatMap((e) =>

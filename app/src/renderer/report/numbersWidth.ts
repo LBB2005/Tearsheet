@@ -18,9 +18,9 @@
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
-export const NUMBERS_DEFAULT = 548
-export const NUMBERS_MIN = 320
-export const TEXT_MIN = 312
+export const NUMBERS_DEFAULT = 420
+export const NUMBERS_MIN = 300
+export const TEXT_MIN = 380
 // The widest a width is kept at: wider than any screen's report, so it is only a guard.
 export const NUMBERS_KEEP_MAX = 4000
 // One arrow key press; with Shift, a bigger step.

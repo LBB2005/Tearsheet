@@ -18,9 +18,9 @@
 // report.
 
 import type { SectionName } from '../../preload/api'
-import type { LineItem, LinePlan, LineSkip } from '../../shared/protocol'
+import type { LineItem, LinePause, LinePlan, LineSkip } from '../../shared/protocol'
 import { ALWAYS_REDONE, allUpToDate, EACH_AT_ITS_TURN } from '../../shared/wording'
-import { aboutLong, callsPerReportOf, joinNames, lineTime, officialNote, perReportOf, plural, slotsOpen, updateSeconds, usualReport } from '../home/line'
+import { aboutLong, callsPerReportOf, joinNames, lineTime, officialNote, perReportOf, plural, slotsOpen, updateSeconds, usualReport, waitsByItself, waitText } from '../home/line'
 import { dayFirstToMonthFirst, localDate, localDay } from '../nav'
 
 // What the confirm asks the line for (useRun.refresh, the engine's add_to_line): a full report, or
@@ -164,6 +164,8 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
   const perFull = callsPerReportOf(plan.line)
   const items = plan.items
   const n = items.length
+  // A line that waits and goes on by itself (a set start, a usage limit) holds these too.
+  const held = plan.line.paused && waitsByItself(plan.line.paused) ? [waitText(plan.line.paused, now)] : null
   const dateOf = (ticker: string) => asked.find((a) => a.ticker === ticker)?.created_at ?? null
 
   if (asked.length === 1) {
@@ -171,7 +173,7 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
     const it = items[0]
     const latest = asked[0].created_at
     if (!it) return { ...nothing(), title: latest ? `${ticker} can’t be refreshed now` : `${ticker} can’t be written now`, lines: plan.skipped.map((s) => s.reason), start: null, ask: null }
-    const waits = opts.busy ? ['It starts once the reports before it are done.'] : []
+    const waits = held ?? (opts.busy ? ['It starts once the reports before it are done.'] : [])
     const full: RefreshAsk = { tickers: [it.ticker], existing: 'full' }
     if (isUpdate(it)) {
       const ticked = opts.ticked ?? outOfDate(it)
@@ -262,7 +264,7 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
       lines: [
         `Written one after another: ${lineTime(n, perReport)} in all, and about ${(n * perFull).toLocaleString('en-US')} AI calls.`,
         officialNote(items),
-        ...(opts.busy ? ['They start once the reports before them are done.'] : []),
+        ...(held ?? (opts.busy ? ['They start once the reports before them are done.'] : [])),
         'Your old reports stay.'
       ],
       skipped: plan.skipped,
@@ -293,7 +295,7 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
       const at = dateOf(it.ticker)
       return { ticker: it.ticker, text: [at ? fromText(at, now) : '', whatText(it)].filter(Boolean).join(' · ') }
     }),
-    lines: [EACH_AT_ITS_TURN, costText(total, true), officialNote(items), ...(opts.busy ? ['They start once the reports before them are done.'] : []), 'Your old reports stay.'],
+    lines: [EACH_AT_ITS_TURN, costText(total, true), officialNote(items), ...(held ?? (opts.busy ? ['They start once the reports before them are done.'] : [])), 'Your old reports stay.'],
     skipped: plan.skipped,
     start: `Update ${plural(n, 'report', 'reports')}`,
     full: fullLabel,
@@ -303,13 +305,14 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
 }
 
 // The note once they are in the line. `busy`: something was being written already; `paused`:
-// the line is paused (by a usage limit, say), so they wait until it carries on; `fresh`: none of
-// them had a report, so there is no old one to keep.
-export function refreshNote(items: LineItem[], opts: { busy: boolean; paused: boolean; fresh?: boolean }): { title: string; text: string } {
+// the line is paused, so they wait until Liam carries it on, or until it goes on by itself (a set
+// start, a usage limit that resets); `fresh`: none of them had a report, so there is no old one
+// to keep.
+export function refreshNote(items: LineItem[], opts: { busy: boolean; paused: LinePause | null; fresh?: boolean; now?: Date }): { title: string; text: string } {
   const one = items.length === 1
   const names = joinNames(items.map((it) => it.ticker))
   const inLine = `${names} ${one ? 'is' : 'are'} in the line`
-  if (opts.paused) return { title: inLine, text: 'The line is paused. Carry on from the home page.' }
+  if (opts.paused) return { title: inLine, text: waitsByItself(opts.paused) ? waitText(opts.paused, opts.now) : 'The line is paused. Carry on from the home page.' }
   if (opts.busy) return { title: inLine, text: one ? 'It starts once the reports before it are done.' : 'They start once the reports before them are done.' }
   if (one && opts.fresh) return { title: `Writing ${names}`, text: 'It’s under “writing…” in the sidebar.' }
   if (one) return { title: `Refreshing ${names}`, text: 'It’s under “writing…” in the sidebar. Your old report stays.' }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { CallResult } from '../../preload/api'
 import type { Grade, GradeResult, PredictionSummary } from '../../shared/protocol'
-import { gradeCells, gradedLine, latest, logSubtitle, logTiles, ratingTone } from './log'
+import { firstGrade, gradeCells, gradedLine, gradesLine, latest, logSubtitle, rateClass } from './log'
 
 const NOW = new Date(2026, 10, 6, 10, 0) // Nov 6, 2026, local time
 
@@ -71,39 +71,46 @@ describe('gradeCells', () => {
   })
 })
 
-describe('logTiles', () => {
-  it('before anything is logged', () => {
-    expect(logTiles([], NOW)).toEqual([
-      { big: '0', text: 'predictions logged; each company’s first full report in any 30 days is logged' },
-      { big: '0', text: 'graded so far' },
-      { big: '3, 6, 12', text: 'months: when each logged prediction is graded' }
-    ])
+describe('the first grade to come', () => {
+  it('is the soonest due, how far along its wait is, and how many are due that day', () => {
+    const log = [prediction('NVDA', '2026-11-05T21:00:00+00:00'), prediction('AAPL', '2026-10-20T21:00:00+00:00'), prediction('MU', '2026-10-20T09:00:00+00:00')]
+    expect(firstGrade(log, NOW)).toEqual({ months: 3, when: 'Jan 20, 2027', waited: 17, days: 92, count: 2 })
   })
 
-  it('logged but not graded yet: the first grade’s date', () => {
-    const t = logTiles([prediction('NVDA', '2026-11-05T21:00:00+00:00'), prediction('AAPL', '2026-10-20T21:00:00+00:00')], NOW)
-    expect(t[0]).toEqual({ big: '2', text: 'predictions logged; each company’s first full report in any 30 days is logged' })
-    expect(t[1]).toEqual({ big: '0', text: 'graded so far; the first is due Jan 20, 2027' })
+  it('moves on to the next horizon once the first is graded', () => {
+    expect(firstGrade([prediction('NVDA', '2026-07-05T21:00:00+00:00', [grade(3)])], NOW)).toMatchObject({ months: 6, when: 'Jan 5, 2027' })
   })
 
-  it('logged, with its first grade gone by but not in yet: due now', () => {
-    expect(logTiles([prediction('AAPL', '2026-08-01T21:00:00+00:00')], NOW)[1]).toEqual({ big: '0', text: 'graded so far; the first is due now' })
+  it('is due now when its day has gone by, its wait over', () => {
+    expect(firstGrade([prediction('AAPL', '2026-08-01T21:00:00+00:00')], NOW)).toMatchObject({ when: 'Due now', waited: 92, days: 92 })
   })
 
-  it('one logged prediction reads in the singular', () => {
-    expect(logTiles([prediction('NVDA', '2026-11-05T21:00:00+00:00')], NOW)[0].text).toBe('prediction logged; each company’s first full report in any 30 days is logged')
+  it('is none with nothing logged, or every grade in', () => {
+    expect(firstGrade([], NOW)).toBeNull()
+    expect(firstGrade([prediction('NVDA', '2025-07-05T21:00:00+00:00', [grade(3), grade(6), grade(12)])], NOW)).toBeNull()
+  })
+})
+
+describe('how the grades stand', () => {
+  it('logged but not graded yet: the first grade’s date, and what a grade says', () => {
+    expect(gradesLine([prediction('NVDA', '2026-11-05T21:00:00+00:00'), prediction('AAPL', '2026-10-20T21:00:00+00:00')], NOW)).toEqual({
+      bold: 'Nothing graded yet',
+      rest: 'the first is due Jan 20, 2027. Each prediction is graded at 3, 6 and 12 months: a hit or a miss against the peers, and whether the price ended inside the range.'
+    })
+  })
+
+  it('with its first grade gone by but not in yet: due now', () => {
+    expect(gradesLine([prediction('AAPL', '2026-08-01T21:00:00+00:00')], NOW).rest).toMatch(/^the first is due now\. /)
   })
 
   it('once graded: how many were hits against the peers, out of those with peer data', () => {
-    const t = logTiles(
-      [
-        prediction('NVDA', '2026-02-05T21:00:00+00:00', [grade(3), grade(6, { hit: false }), grade(6, { grading_version: 0, hit: true })]),
-        prediction('AAPL', '2026-07-01T21:00:00+00:00', [grade(3, { hit: null })])
-      ],
-      NOW
-    )
-    expect(t[1]).toEqual({ big: '3', text: 'grades so far; 1 of 2 hits against the peers' })
-    expect(logTiles([prediction('NVDA', '2026-07-01T21:00:00+00:00', [grade(3, { hit: null })])], NOW)[1]).toEqual({ big: '1', text: 'grade so far; none had peer data' })
+    const log = [
+      prediction('NVDA', '2026-02-05T21:00:00+00:00', [grade(3), grade(6, { hit: false }), grade(6, { grading_version: 0, hit: true })]),
+      prediction('AAPL', '2026-07-01T21:00:00+00:00', [grade(3, { hit: null })])
+    ]
+    expect(gradesLine(log, NOW)).toEqual({ bold: '3 grades so far', rest: '1 of 2 were hits against the peers.' })
+    expect(gradesLine([prediction('NVDA', '2026-07-01T21:00:00+00:00', [grade(3)])], NOW)).toEqual({ bold: '1 grade so far', rest: '1 of 1 was a hit against the peers.' })
+    expect(gradesLine([prediction('NVDA', '2026-07-01T21:00:00+00:00', [grade(3, { hit: null })])], NOW)).toEqual({ bold: '1 grade so far', rest: 'it had no peer data.' })
   })
 })
 
@@ -135,11 +142,11 @@ describe('gradedLine', () => {
   })
 })
 
-describe('ratingTone', () => {
+describe('rateClass', () => {
   it('colours the rating as the report does', () => {
-    expect(ratingTone('Buy')).toBe('ok')
-    expect(ratingTone('Hold')).toBe('hold')
-    expect(ratingTone('Sell')).toBe('bad')
-    expect(ratingTone('Unrated')).toBe('off')
+    expect(rateClass('Buy')).toBe('rate buy')
+    expect(rateClass('Hold')).toBe('rate hold')
+    expect(rateClass('Sell')).toBe('rate sell')
+    expect(rateClass('Unrated')).toBe('rate')
   })
 })

@@ -1,6 +1,6 @@
 // The panel beside the report, as a person uses it: a link in the report opens a bigger view with
-// its item picked, pointing reads it out, the switches redraw it, and the panel's own switch,
-// width buttons and close button work. The report's numbers come from the fake bridge.
+// its item picked, pointing reads it out, the switches redraw it, and the panel's own switch and
+// close button work. The report's numbers come from the fake bridge.
 
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, test } from 'vitest'
@@ -26,6 +26,8 @@ async function reportOpen() {
 const view = async (name: string) => within(await screen.findByRole('region', { name }))
 const panelRegion = (name: string) => screen.queryByRole('region', { name })
 const vread = () => document.querySelector('.vpane .vread')?.textContent ?? ''
+// What the line says while nothing is pointed at, in a view with no readout of its own.
+const REST = 'Point at anything here to read it out.'
 
 describe('opening a view from the report', () => {
   test('a link opens the view with the item it names picked', async () => {
@@ -52,17 +54,17 @@ describe('opening a view from the report', () => {
     const { user } = await reportOpen()
     openView('price', null)
     await screen.findByRole('img', { name: /daily price/ })
-    const fan = () => screen.getByRole('button', { name: '12-month range' })
-    await waitFor(() => expect(fan()).toHaveAttribute('aria-pressed', 'true'))
+    const fan = () => screen.getByRole('checkbox', { name: '12-month range' })
+    await waitFor(() => expect(fan()).toBeChecked())
     await user.click(fan())
-    expect(fan()).toHaveAttribute('aria-pressed', 'false')
+    expect(fan()).not.toBeChecked()
     // The same link again, with the panel already showing it, does nothing; a link to another view and back asks again.
     openView('price', null)
-    expect(fan()).toHaveAttribute('aria-pressed', 'false')
+    expect(fan()).not.toBeChecked()
     openView('flags', null)
     await view('Red flags')
     openView('price', null)
-    await waitFor(() => expect(fan()).toHaveAttribute('aria-pressed', 'true'))
+    await waitFor(() => expect(fan()).toBeChecked())
   })
 
   test('a view that is still loading says so, and one that fails to load can try again', async () => {
@@ -130,7 +132,7 @@ describe('score by factor', () => {
     expect(factors.getByText('40% of the score')).toBeInTheDocument()
 
     expect(document.querySelector('.vpane .fhead')).not.toBeNull()
-    await user.click(factors.getByRole('button', { name: 'Peer median' }))
+    await user.click(factors.getByRole('checkbox', { name: 'Peer median' }))
     expect(document.querySelector('.vpane .fhead')).toBeNull()
   })
 
@@ -154,14 +156,14 @@ describe('key metrics', () => {
     await user.hover(pe)
     expect(vread()).toBe('Price to earnings: 28.0×, peers 24.0×')
     await user.unhover(pe)
-    expect(vread()).toBe('')
+    expect(vread()).toBe(REST)
     act(() => pe.focus())
     expect(vread()).toBe('Price to earnings: 28.0×, peers 24.0×')
     act(() => pe.blur())
-    expect(vread()).toBe('')
+    expect(vread()).toBe(REST)
 
     expect(metrics.queryByRole('button', { name: /^MSFT/ })).toBeNull()
-    await user.click(metrics.getByRole('button', { name: 'Each peer' }))
+    await user.click(metrics.getByRole('checkbox', { name: 'Each peer' }))
     const msft = metrics.getByRole('button', { name: 'MSFT: 32.0×' })
     fireEvent.pointerEnter(msft)
     expect(vread()).toBe('MSFT: 32.0×')
@@ -170,11 +172,11 @@ describe('key metrics', () => {
     expect(vread()).toBe('Price to earnings: 28.0×, peers 24.0×')
     act(() => metrics.getByRole('button', { name: 'NVDA: 40.0×' }).focus())
     expect(vread()).toBe('NVDA: 40.0×')
-    await user.click(metrics.getByRole('button', { name: 'Each peer' }))
+    await user.click(metrics.getByRole('checkbox', { name: 'Each peer' }))
     expect(metrics.queryByRole('button', { name: /^MSFT/ })).toBeNull()
 
     expect(document.querySelectorAll('.vpane .mmed')).toHaveLength(2)
-    await user.click(metrics.getByRole('button', { name: 'Peer median' }))
+    await user.click(metrics.getByRole('checkbox', { name: 'Peer median' }))
     expect(document.querySelectorAll('.vpane .mmed')).toHaveLength(0)
 
     const order = () => Array.from(document.querySelectorAll('.vpane .mname')).map((e) => e.textContent)
@@ -189,9 +191,9 @@ describe('key metrics', () => {
     await reportOpen()
     openView('metrics', null)
     const metrics = await view('Key metrics')
-    const peers = await metrics.findByRole('button', { name: 'Each peer' })
+    const peers = await metrics.findByRole('checkbox', { name: 'Each peer' })
     expect(peers).toBeDisabled()
-    expect(peers).toHaveAttribute('title', 'No peer values are stored for this report.')
+    expect(peers.closest('label')).toHaveAttribute('title', 'No peer values are stored for this report.')
   })
 
   test('says so when the metrics aren’t stored', async () => {
@@ -230,11 +232,11 @@ describe('value per share by method', () => {
     expect(vread()).toBe('Estimate: $250.00')
 
     for (const [name, mark] of [['12-month range', '.vmark.range'], ['Today’s price', '.vmark.price'], ['Estimate', '.vmark.est']] as const) {
-      const toggle = () => methods.getAllByRole('button', { name }).find((b) => b.classList.contains('tg')) as HTMLElement
-      expect(toggle()).toHaveAttribute('aria-pressed', 'true')
+      const toggle = () => methods.getByRole('checkbox', { name })
+      expect(toggle()).toBeChecked()
       expect(document.querySelector(`.vpane ${mark}`)).not.toBeNull()
       await user.click(toggle())
-      expect(toggle()).toHaveAttribute('aria-pressed', 'false')
+      expect(toggle()).not.toBeChecked()
       expect(document.querySelector(`.vpane ${mark}`)).toBeNull()
     }
   })
@@ -245,12 +247,16 @@ describe('value per share by method', () => {
     openView('methods', null)
     const methods = await view('Value per share by method')
     await methods.findByText('Cash flow')
-    const toggle = (name: string) => methods.getAllByRole('button', { name }).find((b) => b.classList.contains('tg')) as HTMLElement
-    expect(toggle('12-month range')).toBeDisabled()
-    expect(toggle('12-month range')).toHaveAttribute('title', 'The 12-month range isn’t stored for this report.')
-    expect(toggle('Today’s price')).toHaveAttribute('title', 'Today’s price isn’t stored for this report.')
-    expect(toggle('Estimate')).toHaveAttribute('title', 'The estimate isn’t stored for this report.')
-    expect(vread()).toBe('')
+    const why = (name: string) => {
+      const box = methods.getByRole('checkbox', { name })
+      expect(box).toBeDisabled()
+      expect(box).not.toBeChecked()
+      return box.closest('label')?.title
+    }
+    expect(why('12-month range')).toBe('The 12-month range isn’t stored for this report.')
+    expect(why('Today’s price')).toBe('Today’s price isn’t stored for this report.')
+    expect(why('Estimate')).toBe('The estimate isn’t stored for this report.')
+    expect(vread()).toBe(REST)
   })
 
   test('says so when no methods are stored', async () => {
@@ -276,26 +282,26 @@ describe('total return', () => {
     await user.hover(bar('Apple'))
     expect(vread()).toBe('Apple returned 12.5')
     await user.unhover(bar('Apple'))
-    expect(vread()).toBe('')
+    expect(vread()).toBe(REST)
     act(() => bar('Peers').focus())
     expect(vread()).toBe('Peers returned 8')
     act(() => bar('Peers').blur())
-    expect(vread()).toBe('')
+    expect(vread()).toBe(REST)
 
     // Each peer is only reached by switching it on.
     expect(returns.queryByText('MSFT')).toBeNull()
-    await user.click(returns.getByRole('button', { name: 'Each peer' }))
+    await user.click(returns.getByRole('checkbox', { name: 'Each peer' }))
     expect(returns.getByText('MSFT')).toBeInTheDocument()
     expect(returns.getByText('−3.0%')).toBeInTheDocument()
     expect(returns.getByText('Not stored')).toBeInTheDocument()
     await user.hover(bar('GOOG'))
     expect(vread()).toBe('GOOG: not stored')
-    await user.click(returns.getByRole('button', { name: 'Each peer' }))
+    await user.click(returns.getByRole('checkbox', { name: 'Each peer' }))
     expect(returns.queryByText('MSFT')).toBeNull()
 
-    await user.click(returns.getByRole('button', { name: 'S&P 500' }))
+    await user.click(returns.getByRole('checkbox', { name: 'S&P 500' }))
     expect(returns.queryByText('S&P 500', { selector: '.mname' })).toBeNull()
-    await user.click(returns.getByRole('button', { name: 'Peers' }))
+    await user.click(returns.getByRole('checkbox', { name: 'Peers' }))
     expect(returns.queryByText('Peers', { selector: '.mname' })).toBeNull()
 
     expect(spanButton('1Y')).toHaveAttribute('aria-pressed', 'true')
@@ -317,10 +323,10 @@ describe('total return', () => {
 
     await user.click(spanButton('3Y'))
     expect(returns.getByText(/Peers have about 14 months/)).toBeInTheDocument()
-    const peers = returns.getByRole('button', { name: 'Peers' })
+    const peers = returns.getByRole('checkbox', { name: 'Peers' })
     expect(peers).toBeDisabled()
-    expect(peers).toHaveAttribute('aria-pressed', 'false')
-    expect(returns.getByRole('button', { name: 'Each peer' })).toBeDisabled()
+    expect(peers).not.toBeChecked()
+    expect(returns.getByRole('checkbox', { name: 'Each peer' })).toBeDisabled()
   })
 
   test('says so when the returns aren’t stored', async () => {
@@ -360,16 +366,16 @@ describe('red flags and the economy', () => {
     const economy = await view('Economy')
     await economy.findByText('Fed funds')
     expect(economy.getByText('Fed funds').closest('button')).toHaveClass('picked')
-    expect(vread()).toBe('')
+    expect(vread()).toBe(REST)
     const tile = economy.getByText('Inflation').closest('button') as HTMLElement
     fireEvent.pointerEnter(tile)
     expect(vread()).toBe('Inflation was 2.9% in September')
     fireEvent.pointerLeave(document.querySelector('.etiles')!)
-    expect(vread()).toBe('')
+    expect(vread()).toBe(REST)
     act(() => tile.focus())
     expect(vread()).toBe('Inflation was 2.9% in September')
     act(() => tile.blur())
-    expect(vread()).toBe('')
+    expect(vread()).toBe(REST)
   })
 
   test('both say so when nothing is stored', async () => {
@@ -402,11 +408,11 @@ describe('the rings', () => {
     fireEvent.pointerEnter(arc)
     expect(vread()).toBe('20 Buy')
     fireEvent.pointerLeave(arc)
-    expect(vread()).toBe('')
+    expect(vread()).toBe(REST)
     act(() => arc.focus())
     expect(vread()).toBe('20 Buy')
     act(() => arc.blur())
-    expect(vread()).toBe('')
+    expect(vread()).toBe(REST)
     expect(document.querySelector('.vpane .rarc.picked')).not.toBeNull()
   })
 
@@ -494,15 +500,16 @@ describe('the panel itself', () => {
     expect(document.querySelector('.cpane:not(.vpane)')).toHaveClass('away')
   })
 
-  test('the width buttons resize it, and Close the panel closes it', async () => {
+  test('its edge resizes it as it does the chart, and Close the panel closes it', async () => {
     const { user } = await reportOpen()
     openView('flags', null)
     const flags = await view('Red flags')
-    expect(flags.getByRole('button', { name: 'Half' })).toHaveAttribute('aria-pressed', 'true')
-    await user.click(flags.getByRole('button', { name: 'Narrow' }))
-    expect(flags.getByRole('button', { name: 'Narrow' })).toHaveAttribute('aria-pressed', 'true')
-    await user.click(flags.getByRole('button', { name: 'Full' }))
-    expect(flags.getByRole('button', { name: 'Full' })).toHaveAttribute('aria-pressed', 'true')
+    const edge = screen.getByRole('separator', { name: 'Resize the chart' })
+    const half = Number(edge.getAttribute('aria-valuenow'))
+    fireEvent.keyDown(edge, { key: 'ArrowRight' })
+    expect(Number(edge.getAttribute('aria-valuenow'))).toBeLessThan(half)
+    fireEvent.doubleClick(edge)
+    expect(Number(edge.getAttribute('aria-valuenow'))).toBe(half)
 
     await user.click(flags.getByRole('button', { name: 'Close the panel' }))
     await waitFor(() => expect(panelRegion('Red flags')).toBeNull())

@@ -135,5 +135,5 @@ export function leaveMs(): number {
 
 // How long the chart split takes to slide away when it closes (chart/chart.css, `closing`).
 export function splitOutMs(): number {
-  return reduced() ? 0 : 300
+  return reduced() ? 0 : 200
 }

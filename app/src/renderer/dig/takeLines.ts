@@ -23,6 +23,12 @@ export function writtenLine(take: DigTake, now: Date = new Date()): string {
   return `Written ${dayOf(take.created_at, now)} by ${take.writer}, ${checked}`
 }
 
+// An earlier take in the list: its day and time, "Nov 12, 3:00 pm".
+export function takenAt(iso: string, now: Date = new Date()): string {
+  const time = new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\s?([AP])M$/i, (_, h: string) => ` ${h.toLowerCase()}m`)
+  return `${dayOf(iso, now)}, ${time}`
+}
+
 // Why a take ended without one saved, in words; null when it was saved.
 export function doneMessage(note: TakeDone, now: Date = new Date()): string | null {
   if (note.saved) return null

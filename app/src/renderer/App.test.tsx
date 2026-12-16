@@ -11,6 +11,8 @@ import { bridge, download, emit, fail, flag, inState, menu, ok, PREDICTIONS, set
 import { setSize, setWindowWidth, sizeReportPage } from './test/screen'
 
 const sidebar = () => within(screen.getByRole('complementary', { name: 'Sidebar' }))
+// The sidebar's status line, empty while there is nothing to say.
+const sideStatus = () => sidebar().getByRole('status')
 const chartPane = () => screen.getByRole('region', { name: 'Price chart' })
 const toolbarTitle = () => document.querySelector('.top .ttl')?.textContent
 const frameHeading = () => {
@@ -22,7 +24,7 @@ describe('starting', () => {
   test('opens on the home page once setup is done, and grades what has come due', async () => {
     await renderApp()
     expect(win()).toHaveClass('on-home')
-    expect(screen.getByRole('heading', { name: 'Which company today?' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'New report' })).toBeInTheDocument()
     expect(bridge.gradeDue).toHaveBeenCalledTimes(1)
     expect(sidebar().getByRole('button', { name: /New report/ })).toHaveAttribute('aria-current', 'page')
   })
@@ -150,7 +152,7 @@ describe('moving between pages', () => {
     await renderApp()
     expect(screen.getByText('Grading past predictions')).toBeInTheDocument()
     await act(async () => graded(ok({ graded: 1 })))
-    expect(screen.getByText('Claude Code ready')).toBeInTheDocument()
+    expect(sideStatus()).toHaveTextContent(/^$/)
     // Graded, so the home page asks for the predictions again.
     expect(bridge.listPredictions).toHaveBeenCalledTimes(2)
   })
@@ -167,7 +169,7 @@ describe('the report page', () => {
     const { user } = await renderApp()
     await openReport(user)
     expect(screen.getByRole('heading', { name: 'AAPL, Apple Inc.' })).toBeInTheDocument()
-    expect(within(document.querySelector('.top .rbar-line') as HTMLElement).getByText('$230.10')).toBeInTheDocument()
+    expect(within(document.querySelector('.top .rbar') as HTMLElement).getByText('$230.10')).toBeInTheDocument()
     expect(frameHeading()).toBe('AAPL summary text')
 
     await user.click(await screen.findByRole('button', { name: 'Nov 5' }))
@@ -184,14 +186,55 @@ describe('the report page', () => {
     expect(await screen.findByRole('button', { name: 'Oct 1' })).toBeInTheDocument()
   })
 
-  test('⌘1 and ⌘2 load the Summary or the Full report', async () => {
+  test('the date’s menu stays inside the window', async () => {
     const { user } = await renderApp()
     await openReport(user)
-    menu('full')
-    await waitFor(() => expect(frameHeading()).toBe('AAPL full text'))
-    expect(bridge.getReport).toHaveBeenLastCalledWith('r-aapl-2', expect.objectContaining({ view: 'full', column: 'auto', narrow: false }))
-    menu('summary')
+    const date = await screen.findByRole('button', { name: 'Nov 5' })
+    vi.spyOn(date, 'getBoundingClientRect').mockReturnValue({ left: window.innerWidth - 120, bottom: 40 } as DOMRect)
+    const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(300)
+    await user.click(date)
+    expect(screen.getByRole('menu', { name: 'Other reports' })).toHaveStyle({ left: `${window.innerWidth - 308}px` })
+    width.mockRestore()
+  })
+
+  test('⌘1, ⌘2 and the toolbar’s switch show the Summary or the Full report in the same page, without loading it again', async () => {
+    const { user } = await renderApp()
+    await openReport(user)
     await waitFor(() => expect(frameHeading()).toBe('AAPL summary text'))
+    const asked = bridge.getReport.mock.calls.length
+    const frame = document.querySelector<HTMLIFrameElement>('iframe.report-frame.on')!
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage')
+    const views = within(screen.getByRole('group', { name: 'What the report shows' }))
+    expect(views.getByRole('button', { name: 'Summary' })).toHaveAttribute('aria-pressed', 'true')
+
+    menu('full')
+    expect(post).toHaveBeenLastCalledWith({ tearsheetShowView: 'full' }, '*')
+    expect(views.getByRole('button', { name: 'Full report' })).toHaveAttribute('aria-pressed', 'true')
+    menu('summary')
+    expect(post).toHaveBeenLastCalledWith({ tearsheetShowView: 'summary' }, '*')
+    await user.click(views.getByRole('button', { name: 'Full report' }))
+    expect(post).toHaveBeenLastCalledWith({ tearsheetShowView: 'full' }, '*')
+
+    // A link in the page that moves to the other view says so, and the switch follows it.
+    act(() => void window.dispatchEvent(new MessageEvent('message', { data: { tearsheetReportView: 'summary' }, source: frame.contentWindow })))
+    expect(views.getByRole('button', { name: 'Summary' })).toHaveAttribute('aria-pressed', 'true')
+    // Only the report's own page is heard.
+    act(() => void window.dispatchEvent(new MessageEvent('message', { data: { tearsheetReportView: 'full' }, source: window })))
+    expect(views.getByRole('button', { name: 'Summary' })).toHaveAttribute('aria-pressed', 'true')
+
+    expect(bridge.getReport.mock.calls.length).toBe(asked)
+    expect(document.querySelector('iframe.report-frame.on')).toBe(frame)
+  })
+
+  test('the download button saves the report as a PDF, a slide deck or an Excel workbook', async () => {
+    const { user } = await renderApp()
+    await openReport(user)
+    for (const [label, kind] of [['PDF', 'pdf'], ['Slide deck', 'pptx'], ['Excel workbook', 'xlsx']]) {
+      await user.click(screen.getByRole('button', { name: 'Download this report' }))
+      await user.click(within(screen.getByRole('menu', { name: 'Download' })).getByRole('menuitem', { name: label }))
+      expect(bridge.downloadReport).toHaveBeenLastCalledWith(kind, 'r-aapl-2')
+      await waitFor(() => expect(screen.queryByRole('menu', { name: 'Download' })).toBeNull())
+    }
   })
 
   test('the window crossing 1,100 px never loads the report again', async () => {
@@ -216,7 +259,6 @@ describe('the report page', () => {
     menu('chart')
     expect(chartPane().style.width).toBe('450px')
     expect(screen.getByRole('separator', { name: 'Resize the chart' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Full' })).toBeInTheDocument()
     expect(document.querySelector('.rpage')).not.toHaveClass('full')
     expect(screen.queryByRole('group', { name: 'Beside the chart' })).toBeNull()
   })
@@ -237,9 +279,9 @@ describe('the report page', () => {
       // The chart follows the window at once: its width doesn't glide (chart.css).
       expect(page()).toHaveClass('resizing')
     }
-    // A width button still glides the divider to its place.
-    await user.click(screen.getByRole('button', { name: 'Wide' }))
-    expect(chartPane().style.width).toBe('699px')
+    // An arrow key on the line still glides it to its place.
+    fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize the chart' }), { key: 'ArrowLeft' })
+    expect(chartPane().style.width).toBe('548px')
     expect(page()).not.toHaveClass('resizing')
   })
 
@@ -326,10 +368,12 @@ describe('the prediction log', () => {
   test('lists the logged reports and grades what is due', async () => {
     const { user } = await renderApp()
     await user.click(sidebar().getByRole('button', { name: /Prediction log/ }))
-    const row = (await screen.findByRole('cell', { name: 'AAPL' })).closest('[role="row"]') as HTMLElement
+    await screen.findByRole('cell', { name: 'AAPL' })
+    await user.click(screen.getByRole('button', { name: 'Checks and grades' }))
+    const row = screen.getByRole('cell', { name: 'AAPL' }).closest('[role="row"]') as HTMLElement
     expect(within(row).getByText('Buy')).toBeInTheDocument()
     expect(within(row).getByText('$250.00')).toBeInTheDocument()
-    // The row's arrow opens its report.
+    // The row's ticker opens its report.
     expect(within(row).getByRole('button', { name: 'Open the AAPL report' })).toBeInTheDocument()
     expect(toolbarTitle()).toBe('Prediction log1 logged, 0 graded')
     expect(screen.getByText('Nothing graded yet')).toBeInTheDocument()
@@ -403,7 +447,7 @@ describe('the AI tools and the safety check', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       await renderApp({ advanceTimers: vi.advanceTimersByTime })
-      expect(sidebar().getByText('Claude Code ready')).toBeInTheDocument()
+      expect(sideStatus()).toHaveTextContent(/^$/)
       const asked = bridge.getTools.mock.calls.length
       await act(() => vi.advanceTimersByTimeAsync(10_000))
       expect(bridge.getTools.mock.calls.length).toBe(asked)
@@ -421,7 +465,7 @@ describe('the AI tools and the safety check', () => {
   test('only a signed-out state counts as signed out', async () => {
     bridge.getTools.mockResolvedValue([inState(TOOLS[0], 'cant_tell'), TOOLS[1]])
     await renderApp()
-    expect(sidebar().getByText('Claude Code ready')).toBeInTheDocument()
+    expect(sideStatus()).toHaveTextContent(/^$/)
     expect(screen.queryByText('Claude Code is signed out')).toBeNull()
   })
 

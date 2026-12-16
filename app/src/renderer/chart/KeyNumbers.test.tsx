@@ -136,7 +136,7 @@ describe('in the chart panel', () => {
   function pane(keyNumbers: typeof KEY_NUMBERS | null = KEY_NUMBERS, loading = false) {
     setSize('.chartwrap', 520, 420)
     bridge.getChart.mockResolvedValue(ok(chart()))
-    render(<ChartPane reportId="r-aapl-2" cik={5000} ticker="AAPL" name="Apple Inc." width={560} split size="half" onClose={vi.fn()} onSize={vi.fn()} keyNumbers={loading ? undefined : keyNumbers} />)
+    render(<ChartPane reportId="r-aapl-2" cik={5000} ticker="AAPL" name="Apple Inc." width={560} split onClose={vi.fn()} keyNumbers={loading ? undefined : keyNumbers} />)
   }
 
   test('sit under the chart, which keeps the panel’s height, in the panel that scrolls', async () => {

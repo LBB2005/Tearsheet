@@ -30,8 +30,9 @@ describe('the shared parts', () => {
     expect(rules.filter((r) => /(^|\s)\.sp$/.test(r.selector) && decl(r.body, 'animation')).map((r) => r.file)).toEqual(['styles.css'])
   })
 
-  test('Buy, Hold and Sell are the same round tag in the sidebar, the log and the finished report', () => {
-    for (const selector of ['.tag4', '.panels .pill', '.rcpt .pill']) {
+  // The finished report on the New report page says its rating in large letters instead.
+  test('Buy, Hold and Sell are the same round tag in the sidebar and the log', () => {
+    for (const selector of ['.tag4', '.panels .pill']) {
       const rule = rules.find((r) => r.selector === selector)
       expect(rule, selector).toBeDefined()
       expect(decl(rule!.body, 'border-radius'), selector).toMatch(/^(999px|var\(--r-pill\))$/)
@@ -43,6 +44,7 @@ describe('the shared parts', () => {
 // The shared scale (styles.css :root; UI check of 10 Nov 2026): seven text sizes, five corners and a
 // pill, four motion times, one recipe for what floats. A sheet moved onto the scale is listed here,
 // and then may not type a size, a corner or a transition time of its own again.
+// (shell/profile.css is left out: its ten pictures are fixed art, drawn in sizes of their own.)
 const ON_SCALE = ['styles.css', 'log/log.css', 'settings/settings.css', 'settings/appearance.css', 'mark/mark.css', 'panel/panel.css', 'home/home.css', 'setup/setup.css', 'report/report.css', 'views/views.css', 'chart/chart.css', 'watch/watch.css', 'dig/dig.css']
 const outsideRoot = (text: string) => {
   const start = text.indexOf(':root {')

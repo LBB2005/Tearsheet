@@ -45,12 +45,12 @@ describe('the line between the numbers and the text', () => {
     expect(line()).toHaveAttribute('aria-orientation', 'vertical')
     expect(line()).toHaveAttribute('aria-valuemin', String(NUMBERS_MIN))
     expect(line()).toHaveAttribute('aria-valuemax', String(1048 - TEXT_MIN))
-    expect(line()).toHaveAttribute('aria-valuetext', 'Numbers column 548 pixels wide, the usual width')
+    expect(line()).toHaveAttribute('aria-valuetext', 'Numbers column 420 pixels wide, the usual width')
     expect(now()).toBe(NUMBERS_DEFAULT)
-    expect(shown()).toBe('548px')
+    expect(shown()).toBe('420px')
     // The frame runs the page's one script, and starts at the width kept.
     expect(frame()).toHaveAttribute('sandbox', 'allow-scripts')
-    expect(frame().getAttribute('srcdoc')).toContain(':root{--nums-w:548px}')
+    expect(frame().getAttribute('srcdoc')).toContain(':root{--nums-w:420px}')
   })
 
   test('dragged, the column follows the pointer, a frame at a time, and the width is kept once the drag ends', async () => {
@@ -59,18 +59,18 @@ describe('the line between the numbers and the text', () => {
     const el = line()
     fireEvent.pointerDown(el, { clientX: 500, button: 0, pointerId: 1 })
     expect(el).toHaveClass('on')
-    fireEvent.pointerMove(el, { clientX: 600, pointerId: 1 })
-    fireEvent.pointerMove(el, { clientX: 652, pointerId: 1 })
+    fireEvent.pointerMove(el, { clientX: 700, pointerId: 1 })
+    fireEvent.pointerMove(el, { clientX: 680, pointerId: 1 })
     // Nothing is kept, and no render happens, while it moves.
     expect(kept()).toBeNull()
-    await waitFor(() => expect(shown()).toBe('700px'))
-    expect(post).toHaveBeenLastCalledWith({ tearsheetNumbersWidth: 700 }, '*')
-    expect(el).toHaveAttribute('aria-valuenow', '700')
+    await waitFor(() => expect(shown()).toBe('600px'))
+    expect(post).toHaveBeenLastCalledWith({ tearsheetNumbersWidth: 600 }, '*')
+    expect(el).toHaveAttribute('aria-valuenow', '600')
     fireEvent.pointerUp(el, { pointerId: 1 })
     expect(el).not.toHaveClass('on')
-    expect(kept()).toBe('700')
-    expect(now()).toBe(700)
-    expect(line()).toHaveAttribute('aria-valuetext', 'Numbers column 700 pixels wide')
+    expect(kept()).toBe('600')
+    expect(now()).toBe(600)
+    expect(line()).toHaveAttribute('aria-valuetext', 'Numbers column 600 pixels wide')
   })
 
   test('stops at the least either column keeps, and its cursor says which way it can still go', async () => {
@@ -87,21 +87,21 @@ describe('the line between the numbers and the text', () => {
   test('a click with no move keeps nothing, and a double-click puts back the usual width', async () => {
     await openWide()
     await drag(100)
-    expect(kept()).toBe('648')
+    expect(kept()).toBe('520')
     await drag(0)
-    expect(kept()).toBe('648')
+    expect(kept()).toBe('520')
     fireEvent.doubleClick(line())
     expect(kept()).toBeNull()
     expect(now()).toBe(NUMBERS_DEFAULT)
-    expect(shown()).toBe('548px')
+    expect(shown()).toBe('420px')
   })
 
   test('the arrows step it (Shift, further), Home and End go to the ends, Return to the usual width', async () => {
     await openWide()
     fireEvent.keyDown(line(), { key: 'ArrowRight' })
-    expect(now()).toBe(564)
+    expect(now()).toBe(436)
     fireEvent.keyDown(line(), { key: 'ArrowLeft', shiftKey: true })
-    expect(now()).toBe(500)
+    expect(now()).toBe(372)
     fireEvent.keyDown(line(), { key: 'End' })
     expect(now()).toBe(1048 - TEXT_MIN)
     fireEvent.keyDown(line(), { key: 'Home' })
@@ -140,7 +140,7 @@ describe('the line between the numbers and the text', () => {
   })
 
   test('isn’t there in one column, or with the chart beside a narrow report', async () => {
-    const { user } = await openWide(800)
+    const { user } = await openWide(780)
     expect(noLine()).toBeNull()
     sizeReportPage(1048)
     expect(line()).toBeInTheDocument()

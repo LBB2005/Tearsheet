@@ -1,8 +1,8 @@
 // Pure logic for the report page's top bar (report/ReportBar.tsx). On the left: the ticker, the
 // last close Tearsheet has and the day's move. On the right, in one box: the report's rating, its
-// base case against that close, its 12-month range as a small line, and the peer score. When the
-// toolbar runs out of room, parts drop out one at a time in the order of DROPS: the rating and
-// the day's move in % go last, and the ticker and the price always stay.
+// base case against that close, its 12-month range as a small line, and the peer score. The bar is
+// always one row: when the toolbar runs out of room it folds one step at a time, in the order of
+// FOLDS. The day's move and the rating go last, and the ticker and the price always stay.
 
 import type { CompanyRow, PriceRange, ReportBar } from '../../shared/protocol'
 import { shortDate } from '../nav'
@@ -90,20 +90,20 @@ export function peersNote(bar: ReportBar): string {
 
 // ---------- fitting the bar to the toolbar ----------
 
-// What drops out first when the bar runs out of room, one step at a time: level k hides the
-// first k of these. The last two only go when the chart and the find field leave next to no room.
-export const DROPS = ['date', 'peers', 'range', 'dollars', 'capped', 'base', 'rating', 'move'] as const
-export type Part = (typeof DROPS)[number]
-export const LEVELS = DROPS.length + 1
+// What the report's toolbar gives up as it runs out of room, one step at a time: the 12-month
+// range, the words on Dig deeper, Refresh and Chart (their icons stay), the peer score, the base
+// case, some of the space between the parts, the day's move, and the rating's box. Each is a word
+// in the toolbar's data-fold, which report.css reads.
+export const FOLDS = ['range', 'labels', 'peers', 'base', 'space', 'move', 'rating'] as const
 
-export function shows(level: number, part: Part): boolean {
-  return DROPS.indexOf(part) >= level
-}
-
-// The first level whose full width fits the room; the last level when none does.
-export function fitLevel(widths: number[], room: number): number {
-  const i = widths.findIndex((w) => Math.ceil(w) <= room)
-  return i === -1 ? Math.max(0, widths.length - 1) : i
+// How many steps to take: each is tried in turn (`fold` takes the first k, `fits` measures), so
+// the bar also unfolds as the room comes back.
+export function foldToFit(fold: (steps: number) => void, fits: () => boolean): number {
+  for (let k = 0; k <= FOLDS.length; k++) {
+    fold(k)
+    if (fits()) return k
+  }
+  return FOLDS.length
 }
 
 // ---------- the bar before the report has loaded, or without its numbers ----------

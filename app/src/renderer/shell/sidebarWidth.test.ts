@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { describe, expect, test, vi } from 'vitest'
 
 import {
@@ -55,7 +58,10 @@ describe('the limits', () => {
   test('the widest still leaves room for the chart beside a report in the narrowest wide window', async () => {
     const { WIDE_MIN_PX } = await import('./useWide')
     const { CHART_MIN, TEXT_MIN, DIV } = await import('../chart/split')
-    expect(WIDE_MIN_PX - SIDEBAR_MAX).toBeGreaterThanOrEqual(CHART_MIN + TEXT_MIN + DIV)
+    // The sidebar as drawn: the width kept, or less in a window too narrow for it (styles.css).
+    const room = Number(/--side-w: min\(var\(--sw\), calc\(100vw - (\d+)px\)\)/.exec(readFileSync(join(import.meta.dirname, '../styles.css'), 'utf8'))?.[1])
+    expect(WIDE_MIN_PX - SIDEBAR_MIN).toBeGreaterThanOrEqual(room)
+    expect(room).toBeGreaterThanOrEqual(CHART_MIN + TEXT_MIN + DIV)
   })
 
   test('a width is kept inside them, in whole pixels', () => {

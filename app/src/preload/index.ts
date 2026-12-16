@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('tearsheet', {
   openExternal: (url: string) => ipcRenderer.invoke('tearsheet:openExternal', url),
   copyTicker: (ticker: string) => ipcRenderer.invoke('tearsheet:copyTicker', ticker),
   about: () => ipcRenderer.invoke('tearsheet:about'),
+  macName: () => ipcRenderer.invoke('tearsheet:macName'),
   sendFeedback: () => ipcRenderer.invoke('tearsheet:sendFeedback'),
   copyDiagnostics: () => ipcRenderer.invoke('tearsheet:copyDiagnostics'),
   // The update banner and "Check for updates" (main/updates.ts). Download and What's new name no
@@ -85,8 +86,13 @@ contextBridge.exposeInMainWorld('tearsheet', {
       // An empty list is sent: it means the numbers only.
       ...(Array.isArray(opts.sections) ? { sections: opts.sections } : {})
     }),
-  addToLine: (queries: string[], opts: { existing?: 'full' | 'update' | 'leave'; sections?: SectionName[] } = {}) =>
-    call('addToLine', { queries, ...(opts.existing ? { existing: opts.existing } : {}), ...(Array.isArray(opts.sections) ? { sections: opts.sections } : {}) }),
+  addToLine: (queries: string[], opts: { existing?: 'full' | 'update' | 'leave'; sections?: SectionName[]; startAt?: string } = {}) =>
+    call('addToLine', {
+      queries,
+      ...(opts.existing ? { existing: opts.existing } : {}),
+      ...(Array.isArray(opts.sections) ? { sections: opts.sections } : {}),
+      ...(opts.startAt ? { start_at: opts.startAt } : {})
+    }),
   getLine: () => call('getLine', {}),
   removeFromLine: (ticker: string) => call('removeFromLine', { ticker }),
   clearLine: () => call('clearLine', {}),
@@ -116,6 +122,8 @@ contextBridge.exposeInMainWorld('tearsheet', {
   saveCsv: (name: string, text: string) => ipcRenderer.invoke('tearsheet:saveCsv', name, text),
   // Export all data: one Excel file of every company, saved to ~/Downloads (main/downloads.ts).
   exportAll: () => ipcRenderer.invoke('tearsheet:exportAll'),
+  // The report toolbar's download menu: one saved report as a file (main/downloads.ts).
+  downloadReport: (kind: 'pdf' | 'pptx' | 'xlsx', reportId: string) => ipcRenderer.invoke('tearsheet:downloadReport', kind, reportId),
   flagClaim: (claimId: string, note: string) => call('flagClaim', { claim_id: claimId, note }),
   rereadFiling: (accession: string) => call('rereadFiling', { accession }),
   getTools: (force = false) => ipcRenderer.invoke('tearsheet:getTools', force),

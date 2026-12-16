@@ -86,6 +86,8 @@ export interface TearsheetApi {
   copyTicker(ticker: string): Promise<boolean>
   // The version numbers for Settings → About and help (main/about.ts).
   about(): Promise<import('../main/about').AboutInfo>
+  // The Mac account's full name, for the sidebar's profile row; empty when macOS doesn't say.
+  macName(): Promise<string>
   // Opens the person's own Mail with a feedback email holding those numbers; nothing is sent.
   sendFeedback(): Promise<boolean>
   // Copies the versions, the AI tools and the end of engine.log, with emails, keys and the home
@@ -122,19 +124,22 @@ export interface TearsheetApi {
   pinCompany(cik: number, pinned: boolean): Promise<CallResult<{ ok: boolean }>>
   // The line: several reports written one after another. planLine changes nothing; it says which
   // companies were found and which would make a new official prediction. A quick add (`group`:
-  // the whole S&P 500, a `sector`, the rest without a finished report, or every company with
-  // something out of date, which always plans updates) comes before the queries. `existing` says
+  // the whole S&P 500, a `sector`, the rest without a finished report, your watchlist, the peers
+  // of your reports without one themselves, or every company with something out of date, which
+  // always plans updates) comes before the queries. `existing` says
   // what becomes of a company with a finished report: 'update' (what's out of date), 'full', or
   // 'leave' (left out); the engine's default is 'full'.
   planLine(
     queries: string[],
-    opts?: { group?: 'all' | 'sector' | 'rest' | 'out_of_date'; sector?: string; existing?: 'full' | 'update' | 'leave'; sections?: SectionName[] }
+    opts?: { group?: 'all' | 'sector' | 'rest' | 'watchlist' | 'peers' | 'out_of_date'; sector?: string; existing?: 'full' | 'update' | 'leave'; sections?: SectionName[] }
   ): Promise<CallResult<import('../shared/protocol').LinePlan>>
   // `existing: 'update'` writes an updated version of a company's finished report; `sections` names
-  // the ones to rewrite (an empty list: the numbers only). The plan_progress note follows the SEC check.
+  // the ones to rewrite (an empty list: the numbers only). `startAt` (an ISO time with its zone)
+  // holds the line until then: it starts by itself, also after Tearsheet opens again. The
+  // plan_progress note follows the SEC check.
   addToLine(
     queries: string[],
-    opts?: { existing?: 'full' | 'update' | 'leave'; sections?: SectionName[] }
+    opts?: { existing?: 'full' | 'update' | 'leave'; sections?: SectionName[]; startAt?: string }
   ): Promise<CallResult<import('../shared/protocol').LinePlan>>
   getLine(): Promise<CallResult<import('../shared/protocol').LineState>>
   removeFromLine(ticker: string): Promise<CallResult<import('../shared/protocol').LineState>>
@@ -175,6 +180,9 @@ export interface TearsheetApi {
   // Export all data: one Excel file with everything Tearsheet has, to ~/Downloads. Its progress
   // comes on onDownload (with `all`); null if one is already being made.
   exportAll(): Promise<import('../main/downloads').DownloadNote | null>
+  // One saved report as a PDF, a slide deck or an Excel workbook, to ~/Downloads, told on
+  // onDownload in the same way; null if that file is already being made.
+  downloadReport(kind: import('../main/downloads').DownloadKind, reportId: string): Promise<import('../main/downloads').DownloadNote | null>
   flagClaim(claimId: string, note: string): Promise<CallResult<{ review_id: string }>>
   rereadFiling(accession: string): Promise<CallResult<{ deleted: number }>>
   getTools(force?: boolean): Promise<ToolStatus[]>

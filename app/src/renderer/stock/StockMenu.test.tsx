@@ -177,7 +177,7 @@ describe('on the watchlist', () => {
 describe('on the home page and in the look-up box', () => {
   test('a Recent company opens its report from the menu', async () => {
     const { user } = await renderApp()
-    const recent = document.querySelector('.homev .sugg .sg') as HTMLElement
+    const recent = within(screen.getByRole('region', { name: 'Recent' })).getByRole('button', { name: /AAPL/ })
     fireEvent.contextMenu(recent)
     const m = menuOf('AAPL')
     // AAPL's latest report is an official prediction.

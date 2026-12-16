@@ -1908,7 +1908,7 @@ Phase 1 runs in three parts:
         | `get_settings` | none | `{keys: {<service>: "set" or "missing"}, raw_bytes, raw_cap, backup_dir, backup_in_icloud, primary_tool, sec_contact_email, services}` |
         | `set_setting` | `key`, `value` | `{ok}`; allowed keys: `raw_cap`, `backup_dir`, `primary_tool`, `sec_contact_email`, `goal1_round` |
         | `plan_line` | `queries` | `{items: [{ticker, name, official, …}], skipped: [{query, reason}], line}`; changes nothing |
-        | `add_to_line` | `queries` | the same, after adding the companies found; the line starts if it was idle |
+        | `add_to_line` | `queries`, `start_at` | the same, after adding the companies found; the line starts if it was idle, or waits until `start_at` and then starts by itself |
         | `get_line` | none | `{waiting, writing, finished, paused, limit}` |
         | `remove_from_line` | `ticker` | the line; only a waiting company is taken out |
         | `clear_line` | none | the line, empty; the report being written is cancelled |

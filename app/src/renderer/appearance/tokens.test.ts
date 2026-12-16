@@ -9,7 +9,7 @@ import { join, relative } from 'node:path'
 import { describe, expect, test } from 'vitest'
 
 import { contrast, luminance, mix } from './colour'
-import { FONTS, LOOKS, PLAIN_STYLE, RATINGS, styleOf } from './looks'
+import { FLOATING_STYLE, FONTS, LOOKS, PLAIN_STYLE, RATINGS, styleOf, type LookId, type Shade } from './looks'
 import { CORNERS, DEFAULT_APPEARANCE, GLOW, type Appearance } from './themeFile'
 import { EXACT, FLOOR, num, pickerValue, readability, resolve, SIDEBAR_LIFT, TOKEN_NAMES } from './tokens'
 
@@ -32,6 +32,10 @@ const same = (a: string, b: string) => {
 }
 
 const STYLES = rootTokens(css('styles.css'))
+
+// The first look, dark, with its own font and corners, which the window was drawn with before Floating.
+const TEARSHEET: Appearance = { ...DEFAULT_APPEARANCE, ...PLAIN_STYLE, basedOn: 'tearsheet' }
+const OLD_EXACT = EXACT.tearsheet!.dark!
 
 // The names in styles.css :root that are not a look's own: worked out from the others in the CSS
 // (--panel, --line, --track, --chipline, --r, --c-co, --c-peer), or not about colour.
@@ -76,9 +80,23 @@ describe('the default look', () => {
     }
   })
 
-  test('keeps every designed value it lists', () => {
-    const { tokens } = resolve(DEFAULT_APPEARANCE)
-    for (const [name, value] of Object.entries(EXACT)) expect(tokens[name], name).toBe(value)
+  test('keeps every designed value listed, for Floating and the first look', () => {
+    for (const [id, shades] of Object.entries(EXACT))
+      for (const [mode, values] of Object.entries(shades)) {
+        const { tokens } = resolve({ ...DEFAULT_APPEARANCE, basedOn: id as LookId, mode: mode as Shade })
+        for (const [name, value] of Object.entries(values)) expect(tokens[name], `${id} ${mode} ${name}`).toBe(value)
+      }
+  })
+
+  // The design kit's tokens (look 9), converted from OKLCH to the nearest #RRGGBB.
+  test('is the design kit’s Floating, dark and light', () => {
+    const want = {
+      dark: { '--bg': '#070B0F', '--base': '#0A0F13', '--text': '#EBEFF2', '--muted': '#A1A9B0', '--accent': '#6DB7FC', '--accent2': '#BA9CEF', '--up': '#58DA98', '--hold': '#F7C15F', '--down': '#FB8083', '--c-spy': '#EFB062', '--bar': '#5E8AB4', '--on-accent': '#05101C' },
+      light: { '--bg': '#DFEBF7', '--base': '#F7FBFE', '--text': '#0E1720', '--muted': '#47515C', '--accent': '#0065B8', '--accent2': '#8059BB', '--up': '#008B4E', '--hold': '#B77610', '--down': '#C8393C', '--c-spy': '#B46D10', '--bar': '#6790B8', '--on-accent': '#FCFCFC' }
+    }
+    for (const mode of ['dark', 'light'] as const) expect(resolve({ ...DEFAULT_APPEARANCE, mode }).tokens).toMatchObject(want[mode])
+    expect(STYLES.get('--mono')).toContain('"Geist Mono"')
+    expect(resolve(DEFAULT_APPEARANCE).tokens['--ui']).toMatch(/^Geist,/)
   })
 })
 
@@ -114,16 +132,18 @@ describe('every look', () => {
   test.each(LOOKS.map((l) => [l.name, l.id]))('%s in light mode keeps Buy, Hold and Sell tags readable on their tint and the sidebar', (_name, id) => {
     for (const set of RATINGS) {
       const r = resolve({ ...DEFAULT_APPEARANCE, basedOn: id, mode: 'light', ratings: set.id })
+      // Floating's own three are drawn exactly as the design kit has them, at 3:1 and up.
+      const min = id === 'floating' && set.id === 'standard' ? 3 : 4.5
       for (const c of [r.colours.up, r.colours.hold, r.colours.down]) {
-        expect(contrast(c, mix(r.colours.base, c, 0.07)), `${set.id} ${c} on its tint`).toBeGreaterThanOrEqual(4.5)
-        expect(contrast(c, r.side), `${set.id} ${c} on the sidebar`).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(c, mix(r.colours.base, c, 0.07)), `${set.id} ${c} on its tint`).toBeGreaterThanOrEqual(min)
+        expect(contrast(c, r.side), `${set.id} ${c} on the sidebar`).toBeGreaterThanOrEqual(min)
       }
     }
   })
 
   test('dark mode keeps the tested Buy, Hold and Sell colours exactly', () => {
     for (const set of RATINGS) {
-      const r = resolve({ ...DEFAULT_APPEARANCE, mode: 'dark', ratings: set.id })
+      const r = resolve({ ...TEARSHEET, mode: 'dark', ratings: set.id })
       expect([r.colours.up, r.colours.hold, r.colours.down]).toEqual([set.dark.up, set.dark.hold, set.dark.down])
     }
   })
@@ -138,26 +158,23 @@ describe('every look', () => {
   test('a light look draws dark text on a light ground with dark lines', () => {
     const r = resolve({ ...DEFAULT_APPEARANCE, mode: 'light' })
     expect(r.shade).toBe('light')
-    expect(r.tokens['--ink']).toBe('14 23 38')
+    expect(r.tokens['--ink']).toBe('14 23 32')
     expect(r.tokens['--shade-k']).toBe('.35')
     expect(contrast(r.colours.text, r.colours.base)).toBeGreaterThan(12)
-    // The window's colour is the page's at its edges, not the sidebar's grey.
-    expect(r.background).toBe('#F0F3F9')
+    // The window's colour is the main sheet's at its edges, not the sidebar's.
+    expect(r.background).toBe('#F4F9FD')
   })
 
-  // Measured in a hidden window (10 Nov 2026, 1,280 x 840, glow 35%): the main area's pixels at its
-  // right edge halfway down and at the bottom, 70% across. The window's colour sits within 2 of them,
-  // so the strip macOS fills as the window grows matches the page.
+  // Measured in the design's reference at 1,440 x 900: the main sheet's pixels at its right edge
+  // halfway down and at the bottom, 70% across. The window's colour sits within 3 of them, so the
+  // strip macOS fills as the window grows matches the page.
   test.each([
-    ['tearsheet', 'light', ['#F1F3F9', '#F0F4F8']],
-    ['newsprint', 'light', ['#F4F3EE', '#F4F3EE']],
-    ['amber', 'light', ['#F8F4EE', '#F9F5EE']],
-    ['tearsheet', 'dark', ['#0A0C18', '#090E16']],
-    ['midnight', 'dark', ['#0A0D1C', '#0A0E1C']]
-  ] as const)('%s %s: the window colour is the main area’s at its edges', (id, mode, seen) => {
-    const r = resolve({ ...DEFAULT_APPEARANCE, basedOn: id, mode, glow: 35 })
+    ['light', ['#F4F8FF', '#F2F9FF']],
+    ['dark', ['#0B0F15', '#090E12']]
+  ] as const)('%s: the window colour is the main sheet’s at its edges', (mode, seen) => {
+    const r = resolve({ ...DEFAULT_APPEARANCE, mode })
     const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
-    for (const px of seen) channels(px).forEach((v, i) => expect(Math.abs(v - channels(r.background)[i]), `${px} vs ${r.background}`).toBeLessThanOrEqual(2))
+    for (const px of seen) channels(px).forEach((v, i) => expect(Math.abs(v - channels(r.background)[i]), `${px} vs ${r.background}`).toBeLessThanOrEqual(3))
   })
 })
 
@@ -173,15 +190,15 @@ describe('the choices', () => {
   })
 
   test('a new accent works out its own shades and leaves the designed greys alone', () => {
-    const { tokens } = resolve({ ...DEFAULT_APPEARANCE, colours: { accent: '#FF9EC7' } })
+    const { tokens } = resolve({ ...TEARSHEET, colours: { accent: '#FF9EC7' } })
     expect(tokens['--accent']).toBe('#FF9EC7')
-    expect(tokens['--accent-text']).not.toBe(EXACT['--accent-text'])
-    expect(tokens['--text2']).toBe(EXACT['--text2'])
-    expect(tokens['--menu-bg']).toBe(EXACT['--menu-bg'])
+    expect(tokens['--accent-text']).not.toBe(OLD_EXACT['--accent-text'])
+    expect(tokens['--text2']).toBe(OLD_EXACT['--text2'])
+    expect(tokens['--menu-bg']).toBe(OLD_EXACT['--menu-bg'])
   })
 
   test('colours set one by one replace the look’s', () => {
-    const r = resolve({ ...DEFAULT_APPEARANCE, colours: { background: '#101010', sidebar: '#202020', text: '#F0F0F0', 'secondary-text': '#A0A0A0', 'second-accent': '#FFAA00', 'glow-1': '#FF0000' } })
+    const r = resolve({ ...TEARSHEET, colours: { background: '#101010', sidebar: '#202020', text: '#F0F0F0', 'secondary-text': '#A0A0A0', 'second-accent': '#FFAA00', 'glow-1': '#FF0000' } })
     expect(r.tokens['--base']).toBe('#101010')
     expect(r.tokens['--bg']).toBe('#202020')
     // A sidebar colour picked by hand is drawn exactly as picked, with no lift.
@@ -192,13 +209,13 @@ describe('the choices', () => {
     expect(r.tokens['--accent2']).toBe('#FFAA00')
     expect(r.tokens['--g1']).toBe('255 0 0')
     // The greys come from the new colours now, not the designed ones.
-    expect(r.tokens['--text2']).not.toBe(EXACT['--text2'])
-    expect(r.background).toBe('#111215')
+    expect(r.tokens['--text2']).not.toBe(OLD_EXACT['--text2'])
+    expect(r.background).toBe('#141517')
   })
 
   test('the chart’s three lines can be their own colours', () => {
     const plain = resolve(DEFAULT_APPEARANCE)
-    expect(plain.chart).toEqual({ company: '#7FE3F7', peers: '#8FA2FF', spy: '#D8DCE6' })
+    expect(plain.chart).toEqual({ company: '#6DB7FC', peers: '#BA9CEF', spy: '#EFB062' })
     const r = resolve({ ...DEFAULT_APPEARANCE, colours: { 'chart-company': '#FFFFFF', 'chart-peers': '#00FF00', 'chart-sp500': '#777777' } })
     expect(r.tokens['--c-co']).toBe('#FFFFFF')
     expect(r.tokens['--c-peer']).toBe('#00FF00')
@@ -207,10 +224,10 @@ describe('the choices', () => {
   })
 
   test('the Buy, Hold and Sell sets', () => {
-    const r = resolve({ ...DEFAULT_APPEARANCE, ratings: 'colourblind' })
+    const r = resolve({ ...TEARSHEET, ratings: 'colourblind' })
     expect([r.tokens['--up'], r.tokens['--hold'], r.tokens['--down']]).toEqual(['#5AB4FF', '#F0D46A', '#FF9F45'])
     // Red text for what went wrong follows the set's down colour.
-    expect(r.tokens['--bad-text']).not.toBe(EXACT['--bad-text'])
+    expect(r.tokens['--bad-text']).not.toBe(OLD_EXACT['--bad-text'])
   })
 
   test('glow, boldness, corners, glass, lines and font', () => {
@@ -220,7 +237,10 @@ describe('the choices', () => {
     expect(r.tokens['--round']).toBe('.5')
     expect(r.tokens['--frost']).toBe('0')
     expect(r.tokens['--panel']).toMatch(/^#[0-9A-F]{6}$/)
-    expect(r.tokens['--line-a']).toBe('.2')
+    expect(r.tokens['--line-a']).toBe('.3')
+    // Solid glass hides what is behind the panes.
+    expect(r.tokens['--sheet']).toMatch(/ \/ 1\)$/)
+    expect(resolve(DEFAULT_APPEARANCE).tokens['--sheet']).toBe('rgb(10 15 19 / .8)')
     expect(r.tokens['--ui']).toContain('New York')
     expect(r.zoom).toBe(1.15)
     expect(resolve({ ...DEFAULT_APPEARANCE, glass: 'clear' }).tokens['--panel-a']).toBe('.02')
@@ -239,32 +259,38 @@ describe('the choices', () => {
 
 describe('the Raised sidebar (Liam’s pick of five, 8 Nov 2026)', () => {
   test('lifts the sidebar 7.5% toward the text by default, and leaves the window’s own colour', () => {
-    const r = resolve(DEFAULT_APPEARANCE)
+    const r = resolve(TEARSHEET)
     expect(DEFAULT_APPEARANCE.sidebarContrast).toBe(50)
     expect(r.tokens['--side']).toBe('#1B1E25')
     expect(r.side).toBe('#1B1E25')
     expect(r.tokens['--bg']).toBe('#0A0D14')
-    expect(r.background).toBe('#080D19')
+    expect(r.background).toBe('#090D18')
     // About 18% apart from the page, where it was 1%.
     expect(contrast(r.side, r.colours.base)).toBeGreaterThan(1.15)
     expect(contrast(r.colours.bg, r.colours.base)).toBeLessThan(1.02)
   })
 
   test('0% is the flat sidebar from before, 100% twice the lift', () => {
-    expect(resolve({ ...DEFAULT_APPEARANCE, sidebarContrast: 0 }).tokens['--side']).toBe('#0A0D14')
-    expect(resolve({ ...DEFAULT_APPEARANCE, sidebarContrast: 100 }).tokens['--side']).toBe(mix('#0A0D14', '#EAF1F7', 100 * SIDEBAR_LIFT))
+    expect(resolve({ ...TEARSHEET, sidebarContrast: 0 }).tokens['--side']).toBe('#0A0D14')
+    expect(resolve({ ...TEARSHEET, sidebarContrast: 100 }).tokens['--side']).toBe(mix('#0A0D14', '#EAF1F7', 100 * SIDEBAR_LIFT))
   })
 
   test('light mode keeps its grey sidebar on a white page', () => {
-    const r = resolve({ ...DEFAULT_APPEARANCE, mode: 'light', sidebarContrast: 100 })
+    const r = resolve({ ...TEARSHEET, mode: 'light', sidebarContrast: 100 })
     expect(r.tokens['--side']).toBe('#E8EDF2')
   })
 
   test('the colour picker shows the sidebar as drawn, and readability checks it', () => {
-    const r = resolve(DEFAULT_APPEARANCE)
+    const r = resolve(TEARSHEET)
     expect(pickerValue(r, 'sidebar')).toBe('#1B1E25')
     const sidebar = readability(r).find((x) => x.what === 'Text in the sidebar')
     expect(sidebar?.ratio).toBeCloseTo(contrast('#EAF1F7', '#1B1E25'), 5)
+  })
+
+  test('Floating lifts its own way: a hint in dark mode, most of the way to the page in light', () => {
+    expect(resolve(DEFAULT_APPEARANCE).tokens['--side']).toBe('#0F1317')
+    expect(resolve({ ...DEFAULT_APPEARANCE, mode: 'light' }).tokens['--side']).toBe('#EDF5FB')
+    expect(resolve({ ...DEFAULT_APPEARANCE, sidebarContrast: 0 }).tokens['--side']).toBe('#070B0F')
   })
 
   test.each(LOOKS.map((l) => [l.name, l.id] as const))('%s stays easy to read with the sidebar at full lift, and stands apart at 50%', (_name, id) => {
@@ -273,16 +299,19 @@ describe('the Raised sidebar (Liam’s pick of five, 8 Nov 2026)', () => {
     // The sidebar's small labels (Pinned, Today) are the secondary text a step dimmer.
     expect(contrast(full.tokens['--faint2'], full.side)).toBeGreaterThanOrEqual(3.5)
     for (const c of [full.colours.up, full.colours.hold, full.colours.down]) expect(contrast(c, full.side)).toBeGreaterThanOrEqual(3)
+    // Floating's sheet is set apart by its edge and shadow instead.
+    if (id === 'floating') return
     const half = resolve({ ...DEFAULT_APPEARANCE, basedOn: id })
     expect(contrast(half.side, half.colours.base)).toBeGreaterThanOrEqual(1.08)
   })
 })
 
 describe('the More looks (8 Nov 2026)', () => {
-  test('twenty, after the first six, each with its own font, corners and glow', () => {
+  test('twenty, after Floating and the first six, each with its own font, corners and glow', () => {
     const more = LOOKS.filter((l) => l.more)
     expect(more).toHaveLength(20)
-    expect(LOOKS.slice(0, 6).every((l) => !l.more && !l.style)).toBe(true)
+    expect(LOOKS[0].id).toBe('floating')
+    expect(LOOKS.slice(1, 7).every((l) => !l.more && !l.style)).toBe(true)
     expect(new Set(LOOKS.map((l) => l.id)).size).toBe(LOOKS.length)
     expect(new Set(LOOKS.map((l) => l.name)).size).toBe(LOOKS.length)
     for (const l of more) {
@@ -294,9 +323,10 @@ describe('the More looks (8 Nov 2026)', () => {
     }
   })
 
-  test('the six first come with today’s font, corners and glow, the default’s', () => {
-    expect(styleOf(LOOKS[0])).toEqual(PLAIN_STYLE)
-    expect([DEFAULT_APPEARANCE.font, DEFAULT_APPEARANCE.corners, DEFAULT_APPEARANCE.glow]).toEqual([PLAIN_STYLE.font, PLAIN_STYLE.corners, PLAIN_STYLE.glow])
+  test('Floating comes with the default’s font, corners and glow, and the first six with their own', () => {
+    expect(styleOf(LOOKS[0])).toEqual(FLOATING_STYLE)
+    expect([DEFAULT_APPEARANCE.font, DEFAULT_APPEARANCE.corners, DEFAULT_APPEARANCE.glow]).toEqual([FLOATING_STYLE.font, FLOATING_STYLE.corners, FLOATING_STYLE.glow])
+    expect(styleOf(LOOKS[1])).toEqual(PLAIN_STYLE)
   })
 
   test('a light look keeps its sidebar darker than its page', () => {

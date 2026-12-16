@@ -23,7 +23,7 @@ import re
 import sys
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -172,6 +172,9 @@ BACKFILL_POLL_S = 2.0
 LINE_POLL_S = 1.0
 # The longest a wait for a usage limit sleeps before it looks at the clock again.
 LINE_SLEEP_S = 60.0
+# When the plan's usage resets, as the AI tool last said (ISO): an internal settings value, so
+# "when usage resets" is still known after Tearsheet opens again.
+USAGE_RESET = "usage_resets_at"
 # How often the open app checks for a newly closed session to add to the stored prices.
 KEEP_CURRENT_EVERY_S = 1800.0
 # A test copy (config.test_mode(), first-run design §6): its canned safety check takes a step
@@ -412,7 +415,7 @@ class Server:
         from tearsheet.batch import SETTING, ReportLine
 
         # The line as Tearsheet left it: paused, if anything was waiting.
-        self.line = ReportLine.loads(config.Settings(self.db.conn).get(SETTING))
+        self.line = ReportLine.loads(config.Settings(self.db.conn).get(SETTING), now=self.now())
         from tearsheet.dig.take_line import SETTING as TAKE_LINE_SETTING
         from tearsheet.dig.take_line import TakeLine
 
@@ -426,8 +429,8 @@ class Server:
         self.last_take_usage: tuple[str, dict[str, Any]] | None = None
         self.line_job: asyncio.Task | None = None
         self.line_poll_s = LINE_POLL_S
-        # The wait for a usage limit (or the plan's 5-hour window) to reset, and the pause it
-        # waits out; it sleeps in steps of `line_sleep_s` and goes by the clock (self.now), so a
+        # The wait for a usage limit (or the plan's 5-hour window) to reset, or for the time
+        # Liam chose, and the pause it waits out; it sleeps in steps of `line_sleep_s` and goes by the clock (self.now), so a
         # Mac that slept a while still wakes it on time.
         self.line_wake: asyncio.Task | None = None
         self.line_wake_for = None
@@ -620,6 +623,8 @@ class Server:
         )
         self._watch_start()
         self._start_backfill()
+        # A line set to start later before Tearsheet closed still starts by itself.
+        self._watch_line_pause()
 
     # --- the background price job ---------------------------------------------------------------
 
@@ -1060,6 +1065,7 @@ class Server:
                 ended["how"] = "cancelled"
             self.last_end = (run_id, ended)
             self.last_usage = (run_id, self._usage_of(run))
+            self._note_usage_reset(self.last_usage[1], ended)
             self.active = None
             # A new report means new levels to measure against (its run also stored new closes).
             self._watch_after_report()
@@ -1086,6 +1092,30 @@ class Server:
             for record in getattr(client, "calls", None) or []
         ]
         return usage_readings(calls)
+
+    def _note_usage_reset(self, readings: dict[str, Any], ended: dict[str, Any]) -> None:
+        """Keep when the plan's usage resets, as a run or take that has just ended was told: the
+        reset of the limit that stopped it, else its 5-hour window's. A time that can't be saved
+        is only logged: the run's own ending must go on."""
+        from tearsheet.batch import reset_moment
+
+        five = readings.get("5h")
+        said = ended.get("reset_at") if ended.get("code") == "USAGE_LIMIT" else None
+        at = reset_moment(said, self.now()) or reset_moment(five and five.resets_at, self.now())
+        if at is None:
+            return
+        try:
+            config.Settings(self.db.conn).set_internal(USAGE_RESET, at.isoformat())
+        except Exception:  # noqa: BLE001
+            log.exception("the plan's reset time couldn't be saved")
+
+    def _usage_resets_at(self) -> str | None:
+        """When the plan's usage has surely reset (RESET_MARGIN past it), or None when that
+        isn't known or is already past."""
+        from tearsheet.batch import RESET_MARGIN, reset_moment
+
+        at = reset_moment(config.Settings(self.db.conn).get(USAGE_RESET), self.now())
+        return (at + RESET_MARGIN).isoformat() if at is not None and at > self.now() else None
 
     async def _start_job(
         self, run_id: str, make_run, *, wait_for_resolve: bool, data_factory=None
@@ -1259,10 +1289,15 @@ class Server:
     # --- the line: several reports, one after another (batch.py) ----------------------------
 
     def _line_state(self) -> dict[str, Any]:
-        """The line, with how long one of Liam's reports usually takes, for its time left."""
+        """The line, with how long one of Liam's reports usually takes, for its time left, and
+        when the plan's usage resets, for starting a line then."""
         from tearsheet.batch import typical_report
 
-        return {**self.line.state(), "typical": typical_report(self.db.conn)}
+        return {
+            **self.line.state(),
+            "typical": typical_report(self.db.conn),
+            "usage_resets_at": self._usage_resets_at(),
+        }
 
     def _line_changed(self) -> None:
         from tearsheet.batch import SETTING
@@ -1482,9 +1517,11 @@ class Server:
 
     def _group_tickers(self, holdings, group: str | None, sector: str | None) -> list[str]:
         """The quick adds' companies, largest index weight first, one ticker each: the whole
-        S&P 500, one sector, the rest (every company without a finished report yet), or what
+        S&P 500, one sector, the rest (every company without a finished report yet), the
+        watchlist's, the peers of the companies with a report that have none themselves, or what
         is out of date (every company with a finished report that isn't hidden; the plan's SEC
         check keeps those with something to do, and puts them oldest first)."""
+        from tearsheet import watchlist
         from tearsheet.batch import finished_reports, finished_versions
 
         if group is None:
@@ -1497,10 +1534,27 @@ class Server:
         elif group == "rest":
             done = finished_reports(self.db.conn)
             companies = [c for c in companies if c.cik not in done]
+        elif group == "watchlist":
+            watched = watchlist.watched(self.db.conn)
+            companies = [c for c in companies if c.cik in watched]
+        elif group == "peers":
+            peers = self._peers_without_report(holdings, finished_reports(self.db.conn))
+            companies = [c for c in companies if c.cik in peers]
         elif group == "out_of_date":
             versions = finished_versions(self.db.conn)
             companies = [c for c in companies if c.cik in versions]
         return [c.tickers[0] for c in companies]
+
+    def _peers_without_report(self, holdings, done: Iterable[int]) -> set[int]:
+        """The peers (peers.py) of every company with a finished report, less those with one."""
+        from tearsheet.peers import build_peer_group
+
+        done, cap = set(done), int(self.method.peers["peer_cap"])
+        peers: set[int] = set()
+        for cik in done:
+            if holdings.has(cik):
+                peers.update(build_peer_group(holdings, cik, cap=cap, trend=0).peers)
+        return peers - done
 
     def _plan_answer(self, entries: list[Entry], skipped: list[Skip]) -> dict[str, Any]:
         """The plan for the app, with when official slots open again for the companies in it
@@ -1660,18 +1714,21 @@ class Server:
 
     async def m_line_groups(self, p) -> dict[str, Any]:
         """The quick adds and how many companies each holds: the whole S&P 500, each sector,
-        the rest (those without a finished report yet), and what is out of date. That count is
-        taken from the stored reports alone, with no SEC call (out_of_date_on_record, and an
+        the rest (those without a finished report yet), the watchlist, the peers without a
+        report, and what is out of date. That count is taken from the stored reports alone, with no SEC call (out_of_date_on_record, and an
         open official slot); the plan's SEC check gives the exact one."""
+        from tearsheet import watchlist
         from tearsheet.batch import finished_reports, finished_versions
         from tearsheet.data import membership
         from tearsheet.predictions import slot_open
         from tearsheet.section_refresh import current_prompts, out_of_date_on_record
 
         conn = self.db.conn
-        companies = membership.load_bundled().companies()
+        holdings = membership.load_bundled()
+        companies = holdings.companies()
         done = finished_reports(conn)
         versions = finished_versions(conn)
+        watched = watchlist.watched(conn)
         now, prompts = self.now(), current_prompts()
         sectors: dict[str, int] = {}
         for c in companies:
@@ -1688,15 +1745,18 @@ class Server:
                 )
                 for c in companies
             ),
+            "watchlist": sum(c.cik in watched for c in companies),
+            "peers": len(self._peers_without_report(holdings, done)),
         }
 
     async def m_add_to_line(self, p) -> dict[str, Any]:
         """Plan the companies as plan_line does, then add them to the line. Answered off the
         loop (OFF_LOOP), one plan at a time. Liam's requests while it asks SEC still count: after
         a Cancel all nothing is added (it is refused with LINE_CLEARED_WHILE_CHECKING), and a
-        company taken out of the line meanwhile is left out."""
+        company taken out of the line meanwhile is left out. With `start_at`, a line that isn't
+        going yet starts then by itself (ReportLine.schedule)."""
         from tearsheet import wording
-        from tearsheet.batch import REOPENED, Skip
+        from tearsheet.batch import REOPENED, SCHEDULED, Skip
 
         async with self._plan_lock:
             entries, skipped = self._line_plan(p)
@@ -1728,11 +1788,16 @@ class Server:
             ]
             entries = [e for e in entries if e.cik not in taken]
             if entries:
-                # Starting a new list carries on a line left from last time; a pause for a
-                # problem (a usage limit, say) stays until Resume or carry on.
-                if self.line.paused is not None and self.line.paused.code == REOPENED:
+                # Starting a new list carries on a line left from last time, and a new time
+                # replaces the one it had; a pause for a problem (a usage limit, say) stays until
+                # Resume or carry on.
+                going = self.line.paused is None and self._report_line_going()
+                held = self.line.paused.code if self.line.paused is not None else None
+                if held == REOPENED or (held == SCHEDULED and p.start_at is not None):
                     self.line.carry_on()
                 self.line.add(entries, now=self.now())
+                if p.start_at is not None and not going:
+                    self.line.schedule(p.start_at, self.now())
                 self._line_changed()
                 self._kick_line()
             return self._plan_answer(entries, skipped)
@@ -2266,6 +2331,7 @@ class Server:
                 for record in getattr(client, "calls", None) or []
             ]
             self.last_take_usage = (take_id, usage_readings(calls))
+            self._note_usage_reset(self.last_take_usage[1], done)
             try:
                 for client in (ai, checker):
                     if client is None:

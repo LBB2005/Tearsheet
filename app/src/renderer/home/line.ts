@@ -19,6 +19,9 @@ export const REOPENED = 'REOPENED'
 export const USAGE_HIGH = 'USAGE_HIGH'
 // The plan's weekly window past 80%: the line asks before it goes on.
 export const USAGE_WEEK = 'USAGE_WEEK'
+// The person asked for the line to start later (Tonight, or when usage resets): it waits for
+// `wait_until` and then starts by itself.
+export const SCHEDULED = 'SCHEDULED'
 // The pauses a safety check that didn't pass sets on a brand-new install (batch.py's
 // SAFETY_PAUSES): the person stopped it, or it couldn't finish. A later full pass carries the
 // line on by itself.
@@ -48,11 +51,12 @@ export function safetyPauseText(code: string, message: string, checkReason?: str
 export const waitsForCheck = (line: LineState | null, checking: boolean): boolean =>
   checking && line !== null && line.writing === null && line.waiting.length > 0 && (line.paused === null || SAFETY_PAUSES.has(line.paused.code))
 
-// What a plan is asked for: companies typed, a quick add (the whole S&P 500, one sector, the
-// rest without a finished report, or every company with something out of date), or both.
+// What a plan is asked for: companies typed, or a quick add (the whole S&P 500, one sector, the
+// rest without a finished report, your watchlist, the peers of your reports that have none
+// themselves, or every company with something out of date).
 export interface PlanAsk {
   queries?: string[]
-  group?: 'all' | 'sector' | 'rest' | 'out_of_date'
+  group?: 'all' | 'sector' | 'rest' | 'watchlist' | 'peers' | 'out_of_date'
   sector?: string
 }
 
@@ -154,11 +158,6 @@ export function lineProgress(line: LineState, perReport: number): string {
   return left > 0 ? `${head}, ${aboutLong(left)} left` : head
 }
 
-// About how long and how many AI calls a number of reports take: "about 14 hours and 7,100 AI calls".
-export function lineCost(reports: number, perReport: number, callsPerReport: number): string {
-  return `${lineTime(reports, perReport)} and ${(reports * callsPerReport).toLocaleString('en-US')} AI calls`
-}
-
 // The warning before a big line starts: each company's first rated report in 30 days is logged
 // for good, so Liam knows how many a line will add. Said, never blocking.
 export function officialWarning(items: LineItem[]): string {
@@ -173,8 +172,27 @@ export function someNames(names: string[], show: number = 6): string {
   return `${names.slice(0, show).join(', ')} and ${(names.length - show).toLocaleString('en-US')} more`
 }
 
+// The company a left-out line is about: its ticker when the engine's reason starts with it ("JPM is
+// up to date."), else what was typed.
+export function skipTicker(skip: LineSkip): string {
+  return /^([A-Z][A-Z0-9.-]*) (?:has|is|was) /.exec(skip.reason)?.[1] ?? skip.query
+}
+
+// More than one company matches what was typed, so it was left out until it says which.
+export const severalMatch = (skip: LineSkip): boolean => /^More than one company matches/.test(skip.reason)
+
+// Why it was left out, to read after its ticker: "has a report from Nov 2", "not in the S&P 500",
+// "matches more than one company. Did you mean United Rentals or United Airlines?".
+export function skipReason(skip: LineSkip): string {
+  if (severalMatch(skip)) return `matches more than one company.${/\. (Did you mean .*)$/.exec(skip.reason)?.[1].replace(/^/, ' ') ?? ''}`.replace(/\.$/, '')
+  const why = skip.reason.replace(/\.$/, '')
+  if (/^No S&P 500 company matches/.test(why) || / is not covered yet/.test(why)) return 'not in the S&P 500'
+  const own = `${skipTicker(skip)} `
+  return why.startsWith(own) ? why.slice(own.length) : why
+}
+
 // What the check left out, grouped by why, biggest group first after the not-founds: each with
-// a heading and the companies, for the plan card.
+// a heading and the companies, for the plan.
 const SKIP_HEAD: Record<LineSkip['kind'], [string, string]> = {
   unknown: ['wasn’t found', 'weren’t found'],
   // SEC's filing list didn't answer for it, so the plan couldn't say what is out of date.
@@ -225,10 +243,11 @@ export const waitsByItself = (pause: LinePause | null | undefined): boolean => B
 
 const percent = (used: number | null | undefined) => (typeof used === 'number' ? `${Math.round(used * 100)}%` : null)
 
-// What a paused line is waiting for, in a sentence: a usage limit or the 5-hour window, to reset
-// by itself; the weekly window past 80%, for Liam's yes.
+// What a paused line is waiting for, in a sentence: the time it was set to start; a usage limit or
+// the 5-hour window, to reset by itself; the weekly window past 80%, for Liam's yes.
 export function waitText(pause: LinePause, now: Date = new Date()): string {
   const at = pause.wait_until ? clockTime(pause.wait_until, now) : null
+  if (pause.code === SCHEDULED && at) return `The line starts by itself at ${at}.`
   if (pause.code === 'USAGE_LIMIT' && at) return pause.reset_at ? `Waiting for your usage limit to reset at ${at}. The line carries on by itself then.` : `Your plan’s usage limit is reached. Trying again at ${at}.`
   if (pause.code === USAGE_HIGH && at) {
     const used = percent(pause.used)
@@ -239,6 +258,13 @@ export function waitText(pause: LinePause, now: Date = new Date()): string {
     return `Your plan’s weekly usage is ${used ? `at ${used}` : 'close to its limit'}. Carry on writing the line?`
   }
   return pause.message
+}
+
+// The same, in the few words the sidebar's status line has room for: "Paused until 8:30 pm".
+export function pausedText(pause: LinePause, now: Date = new Date()): string {
+  const at = pause.wait_until ? clockTime(pause.wait_until, now) : null
+  if (!at) return 'Paused'
+  return pause.code === SCHEDULED ? `Starts at ${at}` : `Paused until ${at}`
 }
 
 // About how long a number of reports take, by the usual time of one (seconds): minutes for a
@@ -265,52 +291,57 @@ export const isUpdate = (item: LineItem) => item.kind === 'update'
 // its SEC check found up to date or couldn't check. Its card counts each kind (planSummary).
 export const plansUpdates = (plan: LinePlan) => plan.items.some(isUpdate) || plan.skipped.some((s) => s.kind === 'up_to_date' || s.kind === 'unchecked')
 
-// The plan card's counts, cost and official predictions, for a plan with updates (spec §5): "312
-// updates, 12 full reports, 176 up to date. About 1,600 AI calls, about 9 hours. 3 will be
-// official predictions; the next 20 open Dec 8." A full report takes `perReport` seconds and
-// `callsPerReport` calls; an update the calls the engine's check found for what is out of date
-// now (0 for the numbers only), and its time by updateSeconds. A slot's day is the day a
-// company's 30 days end, so it opens during that day. Companies SEC's filing list didn't answer
-// for are counted at the end.
+// What a plan takes: its updates and full reports, their AI calls and the seconds in all. A full
+// report takes `perReport` seconds and `callsPerReport` calls; an update the calls the engine's
+// check found for what is out of date now (0 for the numbers only), and its time by updateSeconds.
+export interface PlanCost {
+  updates: number
+  full: number
+  calls: number
+  seconds: number
+}
+export function planCost(items: LineItem[], perReport: number, callsPerReport: number, typical: LineTypical | null | undefined): PlanCost {
+  const updates = items.filter(isUpdate)
+  const full = items.length - updates.length
+  return {
+    updates: updates.length,
+    full,
+    calls: updates.reduce((sum, item) => sum + (item.calls ?? 0), 0) + full * callsPerReport,
+    seconds: updates.reduce((sum, item) => sum + updateSeconds(item.calls ?? 0, typical), 0) + full * perReport
+  }
+}
+
+// How many of a plan with updates will be official predictions, and when more can be: "3 will be
+// official predictions; the next 20 open Dec 8." A slot's day is the day a company's 30 days end,
+// so it opens during that day.
+export function officialCount(items: LineItem[], next?: SlotDay, now: Date = new Date()): string {
+  const official = items.filter((item) => item.official).length
+  const lead = official === 0 ? 'None will be official predictions' : official === 1 ? '1 will be an official prediction' : `${count(official)} will be official predictions`
+  return `${lead}${next ? `; ${slotClause(next, now)}` : ''}.`
+}
+
+// The counts, cost and official predictions of a plan with updates, as a sentence (the Watchlist's
+// Add to the line): "312 updates, 12 full reports, 176 up to date. About 1,600 AI calls, about 9
+// hours. 3 will be official predictions; the next 20 open Dec 8." Companies SEC's filing list
+// didn't answer for are counted at the end.
 export function planSummary(plan: LinePlan, perReport: number, callsPerReport: number, now: Date = new Date()): string {
-  const updates = plan.items.filter(isUpdate)
-  const full = plan.items.length - updates.length
+  const { updates, full, calls, seconds } = planCost(plan.items, perReport, callsPerReport, plan.line.typical)
   const upToDate = plan.skipped.filter((s) => s.kind === 'up_to_date').length
   const unchecked = plan.skipped.filter((s) => s.kind === 'unchecked').length
   const out: string[] = []
   const counts = [
-    updates.length > 0 ? `${count(updates.length)} ${updates.length === 1 ? 'update' : 'updates'}` : '',
+    updates > 0 ? `${count(updates)} ${updates === 1 ? 'update' : 'updates'}` : '',
     full > 0 ? `${count(full)} ${full === 1 ? 'full report' : 'full reports'}` : '',
     upToDate > 0 ? `${count(upToDate)} up to date` : ''
   ].filter(Boolean)
   if (counts.length > 0) out.push(`${counts.join(', ')}.`)
-  const updateCalls = updates.reduce((sum, item) => sum + (item.calls ?? 0), 0)
-  const calls = updateCalls + full * callsPerReport
-  const seconds = updates.reduce((sum, item) => sum + updateSeconds(item.calls ?? 0, plan.line.typical), 0) + full * perReport
   // The numbers only still take their steps without AI: "No AI calls, about 2 min."
   if (plan.items.length > 0) out.push(`${calls > 0 ? `About ${count(calls)} AI ${calls === 1 ? 'call' : 'calls'}` : 'No AI calls'}, ${aboutLong(seconds)}.`)
   const next = plan.next_slots?.[0]
-  if (plan.items.length > 0) {
-    const official = plan.items.filter((item) => item.official).length
-    const lead = official === 0 ? 'None will be official predictions' : official === 1 ? '1 will be an official prediction' : `${count(official)} will be official predictions`
-    out.push(`${lead}${next ? `; ${slotClause(next, now)}` : ''}.`)
-  } else if (next) {
-    out.push(slotsOpen(next, now))
-  }
+  if (plan.items.length > 0) out.push(officialCount(plan.items, next, now))
+  else if (next) out.push(slotsOpen(next, now))
   if (unchecked > 0) out.push(`${count(unchecked)} couldn’t be checked: SEC’s filing list didn’t answer.`)
   return out.join(' ')
-}
-
-// The plan card's question, by the kinds of report it holds: "Update 490 reports, one after
-// another?", "Write 12 reports, …", or for a mix "Update 490 and write 9 reports, one after
-// another?". One company: "Update the AAPL report?" or "Write the AAPL report?".
-export function planTitle(items: LineItem[]): string {
-  const updates = items.filter(isUpdate).length
-  const full = items.length - updates
-  const reports = (n: number) => `${count(n)} ${n === 1 ? 'report' : 'reports'}`
-  if (items.length === 1) return `${updates ? 'Update' : 'Write'} the ${items[0].ticker} report?`
-  if (updates > 0 && full > 0) return `Update ${count(updates)} and write ${reports(full)}, one after another?`
-  return `${updates > 0 ? 'Update' : 'Write'} ${reports(items.length)}, one after another?`
 }
 
 // While a plan checks SEC's filing list for each company with a report (plan_progress notes):

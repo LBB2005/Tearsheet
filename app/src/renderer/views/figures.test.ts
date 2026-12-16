@@ -53,12 +53,12 @@ describe('NO_PEER_LIST', () => {
 // The report draws the same rings small (engine report.html.j2, one .dn-<key> rule per slice), and
 // opening one bigger must not change what colour a slice is.
 describe('SLICE_COLOUR', () => {
-  it('gives each slice the colour the report’s ring gives it', () => {
+  it('gives each slice the colour the report’s bar gives it', () => {
     const page = readFileSync(new URL('../../../../engine/src/tearsheet/templates/report.html.j2', import.meta.url), 'utf8')
     const report: Record<string, string> = {}
-    for (const [, selectors, colour] of page.matchAll(/([^{}]+)\{\s*stroke:\s*(var\(--[\w-]+\))\s*;?\s*\}/g)) {
+    for (const [, selectors, colour] of page.matchAll(/([^{}]+)\{\s*--sc:\s*(var\(--[\w-]+\))\s*;?\s*\}/g)) {
       for (const part of selectors.split(',')) {
-        const key = part.trim().match(/^\.dn-([a-z]+)$/)
+        const key = part.trim().match(/^\.split \.s-([a-z]+)$/)
         if (key) report[key[1]] = colour
       }
     }

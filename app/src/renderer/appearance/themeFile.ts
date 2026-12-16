@@ -36,24 +36,24 @@ export interface Appearance {
   // How far the sidebar is lifted toward the text colour in dark mode, in percent: 0 to 100, in
   // steps of 5. 50 is Liam's pick, "Raised" (8 Nov 2026); 0 is the flat sidebar from before.
   sidebarContrast: number
-  corners: number // the panels' corner in px: 0 to 22
+  corners: number // the panels' corner in px: 0 to 25
   glass: Glass
   lines: Lines
   ratings: RatingSet
 }
 
-// Today's look, with Liam's 40% glow (7 Nov 2026) and Raised sidebar (8 Nov 2026).
+// Floating, the new design (15 Dec 2026), with Liam's 40% glow (7 Nov 2026).
 export const DEFAULT_APPEARANCE: Appearance = {
-  basedOn: 'tearsheet',
+  basedOn: 'floating',
   mode: 'auto',
   accent: 'look',
   colours: {},
-  font: 'avenir',
+  font: 'geist',
   size: 100,
   boldness: 0,
   glow: 40,
   sidebarContrast: 50,
-  corners: 14,
+  corners: 25,
   glass: 'frosted',
   lines: 'standard',
   ratings: 'standard'
@@ -66,7 +66,7 @@ export const BOLDNESS: Boldness[] = [-100, 0, 100, 200]
 export const SIZE = { min: 85, max: 130, step: 5 }
 export const GLOW = { min: 0, max: 100, step: 5 }
 export const SIDEBAR_CONTRAST = { min: 0, max: 100, step: 5 }
-export const CORNERS = { min: 0, max: 22, step: 1 }
+export const CORNERS = { min: 0, max: 25, step: 1 }
 
 export const THEME_MARK = 'tearsheet-theme'
 export const THEME_VERSION = 1

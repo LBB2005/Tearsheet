@@ -11,23 +11,26 @@ import {
   inLine,
   isList,
   joinNames,
-  lineCost,
   lineGoing,
   linePlace,
   lineProgress,
   lineTime,
   newlyUnstarted,
+  officialCount,
   officialNote,
   officialWarning,
   outcomeText,
   pastedList,
   perReportOf,
+  planCost,
   planSummary,
-  planTitle,
   safetyPause,
   safetyPauseText,
   SECONDS_PER_CALL,
+  severalMatch,
   skipGroups,
+  skipReason,
+  skipTicker,
   someNames,
   splitQueries,
   UPDATE_CODE_SECONDS,
@@ -77,7 +80,6 @@ describe('a big line', () => {
     const big = state({ finished: Array.from({ length: 37 }, (_, i) => item(`D${i}`)), writing: item('W'), waiting: Array.from({ length: 174 }, (_, i) => item(`T${i}`)) })
     expect(lineProgress(big, 240)).toBe('37 of 212 done, about 12 hours left')
     expect(lineProgress(state({ finished: [item('A'), item('B')] }), 240)).toBe('2 of 2 done')
-    expect(lineCost(212, 240, 34)).toBe('about 14 hours and 7,208 AI calls')
   })
 
   it('times each update waiting by its own calls, not as a full report', () => {
@@ -123,6 +125,28 @@ describe('a big line', () => {
     expect(someNames(['A', 'B', 'C'])).toBe('A, B and C')
     expect(someNames(['A', 'B', 'C', 'D', 'E', 'F', 'G'])).toBe('A, B, C, D, E, F and G')
     expect(someNames(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'], 2)).toBe('A, B and 6 more')
+  })
+
+  it('says why one company was left out, to read after its ticker', () => {
+    const recent = { query: 'jpm', reason: 'JPM has a report from Nov 2.', kind: 'recent' as const }
+    expect([skipTicker(recent), skipReason(recent)]).toEqual(['JPM', 'has a report from Nov 2'])
+    const current = { query: 'JPM', reason: 'JPM is up to date.', kind: 'up_to_date' as const }
+    expect([skipTicker(current), skipReason(current)]).toEqual(['JPM', 'is up to date'])
+    const unknown = { query: 'zz', reason: "No S&P 500 company matches 'zz'.", kind: 'unknown' as const }
+    expect([skipTicker(unknown), skipReason(unknown)]).toEqual(['zz', 'not in the S&P 500'])
+    const several = { query: 'united', reason: "More than one company matches 'united'. Did you mean United Rentals or United Airlines?", kind: 'unknown' as const }
+    expect(severalMatch(several)).toBe(true)
+    expect([skipTicker(several), skipReason(several)]).toEqual(['united', 'matches more than one company. Did you mean United Rentals or United Airlines?'])
+    expect(severalMatch(unknown)).toBe(false)
+    // Any other reason is the engine's own sentence.
+    expect(skipReason({ query: 'T8', reason: "SEC's filing list didn't answer for T8, so it wasn't checked. Try again later.", kind: 'unchecked' })).toBe("SEC's filing list didn't answer for T8, so it wasn't checked. Try again later")
+  })
+
+  it('counts the official predictions, and when the next open', () => {
+    const now = new Date(2026, 10, 28, 12, 0)
+    expect(officialCount([item('A'), item('B'), item('C', { official: false })])).toBe('2 will be official predictions.')
+    expect(officialCount([item('A')])).toBe('1 will be an official prediction.')
+    expect(officialCount([item('A', { official: false })], { day: '2026-12-08', count: 20 }, now)).toBe('None will be official predictions; the next 20 open Dec 8.')
   })
 
   it('groups what was left out by why', () => {
@@ -215,13 +239,10 @@ describe('the plan card’s summary', () => {
     expect(planSummary(typical, 240, 30, NOW)).toBe('1 update. No AI calls, about a minute. 1 will be an official prediction.')
   })
 
-  it('asks by the kinds of report it holds', () => {
-    expect(planTitle([...range(490, 'N').map((t) => update(t, 4)), ...range(9, 'F').map((t) => full(t))])).toBe('Update 490 and write 9 reports, one after another?')
-    expect(planTitle([update('A', 4), update('B', 4), full('C')])).toBe('Update 2 and write 1 report, one after another?')
-    expect(planTitle(range(490, 'N').map((t) => update(t, 4)))).toBe('Update 490 reports, one after another?')
-    expect(planTitle(range(212, 'F').map((t) => full(t)))).toBe('Write 212 reports, one after another?')
-    expect(planTitle([update('AAPL', 4)])).toBe('Update the AAPL report?')
-    expect(planTitle([full('AAPL')])).toBe('Write the AAPL report?')
+  it('adds up what the updates and the full reports take', () => {
+    const typical = { seconds: 240, ai_calls: 30, runs: 20, code_seconds: 75 }
+    expect(planCost([update('A', 4), update('B', 0), full('C')], 240, 30, typical)).toEqual({ updates: 2, full: 1, calls: 34, seconds: 97 + 75 + 240 })
+    expect(planCost([], 240, 30, null)).toEqual({ updates: 0, full: 0, calls: 0, seconds: 0 })
   })
 
   it('with nothing to write, says what is up to date and when the next slot opens', () => {
@@ -281,6 +302,7 @@ describe('waiting for the plan', () => {
     expect(waitText({ ...pause, code: 'USAGE_WEEK', used: 0.81, wait_until: null }, now)).toBe('Your plan’s weekly usage is at 81%. Carry on writing the line?')
     expect(waitText({ ...pause, code: 'USAGE_WEEK', used: null, wait_until: null }, now)).toBe('Your plan’s weekly usage is close to its limit. Carry on writing the line?')
     expect(waitText({ ...pause, code: 'AUTH_EXPIRED', wait_until: null }, now)).toBe('Limit.')
+    expect(waitText({ ...pause, code: 'SCHEDULED', wait_until: at(23) }, now)).toBe('The line starts by itself at 11:00 pm.')
   })
 })
 

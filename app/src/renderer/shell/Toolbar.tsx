@@ -5,16 +5,16 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
+import { useFold } from '../report/ReportBar'
 import { ICONS } from './Sidebar'
 
 export interface ToolbarProps {
   title?: string
   // A line of text, or the report page's menu of the company's other reports.
   subtitle?: ReactNode
-  // In place of the title: the report page's top bar (report/ReportBar.tsx), which fills the room.
+  // In place of the title: the report page's top bar (report/ReportBar.tsx). With it, the toolbar
+  // folds its parts to stay on one row.
   lead?: ReactNode
-  // No hairline under it: the home page's toolbar is empty apart from the window buttons.
-  bare?: boolean
   // The find field is open; `findFocus` changes each time ⌘F is pressed, to put the cursor back.
   finding: boolean
   findFocus: number
@@ -22,9 +22,11 @@ export interface ToolbarProps {
   children?: ReactNode
 }
 
-export function Toolbar({ title, subtitle, lead, bare, finding, findFocus, onFindClose, children }: ToolbarProps) {
+export function Toolbar({ title, subtitle, lead, finding, findFocus, onFindClose, children }: ToolbarProps) {
+  const header = useRef<HTMLElement>(null)
+  useFold(header, lead !== undefined)
   return (
-    <header className={bare ? 'top bare' : 'top'}>
+    <header ref={header} className="top">
       {lead ?? (title ? (
         <h1 className="ttl">
           {title}

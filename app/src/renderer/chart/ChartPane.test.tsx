@@ -15,7 +15,7 @@ import { ChartPane } from './ChartPane'
 let nextCik = 1000
 function pane(over: Partial<Parameters<typeof ChartPane>[0]> = {}) {
   setSize('.chartwrap', 520, 420)
-  const props = { reportId: 'r-aapl-2', cik: nextCik++, ticker: 'AAPL', name: 'Apple Inc.', width: 560, split: true, size: 'half' as const, onClose: vi.fn(), onSize: vi.fn(), ...over }
+  const props = { reportId: 'r-aapl-2', cik: nextCik++, ticker: 'AAPL', name: 'Apple Inc.', width: 560, split: true, onClose: vi.fn(), ...over }
   const user = userEvent.setup()
   render(<ChartPane {...props} />)
   return { user, props }
@@ -23,7 +23,8 @@ function pane(over: Partial<Parameters<typeof ChartPane>[0]> = {}) {
 
 const drawn = () => screen.findByRole('img', { name: /daily price/ })
 const range = (name: string) => within(screen.getByRole('group', { name: 'Range' })).getByRole('button', { name })
-const readout = () => document.querySelector('.cpbig')?.textContent
+const headline = () => document.querySelector('.cpbig')?.textContent
+const readout = () => document.querySelector('.cpread')?.textContent
 const wrap = () => document.querySelector('.chartwrap') as HTMLElement
 
 describe('the chart', () => {
@@ -32,8 +33,8 @@ describe('the chart', () => {
     expect(screen.getByLabelText('Loading the price chart')).toBeInTheDocument()
     expect(await drawn()).toHaveAccessibleName('AAPL daily price, 1Y')
     expect(range('1Y')).toHaveAttribute('aria-pressed', 'true')
-    expect(readout()).toMatch(/^\$\d+\.\d\d[+−][\d.]+%over 1 year, to Nov 6$/)
-    expect(screen.getByText('Daily close, adjusted for splits')).toBeInTheDocument()
+    expect(headline()).toMatch(/^AAPL\$\d+\.\d\d[+−][\d.]+% over 1 year$/)
+    expect(readout()).toMatch(/^Nov 6, 2026 Close \$\d+\.\d\d Adjusted for splits$/)
   })
 
   test('opens on the range kept in Settings', async () => {
@@ -55,13 +56,14 @@ describe('the chart', () => {
   test('the toggles add the range fan, the peers and the S&P 500, and turn the volume off and on', async () => {
     const { user } = pane()
     await drawn()
-    const toggle = (name: string) => screen.getByRole('button', { name })
+    const toggle = (name: string) => screen.getByRole('checkbox', { name })
     await user.click(toggle('12-month range'))
-    expect(toggle('12-month range')).toHaveAttribute('aria-pressed', 'true')
+    expect(toggle('12-month range')).toBeChecked()
+    expect(screen.getByText(/^Bull \$[\d,]+\.\d\d [+−]\d+%$/)).toBeInTheDocument()
     await user.click(toggle('Peers'))
     expect(screen.getByText('Peers, equal-weighted')).toBeInTheDocument()
     expect(screen.getByText('Total return, with dividends')).toBeInTheDocument()
-    expect(readout()).toContain('total return')
+    expect(headline()).toContain('total return')
     await user.click(toggle('S&P 500'))
     expect(document.querySelector('.cfoot')).toHaveTextContent('S&P 500')
 
@@ -78,32 +80,41 @@ describe('the chart', () => {
     bridge.getChart.mockResolvedValue(ok(bare))
     pane()
     await drawn()
-    expect(screen.getByRole('button', { name: 'Peers' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Peers' })).toHaveAttribute('title', 'No peer prices are stored for this report.')
-    expect(screen.getByRole('button', { name: 'S&P 500' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '12-month range' })).toHaveAttribute('title', 'This report has no 12-month range.')
+    const off = (name: string) => {
+      const box = screen.getByRole('checkbox', { name })
+      expect(box).toBeDisabled()
+      return box.closest('label')
+    }
+    expect(off('Peers')).toHaveAttribute('title', 'No peer prices are stored for this report.')
+    expect(off('S&P 500')).toHaveAttribute('title', 'No S&P 500 prices are stored.')
+    expect(off('12-month range')).toHaveAttribute('title', 'This report has no 12-month range.')
   })
 
   test('hovering reads out a day, and dragging across measures between two days', async () => {
     pane()
     await drawn()
-    fireEvent.pointerMove(wrap(), { clientX: 300 })
-    expect(readout()).toMatch(/on [A-Z][a-z]{2} \d+(, \d{4})?, since Nov \d+, 2025$/)
+    fireEvent.pointerMove(wrap(), { clientX: 300, clientY: 100 })
+    expect(readout()).toMatch(/^[A-Z][a-z]{2} \d+, \d{4} Close \$\d+\.\d\d [+−]\d+\.\d\d% Volume .+ [+−][\d.]+% since Nov \d+, 2025$/)
+    // A cross under the pointer, with the day and the price on the axes.
+    expect(document.querySelectorAll('.c-hovg .c-hov')).toHaveLength(2)
+    expect(document.querySelector('.c-hovg')).toHaveTextContent(/[A-Z][a-z]{2} \d+, \d{4}\$\d/)
     fireEvent.pointerLeave(wrap())
-    expect(readout()).toMatch(/over 1 year/)
+    expect(readout()).toMatch(/Adjusted for splits$/)
+    expect(document.querySelector('.c-hovg')).toBeNull()
 
     fireEvent.pointerDown(wrap(), { clientX: 100, button: 0, pointerId: 1 })
     fireEvent.pointerMove(wrap(), { clientX: 400, pointerId: 1 })
     fireEvent.pointerUp(wrap(), { pointerId: 1 })
-    expect(readout()).toMatch(/from [A-Z][a-z]{2} \d+(, \d{4})? to [A-Z][a-z]{2} \d+, \d+ trading days$/)
+    expect(readout()).toMatch(/^[A-Z][a-z]{2} \d+, \d{4} to [A-Z][a-z]{2} \d+, \d{4} [+−]\$[\d.]+, [+−][\d.]+% \d+ trading days$/)
     expect(document.querySelector('.c-meas')).not.toBeNull()
+    expect(document.querySelector('.sel')).toHaveTextContent(/^[+−][\d.]+% · \d+ days$/)
 
     // A click without a drag clears the measure.
     fireEvent.pointerDown(wrap(), { clientX: 200, button: 0, pointerId: 1 })
     fireEvent.pointerUp(wrap(), { pointerId: 1 })
     expect(document.querySelector('.c-meas')).toBeNull()
-    // Outside the plot there is no day to read.
-    fireEvent.pointerDown(wrap(), { clientX: 2, button: 0, pointerId: 1 })
+    // Outside the plot (over the prices at its right) there is no day to read.
+    fireEvent.pointerDown(wrap(), { clientX: 500, button: 0, pointerId: 1 })
     expect(document.querySelector('.c-meas')).toBeNull()
   })
 
@@ -133,22 +144,17 @@ describe('the chart', () => {
     expect(Number(line.getAttribute('aria-valuenow'))).toBe(start)
   })
 
-  test('the width buttons and the close button tell the report page; a narrow window has no width buttons', async () => {
-    const { user, props } = pane({ size: 'wide' })
+  test('the close button tells the report page', async () => {
+    const { user, props } = pane()
     await drawn()
-    expect(screen.getByRole('button', { name: 'Wide' })).toHaveAttribute('aria-pressed', 'true')
-    await user.click(screen.getByRole('button', { name: 'Narrow' }))
-    expect(props.onSize).toHaveBeenCalledWith('narrow')
     await user.click(screen.getByRole('button', { name: 'Close the panel' }))
     expect(props.onClose).toHaveBeenCalled()
   })
 
-  test('with no room beside the report, the chart has no width buttons', async () => {
-    pane({ split: false, size: null, width: 700 })
+  test('how to use it is the chart’s description, not a line of text on it', async () => {
+    pane()
     await drawn()
-    expect(screen.queryByRole('group', { name: 'Chart width' })).toBeNull()
-    // How to use it is the chart's description, not a line of text under it.
-    expect(document.querySelector('.chartwrap')).toHaveAttribute('aria-description', 'Hover for a day; drag across to measure.')
+    expect(document.querySelector('.chartwrap')).toHaveAttribute('aria-description', 'Hover for a day; drag across to measure; drag the chart’s edge to resize.')
     expect(screen.queryByText(/Hover for a day/)).toBeNull()
   })
 
@@ -184,7 +190,7 @@ describe('the chart', () => {
     await drawn()
     await user.click(range('3M'))
     await waitFor(() => expect(screen.getByRole('img', { name: /daily price/ })).toHaveAccessibleName('AAPL daily price, 3M'))
-    await user.click(screen.getByRole('button', { name: 'Peers' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Peers' }))
     await act(() => new Promise((r) => setTimeout(r, 400)))
     expect(screen.getByText('Peers, equal-weighted')).toBeInTheDocument()
   })
@@ -200,7 +206,7 @@ describe('5Y and All', () => {
     await user.click(range('5Y'))
     expect(bridge.fetchHistory).toHaveBeenCalledWith('r-aapl-2')
     expect(screen.getByRole('status')).toHaveTextContent('Downloading the full price history…')
-    expect(readout()).toContain('getting the full history')
+    expect(headline()).toContain('getting the full history')
     // The shorter ranges stay usable meanwhile.
     await user.click(range('1M'))
     expect(screen.queryByText('Downloading the full price history…')).toBeNull()
@@ -242,16 +248,21 @@ describe('5Y and All', () => {
 describe('the divider between the report and the chart', () => {
   const divider = () => screen.getByRole('separator', { name: 'Resize the chart' })
 
-  test('moves with the arrows, goes back to Half with Return, and snaps where it is dragged', async () => {
+  test('moves with the arrows (Shift, further), goes back to half with Return, and snaps where it is dragged', async () => {
     const { user } = await renderApp()
     sizeReportPage(1048)
     await openReport(user)
     await user.click(screen.getByRole('button', { name: /^Chart/ }))
-    expect(screen.getByRole('button', { name: 'Half' })).toHaveAttribute('aria-pressed', 'true')
     const half = Number(divider().getAttribute('aria-valuenow'))
+    expect(half).toBe(524)
+    // No width buttons: the line is the only way to size the chart.
+    expect(screen.queryByRole('group', { name: 'Chart width' })).toBeNull()
 
     fireEvent.keyDown(divider(), { key: 'ArrowLeft' })
-    expect(Number(divider().getAttribute('aria-valuenow'))).toBeGreaterThan(half)
+    expect(Number(divider().getAttribute('aria-valuenow'))).toBe(half + 24)
+    fireEvent.keyDown(divider(), { key: 'Enter' })
+    fireEvent.keyDown(divider(), { key: 'ArrowRight', shiftKey: true })
+    expect(Number(divider().getAttribute('aria-valuenow'))).toBe(half - 96)
     fireEvent.keyDown(divider(), { key: 'Enter' })
     expect(Number(divider().getAttribute('aria-valuenow'))).toBe(half)
     fireEvent.keyDown(divider(), { key: 'ArrowRight' })
@@ -265,12 +276,9 @@ describe('the divider between the report and the chart', () => {
     fireEvent.pointerMove(divider(), { clientX: 20, pointerId: 3 })
     fireEvent.pointerUp(divider(), { pointerId: 3 })
     expect(document.querySelector('.dragshield')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Full' })).toHaveAttribute('aria-pressed', 'true')
     expect(document.querySelector('.rpage')).toHaveClass('full')
-    // From Full, the left arrow brings the report back.
+    // From Full, the right arrow brings the report back.
     fireEvent.keyDown(divider(), { key: 'ArrowRight' })
     expect(document.querySelector('.rpage')).not.toHaveClass('full')
-    await user.click(screen.getByRole('button', { name: 'Narrow' }))
-    expect(screen.getByRole('button', { name: 'Narrow' })).toHaveAttribute('aria-pressed', 'true')
   })
 })

@@ -1,39 +1,43 @@
 // Dig deeper: the research step for one stock, after its report and before buying anywhere. Today's
 // picture beside the report: the sector, the market, the peers, the analysts, insiders and news,
 // all worked out by the engine (engine dig/) and saved as a dated snapshot. It opens from the stock
-// menu, a Watchlist company's panel and the report's toolbar. On a click, the AI writes a take on it
-// (dig/Take.tsx).
+// menu, a Watchlist company's panel and the report's toolbar, whose place it takes: the way back to
+// the report, the page's name, and Write a take (dig/DigBar.tsx). The cards run as the design has
+// them (today's numbers, the range and the year, peers and news, the AI take), then the parts it
+// had no picture of: the sector's line, the analysts, insiders, the market and the sources.
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type HTMLAttributes, type ReactNode } from 'react'
 
 import type { DigPage, DigSnapshot, WatchLevels } from '../../shared/protocol'
 import { ADVICE_SHORT } from '../../shared/wording'
-import { asOfLine, compact, dayOf, FIRST_ROWS, metricText, needsRefresh, partNote, plainPct, rangeSpots, subtitle, toneLine, tradeLine, type PartState } from '../dig/dig'
+import { closeNote, compact, dayOf, FIRST_ROWS, gatheredLine, metricText, needsRefresh, partNote, plainPct, rangeSpots, toneLine, tradeLine, YEAR_PEERS, yearBars, type PartState, type YearBar } from '../dig/dig'
 import '../dig/dig.css'
+import type { DigTop, TakeTool } from '../dig/DigBar'
 import { RangeBar, type Mark } from '../dig/RangeBar'
 import { SectorChart } from '../dig/SectorChart'
 import { Take } from '../dig/Take'
-import { signedPct } from '../log/screen'
+import { riskLabel, signedPct } from '../log/screen'
 import { shortDate } from '../nav'
+import { ordinal } from '../report/bar'
 import { Spinner } from '../setup/parts'
 import { money } from '../shell/Sidebar'
-import { useStockMenu } from '../stock/StockMenu'
+import { useStockMenu, type StockMenu } from '../stock/StockMenu'
 import { flipOf } from '../watch/watch'
 
 export interface DigProps {
   cik: number
   // The ticker the surface knew, until the engine's answer names the company.
   ticker: string
-  onOpenReport: (reportId: string) => void
-  // The toolbar's line under the title.
-  onSubtitle: (text: string) => void
+  // For the toolbar: the company and its report, and what Write a take can do now.
+  onTop: (top: DigTop) => void
+  onTake: (take: TakeTool | null) => void
 }
 
 const why = (r: { error?: { message?: string } }) => r.error?.message ?? 'Tearsheet’s engine didn’t answer.'
 const usd = (v: number | null | undefined) => (v === null || v === undefined ? '—' : money.format(v))
-const tone = (v: number | null) => (v === null ? '' : v >= 0 ? 'up' : 'down')
+const tone = (v: number | null | undefined) => (v == null ? '' : v >= 0 ? 'up' : 'down')
 
-export function Dig({ cik, ticker, onOpenReport, onSubtitle }: DigProps) {
+export function Dig({ cik, ticker, onTop, onTake }: DigProps) {
   const [page, setPage] = useState<DigPage | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [tries, setTries] = useState(0)
@@ -77,43 +81,27 @@ export function Dig({ cik, ticker, onOpenReport, onSubtitle }: DigProps) {
   }, [cik, tries, refresh])
 
   const shown = page?.ticker ?? ticker
-  useEffect(() => onSubtitle(page ? subtitle(page) : shown), [page, shown, onSubtitle])
+  const name = page?.name ?? null
+  const reportId = page?.snapshot?.report_id ?? null
+  useEffect(() => onTop({ ticker: shown, name, reportId }), [shown, name, reportId, onTop])
 
   const snap = page?.snapshot ?? null
   return (
     <div className="panels digv" role="region" aria-label={`Dig deeper: ${shown}`}>
-      <div className="dhead">
-        <h2 {...menu.bind({ ticker: shown, cik }, { here: 'dig' })}>{shown}</h2>
-        {page && <span className="nm">{page.name}</span>}
-        <span className="grow" />
-        {snap?.report_id && (
-          <button className="btn2" onClick={() => onOpenReport(snap.report_id!)}>
-            Open report
-          </button>
-        )}
-        {page?.has_report && (
-          <button className="btn2" onClick={refresh} disabled={refreshing}>
-            Refresh
-          </button>
-        )}
-      </div>
-      {snap && (
-        <p className="fine">
-          {asOfLine(snap)}
-          {page && page.older > 0 && ` ${page.older} earlier ${page.older === 1 ? 'look is' : 'looks are'} saved.`}
-        </p>
+      {refreshFailed && (
+        <div className="notice error dfail">
+          <span>Couldn’t get today’s numbers: {refreshFailed}</span>
+          {!snap && (
+            <button className="btn2" onClick={refresh}>
+              Try again
+            </button>
+          )}
+        </div>
       )}
-      {refreshing && (
-        <p className="fine loading">
-          <Spinner />
-          Gathering today’s numbers…
-        </p>
-      )}
-      {refreshFailed && <p className="notice error">Couldn’t get today’s numbers: {refreshFailed}</p>}
       {failed ? (
         <div className="notice error dfail">
           <span>Dig deeper didn’t load: {failed}</span>
-          <button className="btn2" onClick={() => setTries((n) => n + 1)}>
+          <button className="btn2" onClick={reread}>
             Try again
           </button>
         </div>
@@ -123,25 +111,43 @@ export function Dig({ cik, ticker, onOpenReport, onSubtitle }: DigProps) {
           Loading…
         </p>
       ) : !page.has_report ? (
-        <div className="empty">
+        <div className="glass p empty">
           <b>No report on {shown} yet. Write one first, then dig deeper beside it.</b>
         </div>
       ) : snap ? (
-        <Parts snap={snap} menu={menu} onTakeDone={reread} />
+        <Parts snap={snap} older={page.older} refreshing={refreshing} onRefresh={refresh} menu={menu} onTakeDone={reread} onTake={onTake} />
+      ) : refreshing ? (
+        <p className="fine loading">
+          <Spinner />
+          {GATHERING}
+        </p>
       ) : null}
     </div>
   )
 }
 
+const GATHERING = 'Gathering today’s numbers…'
+
 // ---------- the parts ----------
 
-function Part({ title, part, source, wide, children }: { title: string; part?: { state: PartState; note: string | null; as_of: string | null }; source?: string; wide?: boolean; children: ReactNode }) {
+interface PartProps extends Pick<HTMLAttributes<HTMLElement>, 'onContextMenu' | 'onKeyDown'> {
+  title: string
+  part?: { state: PartState; note: string | null; as_of: string | null }
+  source?: string
+  wide?: boolean
+  // The quiet words at the right of the heading, in place of the part's date.
+  aside?: string | null
+  children: ReactNode
+}
+
+function Part({ title, part, source, wide, aside, children, ...rest }: PartProps) {
   const note = part && source ? partNote(part, source) : null
+  const beside = aside ?? (part?.as_of && part.state !== 'stale' ? dayOf(part.as_of) : null)
   return (
-    <section className={wide ? 'glass p dpart wide' : 'glass p dpart'} aria-label={title}>
+    <section className={wide ? 'glass p dpart wide' : 'glass p dpart'} aria-label={title} {...rest}>
       <h3>
         <span>{title}</span>
-        {part?.as_of && part.state !== 'stale' && <small>{dayOf(part.as_of)}</small>}
+        {beside && <small>{beside}</small>}
       </h3>
       {note && <p className={part?.state === 'stale' ? 'fine hold' : 'fine'}>{note}</p>}
       {children}
@@ -149,20 +155,32 @@ function Part({ title, part, source, wide, children }: { title: string; part?: {
   )
 }
 
-function Parts({ snap, menu, onTakeDone }: { snap: DigSnapshot; menu: ReturnType<typeof useStockMenu>; onTakeDone: () => void }) {
+interface PartsProps {
+  snap: DigSnapshot
+  older: number
+  refreshing: boolean
+  onRefresh: () => void
+  menu: StockMenu
+  onTakeDone: () => void
+  onTake: (take: TakeTool | null) => void
+}
+
+function Parts({ snap, older, refreshing, onRefresh, menu, onTakeDone, onTake }: PartsProps) {
   const h = snap.header
-  const lv = h.levels
+  const year = yearBars(snap.peers.rows)
   return (
     <div className="dgrid">
-      <Today snap={snap} />
-      <Range levels={lv} close={h.close} />
-      <Take cik={snap.cik} onDone={onTakeDone} />
-      <Sector snap={snap} />
-      <Market snap={snap} />
+      <Today snap={snap} older={older} refreshing={refreshing} onRefresh={onRefresh} menu={menu} />
+      {/* Without a year to draw, the range has the row to itself. */}
+      <Range levels={h.levels} close={h.close} wide={!year.length} />
+      {year.length > 0 && <Year bars={year} sector={h.sector} ticker={h.ticker} />}
       <Peers snap={snap} menu={menu} />
+      <News snap={snap} />
+      <Take cik={snap.cik} onDone={onTakeDone} onTool={onTake} />
+      <Sector snap={snap} />
       <Analysts snap={snap} />
       <Insiders snap={snap} />
-      <News snap={snap} />
+      <Market snap={snap} />
       <Part title="Sources" wide>
         <ul className="dsrc">
           {snap.sources.filter((s, i, all) => all.findIndex((o) => o.name === s.name) === i).map((s) => (
@@ -179,68 +197,126 @@ function Parts({ snap, menu, onTakeDone }: { snap: DigSnapshot; menu: ReturnType
   )
 }
 
-function Today({ snap }: { snap: DigSnapshot }) {
+// Whole dollars, for the range in one figure; the range card has the cents.
+const whole = (v: number | null) => (v === null ? '—' : `$${Math.round(v).toLocaleString('en-US')}`)
+
+// The company's figures at a glance. Its right-click menu opens anywhere on the card.
+function Today({ snap, older, refreshing, onRefresh, menu }: { snap: DigSnapshot; older: number; refreshing: boolean; onRefresh: () => void; menu: StockMenu }) {
   const h = snap.header
   const lv = h.levels
+  const past = (period: string) => snap.sector.returns.find((r) => r.period === period)?.stock ?? null
+  // `look`: the colour of a gain or a loss, or words set in the page's own type.
+  const facts: { label: string; value: ReactNode; look?: string }[] = [
+    { label: 'Price', value: usd(h.close) },
+    { label: `Since the ${lv?.source === 'prediction' ? 'prediction' : 'report'}`, value: signedPct(h.since_report, 1), look: tone(h.since_report) },
+    { label: 'Past month', value: signedPct(past('1M'), 1), look: tone(past('1M')) },
+    { label: 'Past year', value: signedPct(past('12M'), 1), look: tone(past('12M')) },
+    { label: lv ? `Rating, as of ${shortDate(lv.report_date)}` : 'Rating', value: lv?.rating ? <span className={`tag4 ${lv.rating.toLowerCase()}`}>{lv.rating}</span> : 'Withheld', look: 'words' },
+    { label: 'Score against peers', value: lv?.score_percentile == null ? '—' : ordinal(Math.round(lv.score_percentile)) },
+    { label: 'Low – base – high', value: lv ? `${whole(lv.bear)} – ${whole(lv.base)} – ${whole(lv.bull)}` : '—' },
+    { label: 'Uncertainty', value: riskLabel(lv?.uncertainty), look: 'words' }
+  ]
   return (
-    <Part title="Today">
-      <dl className="kv">
-        <dt>Close{h.close_date ? `, ${shortDate(h.close_date)}` : ''}</dt>
-        <dd className="big">{usd(h.close)}</dd>
-        <dt>Since the {lv?.source === 'prediction' ? 'prediction' : 'report'}</dt>
-        <dd className={tone(h.since_report)}>{signedPct(h.since_report, 1)}</dd>
-        <dt>Rating{lv ? `, as of ${shortDate(lv.report_date)}` : ''}</dt>
-        <dd>{lv?.rating ? <span className={`tag4 ${lv.rating.toLowerCase()}`}>{lv.rating}</span> : 'Withheld'}</dd>
-        <dt>Low – base – high</dt>
-        <dd>{lv ? `${usd(lv.bear)} – ${usd(lv.base)} – ${usd(lv.bull)}` : '—'}</dd>
+    <Part title="Today’s numbers" aside={closeNote(snap)} wide {...menu.bind({ ticker: h.ticker, cik: h.cik }, { here: 'dig' })}>
+      <dl className="dfacts">
+        {facts.map((f) => (
+          <div key={f.label}>
+            <dt>{f.label}</dt>
+            <dd className={f.look || undefined}>{f.value}</dd>
+          </div>
+        ))}
       </dl>
+      <div className="dfoot">
+        {refreshing ? (
+          <p className="fine" role="status">
+            <Spinner />
+            {GATHERING}
+          </p>
+        ) : (
+          <p className="fine">{gatheredLine(snap, older)}</p>
+        )}
+        <button className="plain sm" onClick={onRefresh} disabled={refreshing}>
+          Refresh
+        </button>
+      </div>
     </Part>
   )
 }
 
-function Range({ levels, close }: { levels: WatchLevels | null; close: number | null }) {
+const RANGE = 'Where the price sits in the range'
+
+function Range({ levels, close, wide }: { levels: WatchLevels | null; close: number | null; wide: boolean }) {
   const spots = levels && close !== null ? rangeSpots(levels, close) : null
   const flip = levels && close !== null ? flipOf({ levels, price: close }) : null
   if (!levels || close === null || !spots)
     return (
-      <Part title="The report’s range">
+      <Part title={RANGE} wide={wide}>
         <p className="fine">The report has no range to place today’s close on.</p>
       </Part>
     )
   const marks: Mark[] = [
     { key: 'base', at: spots.base, title: `Base ${usd(levels.base)}` },
-    ...(spots.then !== null ? [{ key: 'then', at: spots.then, title: `At the report ${usd(levels.report_price)}` }] : []),
     ...(spots.sell !== null ? [{ key: 'sell', at: spots.sell, title: `Sell line ${usd(levels.sell_trigger)}` }] : []),
     ...(spots.buy !== null ? [{ key: 'buy', at: spots.buy, title: `Buy line ${usd(levels.buy_trigger)}` }] : []),
+    ...(spots.then !== null ? [{ key: 'then', at: spots.then, title: `At the report ${usd(levels.report_price)}` }] : []),
     { key: 'now', at: spots.now, title: `Close ${usd(close)}` }
   ]
   const label = `Close ${usd(close)} against the report’s low ${usd(levels.bear)}, base ${usd(levels.base)} and high ${usd(levels.bull)}`
   return (
-    <Part title="The report’s range">
-      <RangeBar from={spots.bear} to={spots.bull} marks={marks} label={label} />
-      <dl className="kv dkeys">
-        <dt>
-          <i className="key now" aria-hidden="true" />
-          Close
-        </dt>
-        <dd>{usd(close)}</dd>
+    <Part title={RANGE} aside={spots.buy !== null || spots.sell !== null ? 'rating-change prices marked' : null} wide={wide}>
+      <div className="drange">
+        <RangeBar from={spots.bear} to={spots.bull} marks={marks} label={label} />
+        <div className="dends">
+          <span>Low {usd(levels.bear)}</span>
+          <span>Base {usd(levels.base)}</span>
+          <span>High {usd(levels.bull)}</span>
+        </div>
+      </div>
+      <dl className="dprices">
+        <div>
+          <dt>
+            <i className="key now" aria-hidden="true" />
+            Today
+          </dt>
+          <dd>{usd(close)}</dd>
+        </div>
         {spots.then !== null && (
-          <>
+          <div>
             <dt>
               <i className="key then" aria-hidden="true" />
               At the report
             </dt>
             <dd>{usd(levels.report_price)}</dd>
-          </>
+          </div>
         )}
-        <dt>
-          <i className="key base" aria-hidden="true" />
-          Base
-        </dt>
-        <dd>{usd(levels.base)}</dd>
-        <dt>Rating changes at</dt>
-        <dd>{flip ? `${flip.above ? 'above' : 'below'} ${usd(flip.price)} → ${flip.to}` : levels.rating ? 'not by price alone' : '—'}</dd>
+        <div>
+          <dt>
+            {flip && <i className={`key line ${flip.price === levels.sell_trigger ? 'sell' : 'buy'}`} aria-hidden="true" />}
+            Rating changes at
+          </dt>
+          <dd>{flip ? `${flip.above ? 'above' : 'below'} ${usd(flip.price)} → ${flip.to}` : levels.rating ? 'not by price alone' : '—'}</dd>
+        </div>
       </dl>
+    </Part>
+  )
+}
+
+// The past year against its peers, one bar each from the middle line.
+function Year({ bars, sector, ticker }: { bars: YearBar[]; sector: string | null; ticker: string }) {
+  const peers = bars.length - 1
+  return (
+    <Part title={sector ? `${sector}, past year` : 'The past year'} aside={`total return, ${ticker} and ${peers === YEAR_PEERS ? `its ${peers} highest-scored peers` : 'its peers'}`}>
+      <ul className="dyear">
+        {bars.map((b) => (
+          <li key={b.cik} className={b.me ? 'me' : undefined}>
+            <span>{b.ticker}</span>
+            <span className="dtrack" aria-hidden="true">
+              <i className={b.value < 0 ? 'neg' : undefined} style={{ width: `${b.width.toFixed(1)}%` }} />
+            </span>
+            <span className="r">{signedPct(b.value, 1)}</span>
+          </li>
+        ))}
+      </ul>
     </Part>
   )
 }
@@ -252,7 +328,7 @@ function Sector({ snap }: { snap: DigSnapshot }) {
     ? `${snap.header.ticker} ${signedPct(year.stock, 1)} over 12 months, the sector’s median ${signedPct(year.sector_median, 1)}, SPY ${signedPct(year.spy, 1)}`
     : `${snap.header.ticker}, its sector and SPY over 12 months`
   return (
-    <Part title="Sector" part={s} source="Prices" wide>
+    <Part title={`${snap.header.ticker}, its sector and SPY`} part={s} source="Prices" wide>
       {s.state !== 'off' && s.state !== 'down' && (
         <div className="dsector">
           <SectorChart part={s} ticker={snap.header.ticker} label={label} />
@@ -296,12 +372,16 @@ function Market({ snap }: { snap: DigSnapshot }) {
   return (
     <Part title="Market" part={m} source="Prices" wide>
       <dl className="kv dmarket">
-        <dt>SPY, 12 months</dt>
-        <dd className={tone(m.spy_12m)}>{signedPct(m.spy_12m, 1)}</dd>
-        <dt>SPY’s 1-month swings</dt>
-        <dd>{m.volatility_percentile === null ? '—' : `${Math.round(m.volatility_percentile)}th percentile of the last two years`}</dd>
+        <div>
+          <dt>SPY, 12 months</dt>
+          <dd className={tone(m.spy_12m)}>{signedPct(m.spy_12m, 1)}</dd>
+        </div>
+        <div>
+          <dt>SPY’s 1-month swings</dt>
+          <dd>{m.volatility_percentile === null ? '—' : `${ordinal(Math.round(m.volatility_percentile))} percentile of the last two years`}</dd>
+        </div>
         {r.rates.map((x) => (
-          <div key={x.id} className="drate">
+          <div key={x.id}>
             <dt>{x.label}</dt>
             <dd>
               {plainPct(x.value, 1)} <small>{shortDate(x.date)}</small>
@@ -315,15 +395,19 @@ function Market({ snap }: { snap: DigSnapshot }) {
   )
 }
 
-function Peers({ snap, menu }: { snap: DigSnapshot; menu: ReturnType<typeof useStockMenu> }) {
+// The peers, half a row: how each scores and has done. All their numbers opens the card across the
+// page with the report's key figures for each.
+function Peers({ snap, menu }: { snap: DigSnapshot; menu: StockMenu }) {
   const p = snap.peers
   const [all, setAll] = useState(false)
+  const [full, setFull] = useState(false)
   const peerCount = p.rows.filter((r) => !r.is_company).length
   const shownRows = all ? p.rows : p.rows.filter((r, i) => r.is_company || i <= FIRST_ROWS)
   // A number no member has (the ratios the method leaves out for banks and insurers) gets no column.
   const columns = p.columns.filter((c) => p.rows.some((r) => (r.numbers[c.key] ?? null) !== null))
+  const shownColumns = full ? columns : []
   return (
-    <Part title="Peers" part={p} source="The report’s stored numbers" wide>
+    <Part title="Peers" part={p} source="The report’s stored numbers" aside={p.rows.length > 0 ? `numbers as of the report${p.report_date ? ` of ${shortDate(p.report_date)}` : ''}; returns to today` : null} wide={full}>
       {p.rows.length > 0 && (
         <>
           <div className="dscroll">
@@ -331,9 +415,9 @@ function Peers({ snap, menu }: { snap: DigSnapshot; menu: ReturnType<typeof useS
               <thead>
                 <tr>
                   <th>Company</th>
-                  <th className="r">Score</th>
                   <th>Our rating</th>
-                  {columns.map((c) => (
+                  <th className="r">Score</th>
+                  {shownColumns.map((c) => (
                     <th key={c.key} className="r">
                       {c.label}
                     </th>
@@ -344,14 +428,17 @@ function Peers({ snap, menu }: { snap: DigSnapshot; menu: ReturnType<typeof useS
               </thead>
               <tbody>
                 {shownRows.map((r) => (
-                  <tr key={r.cik} className={r.is_company ? 'me' : undefined} {...menu.bind({ ticker: r.ticker, cik: r.cik })}>
+                  <tr key={r.cik} className={r.is_company ? 'me' : undefined} {...menu.bind({ ticker: r.ticker, cik: r.cik }, r.is_company ? { here: 'dig' } : undefined)}>
                     <th scope="row">
-                      <b>{r.ticker}</b>
+                      {/* The company's menu (its report, Dig deeper, the watchlist), as a right-click on the row gives. */}
+                      <button className="link" aria-haspopup="menu" aria-label={`${r.ticker} options`} onClick={(e) => menu.openBelow({ ticker: r.ticker, cik: r.cik }, e.currentTarget, r.is_company ? { here: 'dig' } : undefined)}>
+                        {r.ticker}
+                      </button>
                       <span>{r.name}</span>
                     </th>
-                    <td className="r">{r.score === null ? '—' : Math.round(r.score)}</td>
                     <td>{r.rating ? <span className={`tag4 ${r.rating.toLowerCase()}`}>{r.rating}</span> : <span className="faint">—</span>}</td>
-                    {columns.map((c) => (
+                    <td className="r">{r.score === null ? '—' : Math.round(r.score)}</td>
+                    {shownColumns.map((c) => (
                       <td key={c.key} className="r">
                         {metricText(c.key, r.numbers[c.key] ?? null)}
                       </td>
@@ -364,9 +451,9 @@ function Peers({ snap, menu }: { snap: DigSnapshot; menu: ReturnType<typeof useS
               <tfoot>
                 <tr>
                   <th scope="row">Peers’ median</th>
-                  <td className="r">{p.median.score === undefined || p.median.score === null ? '—' : Math.round(p.median.score)}</td>
                   <td />
-                  {columns.map((c) => (
+                  <td className="r">{p.median.score === undefined || p.median.score === null ? '—' : Math.round(p.median.score)}</td>
+                  {shownColumns.map((c) => (
                     <td key={c.key} className="r">
                       {metricText(c.key, p.median[c.key] ?? null)}
                     </td>
@@ -377,14 +464,19 @@ function Peers({ snap, menu }: { snap: DigSnapshot; menu: ReturnType<typeof useS
               </tfoot>
             </table>
           </div>
-          {!all && peerCount > FIRST_ROWS && (
-            <button className="link dmore" onClick={() => setAll(true)}>
-              Show all {peerCount} peers
-            </button>
-          )}
-          <p className="fine">
-            Numbers as of the report{p.report_date ? ` of ${shortDate(p.report_date)}` : ''}; returns to today. {p.recomputed_note}
-          </p>
+          <div className="dmores">
+            {columns.length > 0 && (
+              <button className="link dmore" aria-expanded={full} onClick={() => setFull((f) => !f)}>
+                {full ? 'Fewer numbers' : 'All their numbers'}
+              </button>
+            )}
+            {!all && peerCount > FIRST_ROWS && (
+              <button className="link dmore" onClick={() => setAll(true)}>
+                Show all {peerCount} peers
+              </button>
+            )}
+          </div>
+          {p.recomputed_note && <p className="fine">{p.recomputed_note}</p>}
         </>
       )}
     </Part>
@@ -403,7 +495,7 @@ function Analysts({ snap }: { snap: DigSnapshot }) {
     const hi = Math.log(Math.max(...values) * 1.04)
     const x = (p: number) => ((Math.log(p) - lo) / (hi - lo)) * 100
     const marks: Mark[] = [
-      ...(t.mean !== null ? [{ key: 'base', at: x(t.mean), title: `Their average ${usd(t.mean)}` }] : []),
+      ...(t.mean !== null ? [{ key: 'avg', at: x(t.mean), title: `Their average ${usd(t.mean)}` }] : []),
       ...(ours?.base ? [{ key: 'ours', at: x(ours.base), title: `Our base ${usd(ours.base)}` }] : []),
       ...(snap.header.close ? [{ key: 'now', at: x(snap.header.close), title: `Close ${usd(snap.header.close)}` }] : [])
     ]
@@ -420,7 +512,7 @@ function Analysts({ snap }: { snap: DigSnapshot }) {
             <dt>Ratings</dt>
             <dd>{v.sides ? `${v.sides.buy} Buy, ${v.sides.hold} Hold, ${v.sides.sell} Sell` : '—'}</dd>
             <dt>
-              <i className="key base" aria-hidden="true" />
+              <i className="key avg" aria-hidden="true" />
               Their average target
             </dt>
             <dd>{usd(t?.mean)}</dd>
@@ -492,20 +584,18 @@ function News({ snap }: { snap: DigSnapshot }) {
   const [all, setAll] = useState(false)
   const items = all ? n.items : n.items.slice(0, FIRST_ROWS)
   const open = (url: string) => void window.tearsheet.openExternal(url)
+  const on = n.state !== 'off' && n.state !== 'down'
   return (
-    <Part title="News" part={n} source="Massive news" wide>
-      {n.state !== 'off' && n.state !== 'down' && (
+    <Part title="News" part={n} source="Massive news" aside={on ? `${n.since ? `Since ${shortDate(n.since)}: ` : ''}${toneLine(n.tone)}` : null}>
+      {on && (
         <>
-          <p className="fine">
-            {n.since ? `Since ${shortDate(n.since)}: ` : ''}
-            {toneLine(n.tone)}
-          </p>
           <ul className="dnews">
             {items.map((item, i) => (
               <li key={`${item.url}-${i}`}>
-                <span className={`dtone ${item.tone ?? 'none'}`} title={item.tone_why ?? undefined}>
-                  {item.tone ?? 'no tone'}
-                </span>
+                <small>
+                  {item.publisher}
+                  {item.published ? ` · ${dayOf(item.published)}` : ''}
+                </small>
                 <span className="dhl">
                   {item.openable ? (
                     <a
@@ -520,10 +610,12 @@ function News({ snap }: { snap: DigSnapshot }) {
                   ) : (
                     <span>{item.title}</span>
                   )}
-                  <small>
-                    {item.publisher}
-                    {item.published ? `, ${dayOf(item.published)}` : ''}
-                  </small>
+                  {/* An article with no tone is only counted, in the line above. */}
+                  {item.tone && (
+                    <span className={`dtone ${item.tone}`} title={item.tone_why ?? undefined}>
+                      {item.tone}
+                    </span>
+                  )}
                 </span>
               </li>
             ))}

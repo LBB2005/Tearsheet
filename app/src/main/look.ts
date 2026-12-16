@@ -19,8 +19,8 @@ export interface WindowLook {
 // Mac's light or dark setting, as a new user's look does (Match the Mac). The colours are the
 // default look's main area at its edges (renderer/appearance/tokens.ts windowColour), so the strip
 // macOS fills while the window grows is the page's colour.
-export const DEFAULT_WINDOW_LOOK: WindowLook = { zoom: 1, background: '#080D19' }
-export const DEFAULT_WINDOW_LOOK_LIGHT: WindowLook = { zoom: 1, background: '#F0F3F9' }
+export const DEFAULT_WINDOW_LOOK: WindowLook = { zoom: 1, background: '#0A0F14' }
+export const DEFAULT_WINDOW_LOOK_LIGHT: WindowLook = { zoom: 1, background: '#F4F9FD' }
 
 export function defaultWindowLook(dark: boolean = nativeTheme?.shouldUseDarkColors ?? true): WindowLook {
   return dark ? DEFAULT_WINDOW_LOOK : DEFAULT_WINDOW_LOOK_LIGHT

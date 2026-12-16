@@ -3,8 +3,9 @@
     text is escaped. -#}
 {%- from "report/_hot.html.j2" import hot with context -%}
 
-{#- One surviving claim: its text, the checker's note, a chip per source that folds out the
-    quoted paragraph, then Read the section (in the Summary), and Flag (app) or the claim ID (file). -#}
+{#- One surviving claim: its text, the checker's note, a numbered link per source that folds out
+    the quoted paragraph, then Read the section (in the Summary), and Flag (app) or the claim ID
+    (file). -#}
 {%- macro claim(s, sent, read=false) -%}
 <div class="cl">
 <p>{{ sent.text }}</p>
@@ -15,13 +16,13 @@
 {%- for c in sent.citations or [] %}
 {%- set name = source_label(c) or ("Source " ~ loop.index) %}
 {%- set url = safe_url(c.url) %}
-<details class="src"><summary class="chip">{{ name }}</summary><div class="quote">{% if c.text %}“{{ c.text }}”{% else %}The quoted paragraph is not stored for this report.{% endif %}<span>{{ name }}.{% if url %} <a href="{{ url }}">{% if url.startswith("https://www.sec.gov/") %}Open the filing on sec.gov{% else %}Open the article{% endif %}</a>{% endif %}</span></div></details>
+<details class="src"><summary class="chip"><sup>{{ loop.index }}</sup>{{ name }}</summary><div class="quote">{% if c.text %}“{{ c.text }}”{% else %}The quoted paragraph is not stored for this report.{% endif %}<span>{{ name }}.{% if url %} <a href="{{ url }}">{% if url.startswith("https://www.sec.gov/") %}Open the filing on sec.gov{% else %}Open the article{% endif %}</a>{% endif %}</span></div></details>
 {%- endfor %}
 {%- if read %}
 <a class="read" href="{{ anchor('s-' ~ s.key) }}">Read the section</a>
 {%- endif %}
 {%- if mode == "app" %}
-<a class="flag" href="tearsheet://flag/{{ sent.id }}">Flag</a>
+<a class="flag" href="tearsheet://flag/{{ sent.id }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4h13l-3 4.5 3 4.5H5"/></svg>Flag</a>
 {%- else %}
 <span class="cid">[{{ sent.id }}]</span>
 {%- endif %}
@@ -67,12 +68,12 @@
 
 {%- macro full_view() -%}
 <section id="full" class="view" aria-label="Full report">
-<article class="txt glass">
+<article class="txt">
 {%- for s in r.sections %}
 <section id="s-{{ s.key }}" class="rsec">
-<h3>{% if s.number %}{{ s.number }}. {% endif %}{{ s.title }}</h3>
+<h3>{% if s.number %}<span class="no">{{ s.number }}.</span> {% endif %}{{ s.title }}</h3>
 {%- set o = origin_of(s) %}{% if o %}
-<p class="orig" style="margin: -2px 0 8px; font: 12px var(--ui); color: var(--muted);">{{ o }}</p>{% endif %}
+<p class="orig">{{ o }}</p>{% endif %}
 {%- for para in (s.paragraphs or [])|map("shown_line") if not (hide_line and para == hide_line) %}
 {{ code_line(para) }}
 {%- endfor %}
@@ -111,7 +112,7 @@
 </section>
 
 <section id="s-methodology" class="rsec">
-<h3>9. Methodology and sources</h3>
+<h3><span class="no">9.</span> Methodology and sources</h3>
 {%- for line in r.methodology or [] %}
 <p class="code">{{ line }}</p>
 {%- endfor %}

@@ -2,7 +2,7 @@
 // another. While it goes: the one under way and the ones waiting, each of which can be taken out,
 // and Cancel all. Paused: why, in the report line's words (home/line.ts), with Carry on. Once
 // finished: how it went, with Done to put it away. Each take is saved on its company's Dig deeper
-// page, and its row shows the date (watch.ts takeChip).
+// page, and its row shows the date (watch.ts takeWords).
 
 import type { LineState } from '../../shared/protocol'
 import { ConfirmButton } from '../home/Confirm'
@@ -25,7 +25,7 @@ export function TakeStrip({ line, onRemove, onCarryOn, onClear }: TakeStripProps
     const byItself = waitsByItself(pause)
     const why = pause.code === REOPENED ? pause.message : byItself || pause.code === USAGE_WEEK ? waitText(pause) : pause.message
     return (
-      <section className="glass wtakes" aria-label="Takes">
+      <section className="wline wtakes" aria-label="Takes">
         <div className="wth">
           <b>{byItself ? 'Takes are waiting' : 'Takes are paused'}</b>
         </div>
@@ -47,7 +47,7 @@ export function TakeStrip({ line, onRemove, onCarryOn, onClear }: TakeStripProps
   if (going) {
     const place = linePlace(line)
     return (
-      <section className="glass wtakes" aria-label="Takes">
+      <section className="wline wtakes" aria-label="Takes">
         <div className="wth">
           <b>Writing takes</b>
           <span className="fine">{line.writing ? `${place.at} of ${place.total}: ${line.writing.ticker} now` : `${names.length} waiting`}</span>
@@ -82,7 +82,7 @@ export function TakeStrip({ line, onRemove, onCarryOn, onClear }: TakeStripProps
   const ready = line.finished.filter((i) => i.outcome === 'ready').length
   const missed = line.finished.filter((i) => i.outcome !== 'ready' && i.outcome !== 'cancelled')
   return (
-    <section className="glass wtakes" aria-label="Takes">
+    <section className="wline wtakes" aria-label="Takes">
       <div className="wth">
         <b>Takes written</b>
       </div>

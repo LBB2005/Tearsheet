@@ -62,40 +62,40 @@ describe('nextCompany', () => {
 const JPM = { ticker: 'JPM', progress: 0.6, left: 'about 2 min left' }
 
 describe('statusLine', () => {
-  it('says the tool is ready when nothing is going on', () => {
-    expect(statusLine({ tools: 'Claude Code', signedOut: false })).toEqual({ tone: 'ok', text: 'Claude Code ready' })
+  it('says nothing when nothing is going on', () => {
+    expect(statusLine({ tools: 'Claude Code', signedOut: false })).toBeNull()
   })
 
-  it('follows a run with its time left, and the bar paced by time', () => {
+  it('follows a run with how far it has got, paced by time, and the time left', () => {
     const line = statusLine({ run: JPM, tools: 'Claude Code', signedOut: false })
-    expect(line).toEqual({ tone: 'run', text: 'Writing JPM, about 2 min left', progress: 0.6 })
+    expect(line).toEqual({ tone: 'run', text: 'Writing JPM · 60%', sub: 'about 2 min left', home: true })
   })
 
   it('counts the safety check', () => {
     const line = statusLine({ safety: { n: 7, total: 25 }, tools: 'Claude Code', signedOut: false })
-    expect(line).toEqual({ tone: 'run', text: 'Safety check, 7 of 25', progress: 7 / 25 })
+    expect(line).toEqual({ tone: 'run', text: 'Safety check, 7 of 25' })
   })
 
   it('says in red when the Massive key stopped working, after a sign-out and a failed check', () => {
     expect(statusLine({ tools: 'Claude Code', signedOut: false, keyRefused: true })).toEqual({ tone: 'stop', text: 'Massive key not accepted' })
-    expect(statusLine({ tools: 'Claude Code', signedOut: true, keyRefused: true }).text).toBe('Claude Code signed out')
-    expect(statusLine({ tools: 'Claude Code', signedOut: false, safetyFailed: true, keyRefused: true }).text).toBe('Safety check didn’t pass')
-    expect(statusLine({ run: JPM, tools: 'Claude Code', signedOut: false, keyRefused: true }).text).toBe('Massive key not accepted')
+    expect(statusLine({ tools: 'Claude Code', signedOut: true, keyRefused: true })?.text).toBe('Claude Code signed out')
+    expect(statusLine({ tools: 'Claude Code', signedOut: false, safetyFailed: true, keyRefused: true })?.text).toBe('Safety check didn’t pass')
+    expect(statusLine({ run: JPM, tools: 'Claude Code', signedOut: false, keyRefused: true })?.text).toBe('Massive key not accepted')
   })
 
   it('says when the tool is signed out', () => {
     expect(statusLine({ tools: 'Claude Code', signedOut: true })).toEqual({ tone: 'stop', text: 'Claude Code signed out' })
   })
 
-  it('names the tool in use', () => {
-    expect(statusLine({ tools: 'Codex', signedOut: false }).text).toBe('Codex ready')
+  it('says nothing of a tool that is ready', () => {
+    expect(statusLine({ tools: 'Codex', signedOut: false })).toBeNull()
   })
 
-  it('puts a run before the safety check, and the safety check before ready', () => {
+  it('puts a run before the safety check, and the safety check before a paused line', () => {
     const both = statusLine({ run: JPM, safety: { n: 7, total: 25 }, tools: 'Claude Code', signedOut: false })
-    expect(both.text).toBe('Writing JPM, about 2 min left')
-    expect(statusLine({ run: null, safety: { n: 7, total: 25 }, tools: 'Claude Code', signedOut: false }).text).toBe('Safety check, 7 of 25')
-    expect(statusLine({ run: null, safety: null, tools: 'Claude Code', signedOut: false }).text).toBe('Claude Code ready')
+    expect(both?.text).toBe('Writing JPM · 60%')
+    expect(statusLine({ run: null, safety: { n: 7, total: 25 }, tools: 'Claude Code', signedOut: false })?.text).toBe('Safety check, 7 of 25')
+    expect(statusLine({ run: null, safety: null, tools: 'Claude Code', signedOut: false })?.text).toBeUndefined()
   })
 
   it('puts a sign-out first, in red, as the setup prototype does', () => {
@@ -111,16 +111,21 @@ describe('statusLine', () => {
     expect(statusLine({ tools: 'Claude Code', signedOut: false, grading: true })).toEqual({ tone: 'run', text: 'Grading past predictions' })
   })
 
-  it('puts grading after a run and the safety check, and before ready', () => {
-    expect(statusLine({ run: JPM, tools: 'Claude Code', signedOut: false, grading: true }).text).toBe('Writing JPM, about 2 min left')
-    expect(statusLine({ safety: { n: 7, total: 25 }, tools: 'Claude Code', signedOut: false, grading: true }).text).toBe('Safety check, 7 of 25')
-    expect(statusLine({ tools: 'Claude Code', signedOut: true, grading: true }).text).toBe('Claude Code signed out')
+  it('puts grading after a run and the safety check, and before a paused line', () => {
+    expect(statusLine({ run: JPM, tools: 'Claude Code', signedOut: false, grading: true })?.text).toBe('Writing JPM · 60%')
+    expect(statusLine({ safety: { n: 7, total: 25 }, tools: 'Claude Code', signedOut: false, grading: true })?.text).toBe('Safety check, 7 of 25')
+    expect(statusLine({ tools: 'Claude Code', signedOut: true, grading: true })?.text).toBe('Claude Code signed out')
+  })
+
+  it('says a paused line last', () => {
+    expect(statusLine({ tools: 'Claude Code', signedOut: false, paused: 'Paused until 8:30 pm' })).toEqual({ tone: 'hold', text: 'Paused until 8:30 pm', home: true })
+    expect(statusLine({ run: JPM, tools: 'Claude Code', signedOut: false, paused: 'Paused until 8:30 pm' })?.tone).toBe('run')
   })
 
   it('puts a failed safety check after a sign-out and before anything running', () => {
-    expect(statusLine({ tools: 'Claude Code', signedOut: true, safetyFailed: true }).text).toBe('Claude Code signed out')
+    expect(statusLine({ tools: 'Claude Code', signedOut: true, safetyFailed: true })?.text).toBe('Claude Code signed out')
     const line = statusLine({ run: JPM, safety: { n: 7, total: 25 }, tools: 'Claude Code', signedOut: false, safetyFailed: true })
-    expect(line.text).toBe('Safety check didn’t pass')
+    expect(line?.text).toBe('Safety check didn’t pass')
   })
 })
 
@@ -206,7 +211,7 @@ describe('a safety check that stopped part way', () => {
   })
 
   it('leaves the status line ready, not red', () => {
-    expect(statusLine({ tools: 'Claude Code', signedOut: false, safetyFailed: safetyFailed(stopped, 'claude', stored()) })).toEqual({ tone: 'ok', text: 'Claude Code ready' })
+    expect(statusLine({ tools: 'Claude Code', signedOut: false, safetyFailed: safetyFailed(stopped, 'claude', stored()) })).toBeNull()
   })
 })
 

@@ -140,8 +140,8 @@ describe('namedFilings', () => {
     expect(namedFilings(marks)).toEqual([true, false, false, true, false])
   })
 
-  it('keeps every name clear of the fan’s heading', () => {
-    // A name is about 28 px wide, centred on its line; the heading starts at `stop`.
+  it('keeps every name clear of what starts at `stop`', () => {
+    // A name is about 28 px wide, centred on its line.
     expect(namedFilings([{ x: 300, form: '10-Q' }, { x: 380, form: '10-K' }], 390)).toEqual([true, false])
     expect(namedFilings([{ x: 380, form: '10-K' }], 394)).toEqual([true])
   })
@@ -149,10 +149,10 @@ describe('namedFilings', () => {
 
 describe('rangeLabel', () => {
   it('names a 12-month target by its price and its move from today', () => {
-    expect(rangeLabel(593.78, 344.04)).toEqual({ price: '$594', move: '+73%' })
-    expect(rangeLabel(358.1, 344.04)).toEqual({ price: '$358', move: '+4%' })
-    expect(rangeLabel(216.34, 344.04)).toEqual({ price: '$216', move: '−37%' })
-    expect(rangeLabel(1250, 1000)).toEqual({ price: '$1,250', move: '+25%' })
+    expect(rangeLabel(593.78, 344.04)).toEqual({ price: '$593.78', move: '+73%' })
+    expect(rangeLabel(358.1, 344.04)).toEqual({ price: '$358.10', move: '+4%' })
+    expect(rangeLabel(216.34, 344.04)).toEqual({ price: '$216.34', move: '−37%' })
+    expect(rangeLabel(1250, 1000)).toEqual({ price: '$1,250.00', move: '+25%' })
   })
 })
 

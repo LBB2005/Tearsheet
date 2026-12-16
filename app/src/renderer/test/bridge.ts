@@ -271,12 +271,15 @@ export function numbers(reportId: string): ReportNumbers {
 
 // The line (several reports one after another): empty until a test adds to it. The engine says
 // how the line changes in line_changed notes, which a test sends with emit.
-export const EMPTY_LINE: LineState = { waiting: [], writing: null, finished: [], paused: null, typical: null }
+export const EMPTY_LINE: LineState = { waiting: [], writing: null, finished: [], paused: null, typical: null, usage_resets_at: null }
 
-// The quick adds: the bundled list's size, its sectors, and the companies without a report yet.
+// The groups to start from: the bundled list's size, its sectors, the companies without a report
+// yet, the watchlist's, and the peers of the reports written.
 export const LINE_GROUPS: LineGroups = {
   all: 503,
   rest: 461,
+  watchlist: 4,
+  peers: 57,
   sectors: [
     { name: 'Energy', count: 22 },
     { name: 'Financials', count: 72 },
@@ -409,6 +412,7 @@ function makeBridge(): FakeBridge {
     showSetupLog: vi.fn<TearsheetApi['showSetupLog']>(async () => true),
     openExternal: vi.fn<TearsheetApi['openExternal']>(async () => true),
     copyTicker: vi.fn<TearsheetApi['copyTicker']>(async () => true),
+    macName: vi.fn<TearsheetApi['macName']>(async () => 'Ada Lovelace'),
     about: vi.fn<TearsheetApi['about']>(async () => ({ app: '0.1.0', engine: '0.1.0', macos: '26.1', electron: '33.2.0' })),
     sendFeedback: vi.fn<TearsheetApi['sendFeedback']>(async () => true),
     copyDiagnostics: vi.fn<TearsheetApi['copyDiagnostics']>(async () => true),
@@ -451,6 +455,7 @@ function makeBridge(): FakeBridge {
     predictionPrices: vi.fn<TearsheetApi['predictionPrices']>(async (ciks: number[]) => ok(comparePrices(ciks))),
     saveCsv: vi.fn<TearsheetApi['saveCsv']>(async (name: string) => ({ ok: true as const, name, path: `/Users/liam/Downloads/${name}` })),
     exportAll: vi.fn<TearsheetApi['exportAll']>(async () => ({ state: 'saved' as const, kind: 'xlsx' as const, reportId: '', all: true, name: 'Tearsheet all data 16 Nov 2026.xlsx', path: '/Users/liam/Downloads/Tearsheet all data 16 Nov 2026.xlsx' })),
+    downloadReport: vi.fn<TearsheetApi['downloadReport']>(async (kind, reportId) => ({ state: 'saved' as const, kind, reportId, name: `AAPL Tearsheet.${kind}`, path: `/Users/liam/Downloads/AAPL Tearsheet.${kind}` })),
     flagClaim: vi.fn<TearsheetApi['flagClaim']>(async () => ok({ review_id: 'rv-1' })),
     rereadFiling: vi.fn<TearsheetApi['rereadFiling']>(async () => ok({ deleted: 3 })),
     getTools: vi.fn<TearsheetApi['getTools']>(async () => TOOLS),

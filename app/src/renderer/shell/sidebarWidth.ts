@@ -3,11 +3,11 @@
 // puts it back to the usual width. It is kept between launches. Dragged well past the narrowest,
 // to under half of it, the sidebar closes, as in Finder; the width it had is kept for next time.
 //
-// The limits come from the rows. The widest row there can be (a five-letter ticker, the official
-// tick, a four-digit close and the HOLD tag, measured in Avenir Next) needs 224 px, so the
-// sidebar never goes narrower and nothing in a row is ever cut off. At 360 px, the widest, a
-// window just wide enough to keep the sidebar beside the page (1,100 px, useWide.ts) still has
-// room for the chart beside a report (chart/split.ts: 708 px).
+// The limits are the design kit's: 220 to 420 px. At 220, a row's ticker, tick and rating always
+// show whole, and only a four-digit close can end in "…". The sidebar is drawn narrower than the
+// width kept here when the window needs the room (styles.css, --side-w): a window just wide enough
+// to keep the sidebar beside the page (1,100 px, useWide.ts) still has room for the chart beside a
+// report (chart/split.ts: 708 px).
 //
 // Kept in localStorage as sidebar.width, in whole pixels; none means the usual width. The page
 // carries it as --sw on <html>, which styles.css uses for the sidebar, its edge and the sidebar
@@ -17,9 +17,9 @@
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 type Root = { style: Pick<CSSStyleDeclaration, 'setProperty'> }
 
-export const SIDEBAR_MIN = 224
+export const SIDEBAR_MIN = 220
 export const SIDEBAR_DEFAULT = 232
-export const SIDEBAR_MAX = 360
+export const SIDEBAR_MAX = 420
 // A drag that takes the edge under this closes the sidebar: half the narrowest, so a drag that
 // only meant to make it narrow, and went a little too far, never closes it by mistake.
 export const SIDEBAR_CLOSE_AT = SIDEBAR_MIN / 2

@@ -10,7 +10,7 @@ import type { Keys } from '../../shared/protocol'
 import { KEY_TEXT, KeyCard } from '../setup/KeyCard'
 import { at, Changes, ExternalIcon, Spinner } from '../setup/parts'
 import type { KeyService } from '../setup/helpers'
-import { Label } from './General'
+import { Label, Standing } from './General'
 
 const KEYS: { service: KeyService | 'alphavantage'; name: string; what: string }[] = [
   { service: 'massive', name: 'Massive', what: 'Prices' },
@@ -36,6 +36,10 @@ export function KeysPanel({ keys, rejected, authorTools = false, onSaved }: { ke
           <KeyRow key={service} service={service} name={name} what={what} state={state(service)} onSaved={onSaved} />
         )
       )}
+      <div className="sline">
+        <Label title="SEC EDGAR" help="No key, only your contact email, which is in General." />
+        <span className="sval">Not needed</span>
+      </div>
     </div>
   )
 }
@@ -46,7 +50,7 @@ function KeyHead({ name, what, state, tone, open, action, onToggle }: { name: st
   return (
     <div className="sline">
       <Label title={name} help={what} />
-      <span className={`pill ${state === 'set' ? 'ok' : state === 'refused' || state === 'locked' ? 'bad' : tone}`}>{STATE_TEXT[state]}</span>
+      <Standing tone={state === 'set' ? 'ok' : state === 'refused' || state === 'locked' ? 'bad' : tone} text={STATE_TEXT[state]} icon="lock" />
       <button className={urgent ? 'pb go' : 'pb'} aria-expanded={open} aria-label={`${action}: ${name}`} onClick={onToggle}>
         {action}
       </button>

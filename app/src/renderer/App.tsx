@@ -16,9 +16,11 @@ import type { ToolKind } from '../shared/tools'
 import type { CompanyRow, GradeResult, SearchHit, SettingsResult } from '../shared/protocol'
 import { bootView, GIVE_UP_AFTER_MS, STARTING_AFTER_MS } from './boot'
 import { forgetOldChartPrefs, setSidebarHidden, sidebarHidden } from './chart/prefs'
-import { perReportOf, usualReport, waitsForCheck, waitText, writesAgain } from './home/line'
+import { HOME_ICONS } from './home/icons'
+import { callsPerReportOf, clockTime, isUpdate, linePlace, pausedText, perReportOf, usualReport, waitsForCheck, waitText, writesAgain } from './home/line'
 import { ConfirmButton } from './home/Confirm'
-import { LineAdder, LinePaused, LineStrip, LineWaiting } from './home/LineParts'
+import { AddMore } from './home/Composer'
+import { LinePaused, LineStrip, LineWaiting } from './home/LineParts'
 import { runTitle } from './home/run'
 import { RunView } from './home/RunView'
 import { useRun } from './home/useRun'
@@ -33,6 +35,7 @@ import { downloadToast } from './report/downloads'
 import { Home } from './pages/Home'
 import { Log } from './pages/Log'
 import { Watch } from './pages/Watch'
+import { DigLead, TakeButton, type DigTop, type TakeTool } from './dig/DigBar'
 import { Dig } from './pages/Dig'
 import { Report, ReportSubtitle, ReportTools } from './pages/Report'
 import { Settings } from './pages/Settings'
@@ -46,6 +49,7 @@ import { SafetyChip, SafetyPopover } from './setup/SafetyChip'
 import { applySafetyNote, SAFETY_CALLS, safetyFromRunning, safetyStarted, safetyView, type SafetyState } from './setup/state/safety'
 import { TOOL_TEXT } from './setup/words'
 import type { Refreshing } from './shell/refresh'
+import { ProfileSheet } from './shell/Profile'
 import { Sidebar, SidebarButton } from './shell/Sidebar'
 import { SidebarSizer } from './shell/SidebarSizer'
 import { Toolbar } from './shell/Toolbar'
@@ -53,6 +57,15 @@ import { UpdateBanner } from './shell/UpdateBanner'
 import { useMarks } from './shell/useMarks'
 import { useWide } from './shell/useWide'
 import { StockMenuProvider } from './stock/StockMenu'
+
+// The soft lights behind the window's panes (styles.css .lights).
+const Lights = () => (
+  <div className="lights" aria-hidden="true">
+    <i />
+    <i />
+    <i />
+  </div>
+)
 
 export function App() {
   const wide = useWide()
@@ -88,6 +101,8 @@ export function App() {
   // True while a drag on the sidebar's edge would close it (shell/SidebarSizer.tsx).
   const [sideClosing, setSideClosing] = useState(false)
   const [lookUp, setLookUp] = useState(false)
+  // The profile picture's sheet (shell/Profile.tsx).
+  const [picking, setPicking] = useState(false)
   // The Refresh confirm's companies, while it shows (shell/refresh.ts).
   const [refreshing, setRefreshing] = useState<Refreshing[] | null>(null)
   // The look-up box opened from the line's Add a company: a pick joins the line.
@@ -104,11 +119,14 @@ export function App() {
   const [watchRefresh, setWatchRefresh] = useState(0)
   const [watchFocus, setWatchFocus] = useState<{ cik: number; n: number } | null>(null)
   const [watchCount, setWatchCount] = useState(0)
-  // Dig deeper (pages/Dig.tsx): the company on show, and its toolbar line.
+  // Dig deeper (pages/Dig.tsx): the company on show, and what its toolbar needs from the page.
   const [digOf, setDigOf] = useState<{ cik: number; ticker: string } | null>(null)
-  const [digLine, setDigLine] = useState<string | undefined>(undefined)
+  const [digTop, setDigTop] = useState<DigTop | null>(null)
+  const [digTake, setDigTake] = useState<TakeTool | null>(null)
   // The Settings topic shown. It stays put between visits, and the toolbar names it.
   const [settingsTopic, setSettingsTopic] = useState<Topic>('general')
+  // The profile menu's "Keyboard shortcuts" lands on that part of About and help, once.
+  const [settingsSpot, setSettingsSpot] = useState<'shortcuts' | null>(null)
   // The safety chip's popover in the toolbar, after setup.
   const [chipOpen, setChipOpen] = useState(false)
   // "The button is on" (first-run design item 29): asked of the main process once at start, so
@@ -148,7 +166,7 @@ export function App() {
   const openDig = useCallback(
     (stock: { cik: number; ticker: string }) => {
       setDigOf(stock)
-      setDigLine(undefined)
+      setDigTop(null)
       setSideOver(false)
       go('dig')
     },
@@ -522,7 +540,7 @@ export function App() {
       go('settings')
     }
     else if (target.current === 'report') {
-      // ⌘1 and ⌘2 reload the report in that view; ⌘3 opens or closes the chart.
+      // ⌘1 and ⌘2 go to the report's Summary or Full report; ⌘3 opens or closes the chart.
       const view = nextView(command)
       if (view) reportPage.show(view)
       else if (command === 'chart') reportPage.toggleChart()
@@ -538,7 +556,7 @@ export function App() {
   const leave = useRef(leaveSettings)
   leave.current = leaveSettings
   const popUpOpen = useRef(false)
-  popUpOpen.current = sideOver || chipOpen || lookUp || finding
+  popUpOpen.current = sideOver || chipOpen || lookUp || finding || picking
   useEffect(() => {
     if (page !== 'settings') return
     const onKey = (e: KeyboardEvent) => {
@@ -583,7 +601,8 @@ export function App() {
     signedOut,
     safetyFailed: checkFailed,
     grading,
-    keyRefused: bootSettings?.keys.massive === 'set' && Boolean(bootSettings.rejected_keys?.includes('massive'))
+    keyRefused: bootSettings?.keys.massive === 'set' && Boolean(bootSettings.rejected_keys?.includes('massive')),
+    paused: !report.running && report.line?.paused && report.line.waiting.length > 0 ? pausedText(report.line.paused) : null
   })
 
   // The run view, on the home page while a report is written (or waits for Resume).
@@ -595,21 +614,30 @@ export function App() {
   // report whose numbers can't be read, the sidebar's last close and the list's rating.
   const barTicker = shown?.ticker || entry?.ticker || openRow?.ticker || null
   const barDate = shown?.created_at ?? entry?.created_at ?? (openRow?.report_id === openReport ? openRow.report_date : null)
+  // Dig deeper's way back: the report it was dug from, or until that is known the company's newest.
+  const digRow = digOf ? companies.find((c) => c.cik === digOf.cik) : undefined
+  const digReport = digTop?.reportId ?? digRow?.report_id ?? null
+  const openReportPage = (reportId: string) => {
+    setOpenReport(reportId)
+    setSideOver(false)
+    go('report')
+  }
   const lead =
     page === 'report' && barTicker ? (
-      <>
-        <ReportBar ticker={barTicker} name={shown?.name ?? entry?.name ?? openRow?.name ?? null} bar={shown?.bar ?? listBar(openRow, entry?.rating)} />
-        {barDate && (
-          <ReportSubtitle
-            text={reportSubtitle(barDate, shown?.kept ?? null)}
-            label={reportDateLabel(barDate)}
-            className="rdate"
-            others={shown ? reportPage.others : []}
-            onOpen={setOpenReport}
-            onDelete={shown ? () => deleteShown(shown.report_id, shown.ticker) : undefined}
-          />
-        )}
-      </>
+      <ReportBar ticker={barTicker} name={shown?.name ?? entry?.name ?? openRow?.name ?? null} bar={shown?.bar ?? listBar(openRow, entry?.rating)} />
+    ) : page === 'dig' && digOf ? (
+      <DigLead ticker={digTop?.ticker ?? digOf.ticker} name={digTop?.name ?? digRow?.name ?? null} onReport={digReport ? () => openReportPage(digReport) : undefined} />
+    ) : undefined
+  const reportDate =
+    page === 'report' && barTicker && barDate ? (
+      <ReportSubtitle
+        text={reportSubtitle(barDate, shown?.kept ?? null)}
+        label={reportDateLabel(barDate)}
+        className="rdate"
+        others={shown ? reportPage.others : []}
+        onOpen={setOpenReport}
+        onDelete={shown ? () => deleteShown(shown.report_id, shown.ticker) : undefined}
+      />
     ) : undefined
   const bar =
     page === 'report'
@@ -627,13 +655,11 @@ export function App() {
         ? { title: 'Prediction log', subtitle: logLine }
         : page === 'watch'
           ? { title: 'Watchlist', subtitle: watchLine }
-        : page === 'dig'
-          ? { title: 'Dig deeper', subtitle: digLine }
         : page === 'settings'
           ? { title: 'Settings', subtitle: topicName(settingsTopic) }
           : runView
-            ? runTitle(runView, report.readyHold, leftText(paced?.left ?? 0))
-            : {}
+            ? runTitle(runView, report.readyHold)
+            : { title: 'New report' }
 
   // Start again, for a run that failed and can't resume: the company written again after the
   // Refresh confirm, which offers an updated version of its last finished report first, or a full
@@ -642,6 +668,12 @@ export function App() {
     if (writesAgain(report.line, runId)) return void report.carryOn()
     setRefreshing([{ ticker, created_at: companies.find((c) => c.ticker === ticker)?.created_at ?? null }])
   }
+
+  // For the run view: its place in the line, one report's usual time, and when a line paused on
+  // this run by the plan's usage limit resumes it by itself.
+  const place = report.line ? linePlace(report.line) : null
+  const perReport = perReportOf(report.line, usualReport(usualTimes(runView?.tally ?? null)))
+  const resumesAt = runView && report.line?.paused?.run_id === runView.runId ? report.line.paused.wait_until : null
 
   let content = null
   if (page === 'home')
@@ -657,14 +689,28 @@ export function App() {
         onStartAgain={runView.ticker ? () => startAgain(runView.runId, runView.ticker as string) : undefined}
         onRecheck={recheckOrSay}
         onOpen={report.openReady}
-        waiting={report.line?.paused?.wait_until && report.line.paused.run_id === runView.runId ? waitText(report.line.paused) : undefined}
+        more={report.line?.waiting.length ?? 0}
+        place={runView.runId === report.line?.writing?.run_id && place && place.total > 1 ? `${place.at.toLocaleString('en-US')} of ${place.total.toLocaleString('en-US')}` : undefined}
+        typicalCalls={runView.runId === report.line?.writing?.run_id && isUpdate(report.line.writing) ? (report.line.writing.calls ?? 0) : callsPerReportOf(report.line)}
+        official={companies.find((c) => c.report_id === runView.reportId)?.official ?? null}
+        waiting={resumesAt ? waitText(report.line!.paused!) : undefined}
+        until={resumesAt ? clockTime(resumesAt) : null}
+        adder={
+          report.readyHold ? (
+            <button className="moreline mv" onClick={report.putAway}>
+              {HOME_ICONS.plus}
+              Write more reports
+            </button>
+          ) : runView.failure && !report.line?.paused ? undefined : (
+            <AddMore line={report.line} busy={report.busy} perReport={perReport} onStartLine={report.startLine} />
+          )
+        }
         strip={
           report.line && (
             <LineStrip
               line={report.line}
               runId={runView.runId}
-              perReport={perReportOf(report.line, usualReport(usualTimes(runView.tally)))}
-              adder={<LineAdder perReport={perReportOf(report.line, usualReport(usualTimes(runView.tally)))} onAdd={report.startLine} />}
+              perReport={perReport}
               onRemove={(ticker) => void report.removeFromLine(ticker)}
               onAdd={() => {
                 lookUpAdds.current = true
@@ -688,16 +734,19 @@ export function App() {
         fieldRef={homeField}
         buttonOn={buttonOn === true}
         refresh={graded}
+        line={report.line}
+        busy={report.busy}
         onStart={report.start}
         onStartLine={report.startLine}
         notice={
           report.line && safety && waitsForCheck(report.line, checking) ? (
-            <LineWaiting line={report.line} n={safety.n} total={safety.total} />
+            <LineWaiting line={report.line} n={safety.n} total={safety.total} onRemove={(ticker) => void report.removeFromLine(ticker)} />
           ) : report.line?.paused && report.line.waiting.length > 0 ? (
             <LinePaused
               line={report.line}
               onCarryOn={() => void report.carryOn()}
               onClear={() => void report.clearLine()}
+              onRemove={(ticker) => void report.removeFromLine(ticker)}
               onRecheck={recheckOrSay}
               onCancelAll={() => void report.cancelAll()}
               checking={checking}
@@ -747,11 +796,8 @@ export function App() {
         key={digOf.cik}
         cik={digOf.cik}
         ticker={digOf.ticker}
-        onSubtitle={setDigLine}
-        onOpenReport={(reportId) => {
-          setOpenReport(reportId)
-          go('report')
-        }}
+        onTop={setDigTop}
+        onTake={setDigTake}
       />
     )
   else if (page === 'settings')
@@ -768,6 +814,8 @@ export function App() {
         }}
         topic={settingsTopic}
         onTopic={setSettingsTopic}
+        spot={settingsSpot}
+        onSpotShown={() => setSettingsSpot(null)}
         onNotify={notify}
       />
     )
@@ -789,6 +837,7 @@ export function App() {
     const view = bootView({ waitedMs: waited, answered: false, error: bootError, fatal })
     return (
       <div className="win on-setup sbhidden">
+        <Lights />
         <div className="mainarea">
           <header className="top bare" />
           {view.kind === 'starting' && (
@@ -827,12 +876,6 @@ export function App() {
   )
 
   // Any company's right-click menu (stock/StockMenu.tsx), on every page.
-  const openReportPage = (reportId: string) => {
-    setOpenReport(reportId)
-    setSideOver(false)
-    go('report')
-  }
-
   return (
     <StockMenuProvider
       companies={companies}
@@ -849,12 +892,31 @@ export function App() {
       notify={notify}
     >
       <div className={cls}>
+        <Lights />
         <Sidebar
           page={page}
           companies={companies}
           openReport={openRow?.report_id ?? openReport}
           writing={report.running ? { ticker: runLabel, on: runView !== null, waiting: report.line?.waiting.length ?? 0 } : null}
           status={status}
+          profile={{
+            onPicture: () => setPicking(true),
+            onSettings: () => {
+              setSideOver(false)
+              go('settings')
+            },
+            onShortcuts: () => {
+              setSideOver(false)
+              setSettingsTopic('about')
+              setSettingsSpot('shortcuts')
+              go('settings')
+            },
+            onHelp: () => {
+              setSideOver(false)
+              setSettingsTopic('about')
+              go('settings')
+            }
+          }}
           onNew={newReport}
           onWriting={() => {
             setSideOver(false)
@@ -902,7 +964,6 @@ export function App() {
                 title={bar.title}
                 subtitle={bar.subtitle}
                 lead={lead}
-                bare={page === 'home' && !runView}
                 finding={finding}
                 findFocus={findFocus}
                 onFindClose={() => setFinding(false)}
@@ -913,12 +974,14 @@ export function App() {
                   </div>
                 )}
                 {runView && report.running && (
-                  <ConfirmButton label="Cancel run" question="Stop this report?" yes="Cancel run" no="Keep going" onConfirm={() => void report.cancel()} />
+                  <ConfirmButton quiet label="Cancel run" question="Stop this report?" yes="Cancel run" no="Keep going" onConfirm={() => void report.cancel()} />
                 )}
+                {page === 'dig' && digTake && <TakeButton take={digTake} />}
                 {page === 'report' && (
                   <ReportTools
                     page={reportPage}
                     wide={wide}
+                    date={reportDate}
                     onRefresh={refreshShown ? () => setRefreshing([refreshShown]) : undefined}
                     onDig={shownCik !== null && shownTicker ? () => openDig({ cik: shownCik, ticker: shownTicker }) : undefined}
                   />
@@ -936,24 +999,28 @@ export function App() {
               </main>
             </>
           )}
-          {/* Keyed by the companies, so a second Refresh while it is open asks about the new ones. */}
-          {refreshing && <RefreshSheet key={refreshing.map((r) => r.ticker).join(' ')} asked={refreshing} busy={report.busy} onStart={(ask) => report.refresh(ask, refreshing.every((r) => !r.created_at))} onClose={() => setRefreshing(null)} />}
-          {page === 'report' && reportPage.flag && (
-            <FlagSheet key={`${reportPage.flag.reportId}:${reportPage.flag.claimId}`} claim={reportPage.flag.text} onSave={reportPage.saveFlag} onClose={reportPage.closeFlag} />
-          )}
-          {lookUp && (
-            <LookUp
-              onPick={(hit) => void pick(hit)}
-              onClose={() => {
-                lookUpAdds.current = false
-                setLookUp(false)
-              }}
-            />
-          )}
         </div>
         {/* After the sidebar and the toolbar, whose top strips drag the window under it: where drag
             areas overlap, the later one in the page wins (shell/sidebar.test.ts). */}
         {page !== 'setup' && <SidebarButton shown={sideOpen} onClick={toggleSidebar} />}
+        {/* These cover the whole window, the sidebar too, so they sit after everything they cover.
+            The Refresh sheet is keyed by the companies, so a second Refresh while it is open asks about the new ones. */}
+        {refreshing && <RefreshSheet key={refreshing.map((r) => r.ticker).join(' ')} asked={refreshing} busy={report.busy} onStart={(ask) => report.refresh(ask, refreshing.every((r) => !r.created_at))} onClose={() => setRefreshing(null)} />}
+        {page === 'report' && reportPage.flag && (
+          <FlagSheet key={`${reportPage.flag.reportId}:${reportPage.flag.claimId}`} claim={reportPage.flag.text} source={reportPage.flag.source} onSave={reportPage.saveFlag} onClose={reportPage.closeFlag} />
+        )}
+        {lookUp && (
+          <LookUp
+            recent={lookUpAdds.current ? [] : companies}
+            rated={companies}
+            onPick={(hit) => void pick(hit)}
+            onClose={() => {
+              lookUpAdds.current = false
+              setLookUp(false)
+            }}
+          />
+        )}
+        {picking && <ProfileSheet onClose={() => setPicking(false)} />}
         <div className="toasts" aria-live="polite">
           {notice && <Toast key={notice.id} notice={notice} onDone={() => setNotice((n) => (n && n.id === notice.id ? null : n))} />}
         </div>

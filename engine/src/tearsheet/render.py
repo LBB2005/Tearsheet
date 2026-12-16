@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -33,29 +32,58 @@ from tearsheet.wording import (
 
 PLACEHOLDER = re.compile(r"\{\{([a-z_]+:[A-Za-z0-9_.\-]+)\}\}")
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
-# The one script a page in the app runs (never a file): it takes the numbers column's width from
-# the app, which Liam sets by dragging the line between the two columns (app report/numbersWidth.ts),
-# so the column moves with the drag and the page never loads again. Only a message from the app
-# window itself, and only a number, is taken. The page's policy allows this script by its hash
-# and nothing else (no other inline script, no file, no event handler); the app window's policy
-# names the same hash (app index.html, checked in app report/numbersWidth.test.ts).
+# The one script a page in the app runs (never a file). It does four small things:
+# - takes the numbers column's width from the app, which Liam sets by dragging the line between the
+#   two columns (app report/numbersWidth.ts), so the column moves with the drag and the page never
+#   loads again. Only a message from the app window itself, and only a number, is taken;
+# - takes the view from the app's Summary / Full report switch and ⌘1 / ⌘2 in the same way, only
+#   "summary" or "full", and goes to it by the page's own link, so nothing loads again
+#   (app report/frameView.ts);
+# - says which view the page is on, "summary" or "full" and nothing else, as it loads and when a
+#   link in it moves to the other, so the app's switch stays true;
+# - underlines the tab of the section on show as the Full report scrolls, and keeps it in sight.
+# The page's policy allows this script by its hash and nothing else (no other inline script, no
+# file, no event handler); the app window's policy names the same hash (app index.html, checked in
+# app report/numbersWidth.test.ts).
 FRAME_SCRIPT = (
-    'addEventListener("message",function(e){var w=e.data&&e.data.tearsheetNumbersWidth;'
-    'if(e.source===parent&&typeof w==="number"&&w>=0&&10000>=w)'
-    'document.documentElement.style.setProperty("--nums-w",Math.round(w)+"px")})'
+    "(function(){var d=document;"
+    'addEventListener("message",function(e){if(e.source!==parent||!e.data)return;'
+    "var w=e.data.tearsheetNumbersWidth,v=e.data.tearsheetShowView;"
+    'if(typeof w==="number"&&w>=0&&10000>=w)'
+    'd.documentElement.style.setProperty("--nums-w",Math.round(w)+"px");'
+    'if(v==="summary"||v==="full"){location.hash=v;'
+    'var b=d.querySelector(".tscroll");if(b)b.scrollTop=0;say()}});'
+    'function say(){var t=d.getElementById(location.hash.slice(1)),v=t&&t.closest(".view");'
+    'parent.postMessage({tearsheetReportView:v?v.id:d.body.dataset.view},"*")}'
+    'function mark(){var box=d.querySelector(".tscroll"),row=d.querySelector(".pills");'
+    "if(!box||!row||!row.offsetWidth)return;"
+    "var top=box.getBoundingClientRect().top+70,on=null,"
+    "end=box.scrollTop>0&&box.scrollTop+box.clientHeight+2>=box.scrollHeight;"
+    'd.querySelectorAll(".rsec").forEach(function(s){'
+    "if(!on||end||top>=s.getBoundingClientRect().top)on=s});"
+    'row.querySelectorAll("a").forEach(function(a){'
+    'var is=on&&a.hash==="#"+on.id;if(is===a.hasAttribute("aria-current"))return;'
+    'if(!is)return a.removeAttribute("aria-current");a.setAttribute("aria-current","true");'
+    "var r=row.getBoundingClientRect(),b=a.getBoundingClientRect();"
+    "if(r.left>b.left)row.scrollLeft-=r.left-b.left;"
+    "else if(b.right>r.right)row.scrollLeft+=b.right-r.right})}"
+    'addEventListener("hashchange",function(){say();mark()});addEventListener("resize",mark);'
+    'addEventListener("DOMContentLoaded",function(){say();mark();'
+    'var box=d.querySelector(".tscroll");'
+    'if(box)box.addEventListener("scroll",mark,{passive:true})})})()'
 )
 FRAME_SCRIPT_HASH = (
     "sha256-" + base64.b64encode(hashlib.sha256(FRAME_SCRIPT.encode()).digest()).decode()
 )
-APP_CSP = f"{CSP}; script-src '{FRAME_SCRIPT_HASH}'"
+# The app also writes its two fonts into the page as data: addresses (appearance/report.ts).
+APP_CSP = f"{CSP}; font-src data:; script-src '{FRAME_SCRIPT_HASH}'"
 # The numbers column beside the text, in the app's two-column layout: the usual width, and the
 # least either column keeps as the line between them is dragged or the window narrows. The text
 # column gives way first, down to NUMBERS_TEXT_MIN, then the numbers column, down to NUMBERS_MIN.
-# At TWO_COLUMNS_MIN the usual width leaves the text exactly its least. The app keeps the same
-# numbers (report/numbersWidth.ts, checked there).
-NUMBERS_WIDTH = 548
-NUMBERS_MIN = 320
-NUMBERS_TEXT_MIN = 312
+# The app keeps the same numbers (report/numbersWidth.ts, checked there).
+NUMBERS_WIDTH = 420
+NUMBERS_MIN = 300
+NUMBERS_TEXT_MIN = 380
 # The app's layout that follows the frame (column "auto"): both columns from this frame width,
 # and below it the one column `side` names. The app reads the same number (report/view.ts).
 TWO_COLUMNS_MIN = 860
@@ -188,23 +216,6 @@ def open_link(view: str, item: object = None) -> str | None:
         return link
     except Exception:
         return None
-
-
-def _ring_arc(centre: float, radius: float, start: float, end: float) -> str:
-    """The path of one slice of a ring, from `start` to `end` as fractions of the way round,
-    clockwise from where a circle's stroke starts (the donut macro turns the ring so that is
-    the top). Jinja has no trigonometry, so the points are worked out here. An arc can't end
-    where it starts, so a slice that goes the whole way round is drawn as two halves, closed."""
-
-    def point(at: float) -> str:
-        angle = math.tau * at
-        return f"{centre + radius * math.cos(angle):.2f} {centre + radius * math.sin(angle):.2f}"
-
-    r = f"{radius:g} {radius:g}"
-    if end - start >= 1:
-        return f"M {point(start)} A {r} 0 0 1 {point(start + 0.5)} A {r} 0 0 1 {point(start)} Z"
-    large = 1 if end - start > 0.5 else 0
-    return f"M {point(start)} A {r} 0 {large} 1 {point(end)}"
 
 
 def _metric_text(name: str, value: float | None) -> str:
@@ -399,6 +410,5 @@ def render_html(
         red_flag_labels=RED_FLAG_LABELS,
         ro=readouts,
         open_link=open_link,
-        arc=_ring_arc,
         report_id=report_id if mode == "app" and _REPORT_ID.fullmatch(report_id or "") else None,
     )

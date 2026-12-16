@@ -1,4 +1,4 @@
-// The Tearsheet mark (the Glass icon) as a React component. With `fill` (0–1) the price line
+// The Tearsheet mark (the Midnight icon) as a React component. With `fill` (0–1) the price line
 // draws in over a dim track, following a report's 14 steps. The SVG is built by markSvg() from
 // fixed numbers and contains no user data, so it is safe to set as markup.
 

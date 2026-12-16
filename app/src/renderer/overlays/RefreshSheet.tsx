@@ -87,7 +87,7 @@ export function RefreshSheet({ asked, busy, onStart, onClose }: RefreshSheetProp
 
   return (
     <>
-      <div className={leaving ? 'scrim leave' : 'scrim'} onMouseDown={close} />
+      <div className={leaving ? 'scrim thin leave' : 'scrim thin'} onMouseDown={close} />
       <div
         ref={box}
         tabIndex={-1}
@@ -103,7 +103,7 @@ export function RefreshSheet({ asked, busy, onStart, onClose }: RefreshSheetProp
           } else keepTabIn(e, box.current)
         }}
       >
-        <b id="refresh-title">{title}</b>
+        <h2 id="refresh-title">{title}</h2>
         {!text && !problem && (
           <p className="checking" role="status">
             <span className="sp" aria-hidden="true" />
@@ -177,12 +177,13 @@ export function RefreshSheet({ asked, busy, onStart, onClose }: RefreshSheetProp
               {starting ? 'Starting…' : text.start}
             </button>
           )}
+          {/* At the row's left, but last for the keyboard: it spends the most AI calls. */}
+          {full && (
+            <button className="link4 full" disabled={starting} onClick={() => void start(full)}>
+              {text?.full}
+            </button>
+          )}
         </div>
-        {full && (
-          <button className="link4 full" disabled={starting} onClick={() => void start(full)}>
-            {text?.full}
-          </button>
-        )}
       </div>
     </>
   )

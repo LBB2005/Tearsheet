@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 
 import { ViewFrame, type ViewProps } from '../panel/ViewFrame'
+import { Tick } from '../panel/Tick'
 import { viewTitle } from '../panel/titles'
 import { PEERS_NOTE, SPANS_NOTE, returnRows, returnText, shownSpan, spansOffered, type ReturnKind, type ReturnsState, type Years } from './returns'
 import { at, scaleOf } from './scale'
@@ -52,21 +53,12 @@ export function Returns({ chrome, numbers, ticker, item, state, setState }: View
 
   const offered = spansOffered(spans)
   const hasPeers = span.peers !== null
-  const toggle = (key: 'peers' | 'spy' | 'each', label: string, swatch: string, needsPeers: boolean) => {
-    const off = needsPeers && !hasPeers
-    return (
-      <button
-        className={state[key] && !off ? 'tg on' : 'tg'}
-        aria-pressed={state[key] && !off}
-        disabled={off}
-        title={off ? PEERS_NOTE : undefined}
-        onClick={() => setState({ ...state, [key]: !state[key] })}
-      >
-        <i style={{ background: swatch }} />
-        {label}
-      </button>
-    )
-  }
+  const toggle = (key: 'peers' | 'spy' | 'each', label: string, swatch: string, needsPeers: boolean) => (
+    <Tick on={state[key]} off={needsPeers && !hasPeers} why={PEERS_NOTE} onFlip={() => setState({ ...state, [key]: !state[key] })}>
+      <i className="sw" style={{ background: swatch }} />
+      {label}
+    </Tick>
+  )
   const controls = (
     <>
       <div className="segc" role="group" aria-label="Span">

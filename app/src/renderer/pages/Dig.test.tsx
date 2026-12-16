@@ -8,6 +8,7 @@ import { ADVICE_SHORT, TAKE_LINE } from '../../shared/wording'
 import { openReport, renderApp } from '../test/app'
 import { bridge, emit, fail, ok } from '../test/bridge'
 import { digPage, digSnapshot, digTake, takeList } from '../test/dig'
+import { clickReaches } from '../test/dragMap'
 
 const sidebar = () => within(screen.getByRole('complementary', { name: 'Sidebar' }))
 const digRegion = () => screen.findByRole('region', { name: /^Dig deeper/ })
@@ -46,7 +47,7 @@ describe('opening it', () => {
     await openReport(user, 'AAPL')
     await user.click(await screen.findByRole('button', { name: 'Dig deeper' }))
     const page = await digRegion()
-    fireEvent.contextMenu(within(page).getByRole('heading', { level: 2 }))
+    fireEvent.contextMenu(await within(page).findByRole('region', { name: 'Today’s numbers' }))
     const item = within(screen.getByRole('menu', { name: 'AAPL options' })).getByRole('menuitem', { name: /Dig deeper/ })
     expect(item).toHaveAttribute('aria-disabled', 'true')
     expect(item).toHaveTextContent('Open now')
@@ -73,23 +74,49 @@ describe('the page', () => {
   test('shows its parts in order, with the advice line', async () => {
     const { region } = await openDig()
     expect(await within(region).findByRole('heading', { level: 3, name: /^Today/ })).toBeInTheDocument()
-    expect(headings(region)).toEqual(['Today', 'The report’s range', 'AI take', 'Sector', 'Market', 'Peers', 'Analysts', 'Insiders', 'News', 'Sources'])
+    expect(headings(region)).toEqual([
+      'Today’s numbers',
+      'Where the price sits in the range',
+      'Information Technology, past year',
+      'Peers',
+      'News',
+      'AI take',
+      'AAPL, its sector and SPY',
+      'Analysts',
+      'Insiders',
+      'Market',
+      'Sources'
+    ])
     expect(within(region).getByText(ADVICE_SHORT)).toBeInTheDocument()
     const today = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-    expect(within(region).getByText(`Prices to the close of Nov 16. Gathered ${today}.`, { exact: false })).toBeInTheDocument()
+    expect(within(region).getByText('Nov 16 close')).toBeInTheDocument()
+    expect(within(region).getByText(`Gathered ${today}.`)).toBeInTheDocument()
     expect(bridge.refreshDigDeeper).not.toHaveBeenCalled()
   })
 
   test('the top shows today’s close against the report, with the Watchlist’s rating-change wording', async () => {
     const { region } = await openDig()
-    const today = within(region).getByRole('region', { name: 'Today' })
+    const today = within(region).getByRole('region', { name: 'Today’s numbers' })
     expect(within(today).getByText('$236.50')).toBeInTheDocument()
     expect(within(today).getByText('+2.8%')).toBeInTheDocument()
     expect(within(today).getByText('Buy')).toBeInTheDocument()
-    const range = within(region).getByRole('region', { name: 'The report’s range' })
+    const fact = (label: string) => within(today).getByText(label).nextElementSibling?.textContent
+    expect(fact('Past month')).toBe('+2.1%')
+    expect(fact('Past year')).toBe('+12.3%')
+    expect(fact('Score against peers')).toBe('72nd')
+    expect(fact('Low – base – high')).toBe('$190 – $250 – $290')
+    expect(fact('Uncertainty')).toBe('Medium')
+    const range = within(region).getByRole('region', { name: 'Where the price sits in the range' })
     expect(within(range).getByRole('img', { name: /Close \$236\.50 against the report’s low \$190\.00, base \$250\.00 and high \$290\.00/ })).toBeInTheDocument()
     expect(within(range).getByText('Rating changes at')).toBeInTheDocument()
     expect(within(range).getByText('above $238.00 → Hold')).toBeInTheDocument()
+  })
+
+  test('the past year is drawn beside its peers’, best first', async () => {
+    const { region } = await openDig()
+    const year = within(region).getByRole('region', { name: 'Information Technology, past year' })
+    expect(within(year).getByText('total return, AAPL and its peers')).toBeInTheDocument()
+    expect(within(year).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['NVDA+41.0%', 'AAPL+12.3%', 'MSFT+8.0%'])
   })
 
   test('a part carried from an earlier look says so, and one that’s off gives the reason', async () => {
@@ -110,7 +137,7 @@ describe('the page', () => {
     bridge.refreshDigDeeper.mockResolvedValueOnce(ok(later))
     await user.click(within(region).getByRole('button', { name: 'Refresh' }))
     expect(bridge.refreshDigDeeper).toHaveBeenCalledWith(320193)
-    const today = within(region).getByRole('region', { name: 'Today' })
+    const today = within(region).getByRole('region', { name: 'Today’s numbers' })
     expect(await within(today).findByText('$240.25')).toBeInTheDocument()
   })
 
@@ -119,7 +146,7 @@ describe('the page', () => {
     bridge.refreshDigDeeper.mockResolvedValueOnce(fail('The engine is busy.'))
     await user.click(within(region).getByRole('button', { name: 'Refresh' }))
     expect(await within(region).findByText('Couldn’t get today’s numbers: The engine is busy.')).toBeInTheDocument()
-    expect(within(within(region).getByRole('region', { name: 'Today' })).getByText('$236.50')).toBeInTheDocument()
+    expect(within(within(region).getByRole('region', { name: 'Today’s numbers' })).getByText('$236.50')).toBeInTheDocument()
   })
 
   test('with no snapshot yet, or an old one, it fetches today’s numbers at once', async () => {
@@ -146,11 +173,32 @@ describe('the page', () => {
     expect(within(peers).getByText(/Scores recomputed from the report’s stored numbers\./)).toBeInTheDocument()
   })
 
-  test('Open report opens the report it was dug from', async () => {
+  test('a peer’s ticker opens its menu, and the company’s own greys Dig deeper', async () => {
     const { user, region } = await openDig()
-    await user.click(within(region).getByRole('button', { name: 'Open report' }))
+    const peers = within(region).getByRole('region', { name: 'Peers' })
+    await user.click(within(peers).getByRole('button', { name: 'MSFT options' }))
+    expect(within(screen.getByRole('menu', { name: 'MSFT options' })).getByRole('menuitem', { name: 'Dig deeper' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.click(within(peers).getByRole('button', { name: 'AAPL options' }))
+    expect(within(screen.getByRole('menu', { name: 'AAPL options' })).getByRole('menuitem', { name: /Dig deeper/ })).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  test('the toolbar names the page and company, and goes back to the report it was dug from', async () => {
+    const { user } = await openDig()
+    const bar = within(document.querySelector('.top') as HTMLElement)
+    expect(bar.getByRole('heading', { level: 1 })).toHaveTextContent('Dig deeperApple Inc.')
+    await user.click(bar.getByRole('button', { name: 'AAPL report' }))
     await waitFor(() => expect(screen.queryByRole('region', { name: /^Dig deeper/ })).toBeNull())
     expect(await screen.findByRole('button', { name: 'Dig deeper' })).toBeInTheDocument()
+  })
+
+  test('a real click reaches the toolbar’s way back and Write a take', async () => {
+    await openDig()
+    // The toolbar drags the window, and its buttons must not (shell/clicks.test.tsx).
+    for (const name of ['AAPL report', 'Write a take']) {
+      const button = within(document.querySelector('.top') as HTMLElement).getByRole('button', { name })
+      expect(clickReaches(button).reaches).toBe(true)
+    }
   })
 
   test('a load that fails says why and tries again', async () => {
@@ -198,7 +246,7 @@ describe('a thin snapshot', () => {
     expect(within(region).getByText('The report has no range to place today’s close on.')).toBeInTheDocument()
     expect(within(region).getByText('Withheld')).toBeInTheDocument()
     expect(within(region).getByText(/2 earlier looks are saved\./)).toBeInTheDocument()
-    expect(within(region).queryByRole('button', { name: 'Open report' })).toBeNull()
+    expect(within(region).queryByRole('region', { name: /past year$/ })).toBeNull()
     expect(within(region).getAllByText('didn’t answer').length).toBe(4) // the sector and the market share one source
     expect(within(region).getAllByText('not used').length).toBe(2)
   })
@@ -222,7 +270,7 @@ describe('a thin snapshot', () => {
     const s = digSnapshot()
     const lv = { ...s.header.levels!, source: 'prediction' as const, report_id: null, buy_trigger: null, sell_trigger: null, buy_reachable: null, sell_reachable: null, report_price: null }
     const { region } = await openDig(digPage(320193, { older: 1, snapshot: digSnapshot(320193, { created_at: now(), header: { ...s.header, levels: lv, since_report: -0.05 } }) }))
-    const today = within(region).getByRole('region', { name: 'Today' })
+    const today = within(region).getByRole('region', { name: 'Today’s numbers' })
     expect(within(today).getByText('Since the prediction')).toBeInTheDocument()
     expect(within(today).getByText('−5.0%')).toHaveClass('down')
     expect(within(region).getByText('not by price alone')).toBeInTheDocument()
@@ -261,17 +309,21 @@ describe('long lists', () => {
   })
 })
 
-test('a number no member has (a bank’s left-out ratios) gets no column', async () => {
+test('All their numbers opens the key figures, and a number no member has (a bank’s left-out ratios) gets no column', async () => {
   const s = digSnapshot()
   const rows = s.peers.rows.map((r) => ({ ...r, numbers: { ...r.numbers, operating_margin: null } }))
-  const { region } = await openDig(fresh({ peers: { ...s.peers, rows } }))
+  const { user, region } = await openDig(fresh({ peers: { ...s.peers, rows } }))
   const peers = within(region).getByRole('region', { name: 'Peers' })
+  expect(within(peers).queryByRole('columnheader', { name: 'Free cash flow yield' })).toBeNull()
+  await user.click(within(peers).getByRole('button', { name: 'All their numbers' }))
   expect(within(peers).queryByRole('columnheader', { name: 'Operating margin' })).toBeNull()
   expect(within(peers).getByRole('columnheader', { name: 'Free cash flow yield' })).toBeInTheDocument()
 })
 
 // ---------- the AI take ----------
 
+// The toolbar's Write a take, which the card has too until there is a take to show.
+const topTake = () => within(document.querySelector('.top') as HTMLElement).getByRole('button', { name: /take/ })
 const takePart = (region: HTMLElement) => within(within(region).getByRole('region', { name: 'AI take' }))
 const withTakes = (changes: Parameters<typeof takeList>[1]) => bridge.listTakes.mockResolvedValue(ok(takeList(320193, changes)))
 const progress = (step: string) => emit('take_progress', { take_id: 'take-new', cik: 320193, step })
@@ -281,7 +333,7 @@ describe('the AI take', () => {
   test('with no take yet, it says what the AI reads and offers to write one', async () => {
     const { region } = await openDig()
     const take = takePart(region)
-    expect(await take.findByRole('button', { name: 'Write the take' })).toBeEnabled()
+    expect(await take.findByRole('button', { name: 'Write a take' })).toBeEnabled()
     expect(take.getByText(/answers five questions from this page, the report and the news/)).toBeInTheDocument()
     expect(bridge.listTakes).toHaveBeenCalledWith(320193)
   })
@@ -290,20 +342,24 @@ describe('the AI take', () => {
     withTakes({ blocked: 'A report is running. You can write the take when it’s done.' })
     const { region } = await openDig()
     const take = takePart(region)
-    expect(await take.findByRole('button', { name: 'Write the take' })).toBeDisabled()
+    expect(await take.findByRole('button', { name: 'Write a take' })).toBeDisabled()
     expect(take.getByText('A report is running. You can write the take when it’s done.')).toBeInTheDocument()
+    expect(topTake()).toBeDisabled()
+    expect(topTake()).toHaveAttribute('title', 'A report is running. You can write the take when it’s done.')
   })
 
   test('writing shows each step, then the take with its five questions', async () => {
     const { region, user } = await openDig()
     const take = takePart(region)
-    await user.click(await take.findByRole('button', { name: 'Write the take' }))
+    await user.click(await take.findByRole('button', { name: 'Write a take' }))
     expect(bridge.writeTake).toHaveBeenCalledWith(320193)
     progress('refreshing')
     expect(await take.findByText('Getting today’s numbers…')).toBeInTheDocument()
     progress('writing')
     expect(await take.findByText('Writing the take…')).toBeInTheDocument()
     expect(take.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
+    expect(topTake()).toBeDisabled()
+    expect(topTake()).toHaveTextContent('Writing a take')
     withTakes({ takes: [digTake()] })
     takeDone()
     expect(await take.findByText('Written Nov 17 by Claude Code, checked by Codex', { exact: false })).toBeInTheDocument()
@@ -316,21 +372,35 @@ describe('the AI take', () => {
       'Next move'
     ])
     expect(take.getByText('No sentence on this question passed the checks.')).toBeInTheDocument()
-    expect(take.getByRole('button', { name: 'Write a new take' })).toBeEnabled()
+    // With a take to show, the toolbar's button writes the next one.
+    expect(take.queryByRole('button', { name: 'Write a take' })).toBeNull()
+    expect(topTake()).toBeEnabled()
     // The take may have fetched today's numbers first, so the page reads them again.
     await waitFor(() => expect(bridge.getDigDeeper).toHaveBeenCalledTimes(2))
+  })
+
+  test('the toolbar’s button writes a take too, and is gone off the page', async () => {
+    withTakes({ takes: [digTake()] })
+    const { region, user } = await openDig()
+    await takePart(region).findByRole('group', { name: 'Next move' })
+    await user.click(topTake())
+    expect(bridge.writeTake).toHaveBeenCalledWith(320193)
+    expect(await takePart(region).findByText('Starting…')).toBeInTheDocument()
+    await user.click(sidebar().getByRole('button', { name: /^Settings/ }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: /^Dig deeper/ })).toBeNull())
+    expect(within(document.querySelector('.top') as HTMLElement).queryByRole('button', { name: /take/ })).toBeNull()
   })
 
   test('an engine restart mid-take ends the spinner and says the take wasn’t saved', async () => {
     const { region, user } = await openDig()
     const take = takePart(region)
-    await user.click(await take.findByRole('button', { name: 'Write the take' }))
+    await user.click(await take.findByRole('button', { name: 'Write a take' }))
     progress('writing')
     expect(await take.findByText('Writing the take…')).toBeInTheDocument()
     emit('engine_restarted', { run_id: null })
     expect(await take.findByText('The engine stopped and was restarted, so the take wasn’t saved. You can write it again.')).toBeInTheDocument()
     expect(take.queryByText('Writing the take…')).not.toBeInTheDocument()
-    expect(take.getByRole('button', { name: 'Write the take' })).toBeEnabled()
+    expect(take.getByRole('button', { name: 'Write a take' })).toBeEnabled()
     // Once the engine is back, the takes are read again.
     const before = bridge.listTakes.mock.calls.length
     emit('hello', { engine_version: 'x', protocol_version: 12 })
@@ -349,18 +419,18 @@ describe('the AI take', () => {
   test('a take that ends without saving says why and offers the button again', async () => {
     const { region, user } = await openDig()
     const take = takePart(region)
-    await user.click(await take.findByRole('button', { name: 'Write the take' }))
+    await user.click(await take.findByRole('button', { name: 'Write a take' }))
     progress('writing')
     takeDone({ saved: false, code: 'USAGE_LIMIT', message: 'Usage limit reached.', reset_at: null })
     expect(await take.findByText('Your plan’s usage limit is reached. Try again later.')).toBeInTheDocument()
-    expect(take.getByRole('button', { name: 'Write the take' })).toBeEnabled()
+    expect(take.getByRole('button', { name: 'Write a take' })).toBeEnabled()
   })
 
   test('a take that won’t start says why', async () => {
     bridge.writeTake.mockResolvedValueOnce(fail('Neither Claude Code nor Codex was found.'))
     const { region, user } = await openDig()
     const take = takePart(region)
-    await user.click(await take.findByRole('button', { name: 'Write the take' }))
+    await user.click(await take.findByRole('button', { name: 'Write a take' }))
     expect(await take.findByText('The take didn’t start: Neither Claude Code nor Codex was found.')).toBeInTheDocument()
   })
 
@@ -415,7 +485,7 @@ describe('the AI take', () => {
     const take = takePart(region)
     await user.click(await take.findByRole('button', { name: /^Nov 12/ }))
     expect(take.getByText('Written Nov 12 by Codex, self-checked', { exact: false })).toBeInTheDocument()
-    await user.click(take.getByRole('button', { name: 'Newest' }))
+    await user.click(take.getByRole('button', { name: /^Newest, Nov 17/ }))
     expect(take.getByText('Written Nov 17 by Claude Code, checked by Codex', { exact: false })).toBeInTheDocument()
   })
 })

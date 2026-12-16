@@ -1,8 +1,9 @@
-// The setup screen's list (first-run design item 33): three rows on top, Your AI, Price key and
-// SEC email, each with the icon, words and actions screenView gives (setup/view.ts). The AI row is
-// always on screen, so a sign-in that seems stuck offers its way out here, while the card below
-// has moved on to the price key, without changing what is under the pointer. Ported from
-// docs/designs/first-run/canvas/Spine.dc.html (.spine, .sr).
+// The setup card's three steps (first-run design item 33, drawn as the floating design's list):
+// Your AI, Price key and SEC email, each with the circle, words and actions screenView gives
+// (setup/view.ts). The step the person is on holds its question (Question.tsx) in place of its
+// name and words. The AI step is always on screen and always first, so a sign-in that seems stuck
+// offers its way out here, while the question has moved on to the price key, without changing what
+// is under the pointer.
 
 import type { ReactNode } from 'react'
 
@@ -29,21 +30,28 @@ export function Keys() {
   )
 }
 
+// The step's circle: its number, a check once it is done, or a spinner while it works.
 function Icon({ icon, n }: { icon: RowIcon; n: number }) {
-  if (icon === 'done') return <Tick />
   if (icon === 'busy') return <span className="sp" aria-hidden="true" />
-  return <span className="snum">{n}</span>
+  return <span className={icon === 'done' ? 'sti done' : 'sti'}>{icon === 'done' ? <Tick /> : n}</span>
 }
 
-function Row({ tone, icon, n, label, children }: { tone: RowTone; icon: RowIcon; n: number; label: string; children: ReactNode }) {
+function Row({ tone, icon, n, label, question, below, children }: { tone: RowTone; icon: RowIcon; n: number; label: string; question: ReactNode; below?: ReactNode; children: ReactNode }) {
   return (
-    <div className={tone ? `sr ${tone}` : 'sr'} aria-label={label} role="group">
-      <span>
-        <Icon icon={icon} n={n} />
-      </span>
-      <span className="sl">{label}</span>
-      <span className="sv">{children}</span>
-    </div>
+    <li className={tone ? `sr ${tone}` : 'sr'}>
+      <Icon icon={icon} n={n} />
+      <div className="sb" role="group" aria-label={label}>
+        {tone === 'cur' ? (
+          question
+        ) : (
+          <>
+            <b className="sl">{label}</b>
+            <span className="sv">{children}</span>
+            {below}
+          </>
+        )}
+      </div>
+    </li>
   )
 }
 
@@ -59,12 +67,14 @@ export interface ListProps {
   onChangeEmail: () => void
   // "Show the command again" is open.
   commandShown: boolean
+  // The question of the step the person is on.
+  question: ReactNode
 }
 
-export function List({ ai, keyRow, email, onAi, aiBelow, onOtherKey, onChangeEmail, commandShown }: ListProps) {
+export function List({ ai, keyRow, email, onAi, aiBelow, onOtherKey, onChangeEmail, commandShown, question }: ListProps) {
   return (
-    <div className="spine mv" style={{ ['--i' as string]: 0 }}>
-      <Row tone={ai.tone} icon={ai.icon} n={1} label="Your AI">
+    <ol className="steps">
+      <Row tone={ai.tone} icon={ai.icon} n={1} label="Your AI" question={question} below={aiBelow}>
         {ai.connected.length > 0 ? (
           <span className="duo">
             {ai.connected.map((c) => (
@@ -100,8 +110,7 @@ export function List({ ai, keyRow, email, onAi, aiBelow, onOtherKey, onChangeEma
           </button>
         )}
       </Row>
-      {aiBelow && <div className="srb">{aiBelow}</div>}
-      <Row tone={keyRow.tone} icon={keyRow.icon} n={2} label="Price key">
+      <Row tone={keyRow.tone} icon={keyRow.icon} n={2} label="Price key" question={question}>
         <span className="chg" key={keyRow.words}>
           {keyRow.words}
         </span>
@@ -111,7 +120,7 @@ export function List({ ai, keyRow, email, onAi, aiBelow, onOtherKey, onChangeEma
           </button>
         )}
       </Row>
-      <Row tone={email.tone} icon={email.icon} n={3} label="SEC email">
+      <Row tone={email.tone} icon={email.icon} n={3} label="SEC email" question={question}>
         <span>{email.words}</span>
         {email.actions.includes('change') && (
           <button className="link" aria-label="Change the SEC email" onClick={onChangeEmail}>
@@ -119,6 +128,6 @@ export function List({ ai, keyRow, email, onAi, aiBelow, onOtherKey, onChangeEma
           </button>
         )}
       </Row>
-    </div>
+    </ol>
   )
 }

@@ -1,8 +1,8 @@
-// The Watchlist as Liam uses it (pick E, 12 Nov 2026): the sidebar row and ⌘J open it; the tabs
-// switch lists; the strip says what needs a look; a company opens on the right with its chart,
-// numbers, alerts and note; lists are made, renamed, deleted and brought back; companies are
-// added, taken out and put back; 2 to 6 ticked compare on one chart; a Mac notification's click
-// opens its company.
+// The Watchlist as Liam uses it ("Signal, open", 15 Dec 2026): the sidebar row and ⌘J open it; the
+// tabs switch lists; the rows go by move or by report; "Up and down" counts them; a line says what
+// needs a look; a company opens on the right with its chart, numbers, alerts and note; lists are
+// made, renamed, deleted and brought back; companies are added, taken out and put back; 2 to 6
+// ticked compare on one chart; a Mac notification's click opens its company.
 
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, test } from 'vitest'
@@ -10,11 +10,14 @@ import { describe, expect, test } from 'vitest'
 import { renderApp } from '../test/app'
 import { bridge, emit, menu, openWatch } from '../test/bridge'
 import { dragAreas, describe as named } from '../test/dragMap'
+import { WATCH_ROWS } from '../test/watch'
 
 const sidebar = () => within(screen.getByRole('complementary', { name: 'Sidebar' }))
 const tabs = () => within(screen.getByRole('navigation', { name: 'Watchlists' }))
-const listRows = () => [...document.querySelectorAll('.watchv .wrow > button b')].map((b) => b.childNodes[0]?.textContent)
+const listRows = () => [...document.querySelectorAll('.watchv .wrow > button .wco b')].map((b) => b.childNodes[0]?.textContent)
 const detail = () => document.querySelector('.watchv .wdet') as HTMLElement
+// The lists the company on the right says it is in.
+const inLists = () => [...detail().querySelectorAll('.mchip')].map((c) => c.textContent)
 
 async function openWatch_() {
   const app = await renderApp()
@@ -43,7 +46,134 @@ describe('opening it', () => {
     expect(listRows()).toEqual(['AMD', 'MU', 'MU', 'LULU'])
     const strip = within(screen.getByRole('region', { name: 'Needs a look' }))
     expect(strip.getByText(/2 need a look/)).toBeInTheDocument()
-    expect(strip.getAllByRole('button').map((b) => b.textContent)).toEqual(["AMD Up 23.1% in the 4 days since the Nov 7 report, 19.8 points ahead of the S&P 500. It's rated Hold.", 'MU Up 17.6% since the Nov 8 report.'])
+    const said = strip.getAllByRole('button')
+    expect(said.map((b) => b.textContent)).toEqual(['AMD up 23.1% in the 4 days since the Nov 7 report, 19.8 points ahead of the S&P 500', 'MU up 17.6% since the Nov 8 report'])
+    // The line is short; the whole sentence is on hover.
+    expect(said[0]).toHaveAttribute('title', "Up 23.1% in the 4 days since the Nov 7 report, 19.8 points ahead of the S&P 500. It's rated Hold.")
+  })
+
+  test('a list with nothing to look at says so', async () => {
+    const page = (await bridge.getWatchlist()).result!
+    bridge.getWatchlist.mockResolvedValue({ ok: true, result: { ...page, rows: page.rows.map((r) => ({ ...r, unseen: 0, reasons: [] })) } })
+    await openWatch_()
+    expect(screen.getByText('Nothing here needs a look today.')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Needs a look' })).toBeNull()
+  })
+})
+
+// The sample companies with these moves since their reports, all four in Core.
+async function withMoves(moves: Partial<Record<string, number | null>>, dates: Partial<Record<string, string>> = {}) {
+  const page = (await bridge.getWatchlist()).result!
+  const rows = [...page.rows.filter((r) => r.ticker !== 'LULU'), { ...WATCH_ROWS.TSLA, lists: [1] }, { ...WATCH_ROWS.LULU, lists: [1] }].map((r) => ({
+    ...r,
+    since_report: r.ticker in moves ? moves[r.ticker]! : r.since_report,
+    levels: r.levels && dates[r.ticker] ? { ...r.levels, report_date: dates[r.ticker]! } : r.levels
+  }))
+  const lists = page.lists.map((l) => (l.list_id === 1 ? { ...l, ciks: rows.map((r) => r.cik), count: rows.length } : l))
+  bridge.getWatchlist.mockResolvedValue({ ok: true, result: { ...page, lists, rows } })
+}
+const upDown = () => screen.getByRole('region', { name: 'Up and down since the report' })
+const sideRows = (tone: 'up' | 'down') => [...upDown().querySelectorAll(`.wside.${tone} .wudr`)].map((b) => b.textContent)
+
+describe('the order', () => {
+  test('the biggest move first, down to the worst, or the newest report first; the choice is kept', async () => {
+    await withMoves({ AMD: -0.08, MU: 0.02, TSLA: 0.05 }, { AMD: '2026-11-10', MU: '2026-11-12', TSLA: '2026-11-08' })
+    const app = await openWatch_()
+    await app.user.click(tabs().getByRole('button', { name: /Core/ }))
+    const order = within(screen.getByRole('group', { name: 'Order the list' }))
+    expect(order.getByRole('button', { name: 'Biggest move' })).toHaveAttribute('aria-pressed', 'true')
+    // A company with no report has no move and no day, so it comes last either way.
+    expect(listRows()).toEqual(['TSLA', 'MU', 'AMD', 'LULU'])
+    await app.user.click(order.getByRole('button', { name: 'Newest report' }))
+    expect(listRows()).toEqual(['MU', 'AMD', 'TSLA', 'LULU'])
+    app.unmount()
+    await openWatch_()
+    expect(screen.getByRole('button', { name: 'Newest report' })).toHaveAttribute('aria-pressed', 'true')
+    expect(listRows().slice(0, 4)).toEqual(['MU', 'AMD', 'TSLA', 'LULU'])
+  })
+
+  test('the arrow keys follow the order on show, and the CSV and the queue do too', async () => {
+    await withMoves({ AMD: -0.08, MU: 0.02, TSLA: 0.05 })
+    const { user } = await openWatch_()
+    await user.click(tabs().getByRole('button', { name: /Core/ }))
+    await user.click(document.querySelector('.wlist [data-cik="723125"]') as HTMLElement)
+    await user.keyboard('{ArrowDown}')
+    await waitFor(() => expect(detail()).toHaveTextContent('Advanced Micro Devices'))
+    await user.click(screen.getByRole('button', { name: 'Export CSV' }))
+    const csv = bridge.saveCsv.mock.lastCall![1]
+    expect(csv.trim().split('\n').slice(1).map((l) => l.split(',')[0])).toEqual(['TSLA', 'MU', 'AMD', 'LULU'])
+  })
+})
+
+describe('the bars, and up and down', () => {
+  test('a row says the move, then the report’s price to now; its bar grows from the centre', async () => {
+    await withMoves({ AMD: -0.04, MU: 0.02, TSLA: 0.08 })
+    const { user } = await openWatch_()
+    await user.click(tabs().getByRole('button', { name: /Core/ }))
+    const row = document.querySelector('.wlist [data-cik="2488"]') as HTMLElement
+    expect(row.querySelector('.wsince')).toHaveTextContent('−4.0%$449.04 → $552.90')
+    const bar = row.querySelector('.wdv i') as HTMLElement
+    expect(bar).toHaveClass('down')
+    expect(bar.style.right).toBe('50%')
+    expect(bar.style.width).toBe('25%')
+    // Both ends are named, and no smaller than 8%.
+    expect(document.querySelector('.waxis .wends')).toHaveTextContent('−8%Report price+8%')
+    // No report: no bar, and no move.
+    const none = document.querySelector('.wlist [data-cik="1397187"]') as HTMLElement
+    expect(none.querySelector('.wdv i')).toBeNull()
+    expect(none).toHaveTextContent('No report yet')
+    expect(none.querySelector('.wsince')).toHaveTextContent('—$107.45')
+  })
+
+  test('a move that shows as zero has no sign and no colour, and is on neither side', async () => {
+    await withMoves({ AMD: -0.0004, MU: 0.02, TSLA: -0.05 })
+    const { user } = await openWatch_()
+    await user.click(tabs().getByRole('button', { name: /Core/ }))
+    const move = document.querySelector('.wlist [data-cik="2488"] .wsince b') as HTMLElement
+    expect(move.textContent).toBe('0.0%')
+    expect(move).toHaveClass('flat')
+    expect(document.querySelector('.whead .meta')).toHaveTextContent('4 companies · −1.0% average since the report · 1 up, 1 down, 1 flat')
+    expect(sideRows('up').map((t) => t?.slice(0, 2))).toEqual(['MU'])
+    expect(sideRows('down').map((t) => t?.slice(0, 4))).toEqual(['TSLA'])
+    expect(document.querySelector('.watchv')!.textContent).not.toMatch(/[+−]0\.0%/)
+  })
+
+  test('counts, averages and the biggest each way; a row there picks its company', async () => {
+    await withMoves({ AMD: -0.08, MU: 0.02, TSLA: -0.04 })
+    const { user } = await openWatch_()
+    await user.click(tabs().getByRole('button', { name: /Core/ }))
+    expect(upDown().querySelector('.wbal')).toHaveTextContent('1 up · 33%2 down · 67%')
+    expect([...upDown().querySelectorAll('.wstat > b')].map((b) => b.textContent)).toEqual(['+2.0%', '−6.0%', 'MU +2.0%', 'AMD −8.0%'])
+    expect(sideRows('down').map((t) => t?.replace(/[−+].*/, ''))).toEqual(['AMD', 'TSLA'])
+    await user.click(upDown().querySelector('.wside.up .wudr') as HTMLElement)
+    await waitFor(() => expect(detail()).toHaveTextContent('Micron Technology'))
+  })
+
+  test('with every mover up, the other side is a plain none, not a red one', async () => {
+    await withMoves({ AMD: 0.04, MU: 0.02, TSLA: 0.08 })
+    const { user } = await openWatch_()
+    await user.click(tabs().getByRole('button', { name: /Core/ }))
+    const down = within(upDown()).getByText('0 down · 0%')
+    expect(down).toHaveClass('flat')
+    expect([...upDown().querySelectorAll('.wstat.flat > b')].map((b) => b.textContent)).toEqual(['—', '—'])
+    expect(upDown().querySelector('.wside.down')).toHaveTextContent('Down since the report 0None')
+  })
+
+  test('one company with a move is said by its row, with nothing to count or order', async () => {
+    await withMoves({ AMD: 0.04, MU: null, TSLA: null })
+    const { user } = await openWatch_()
+    await user.click(tabs().getByRole('button', { name: /Core/ }))
+    expect(document.querySelector('.wlist [data-cik="2488"] .wsince')).toHaveTextContent('+4.0%')
+    expect(screen.queryByRole('region', { name: 'Up and down since the report' })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Order the list' })).toBeNull()
+  })
+
+  test('with no report in the list there is nothing to count or order', async () => {
+    const { user } = await openWatch_()
+    await user.click(tabs().getByRole('button', { name: /No report yet/ }))
+    expect(screen.queryByRole('region', { name: 'Up and down since the report' })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Order the list' })).toBeNull()
+    expect(document.querySelector('.waxis')).toBeNull()
   })
 })
 
@@ -53,9 +183,22 @@ describe('a company', () => {
     await user.click(screen.getAllByRole('button', { name: /^AMD/ })[0])
     await waitFor(() => expect(detail()).toHaveTextContent('Advanced Micro Devices'))
     expect(detail()).toHaveTextContent('below $297.54 → Sell')
-    expect(detail()).toHaveTextContent('InCore×')
+    expect(inLists()).toEqual(['Core'])
+    expect(within(detail()).getByRole('button', { name: 'Take AMD out of Core' })).toBeInTheDocument()
     await waitFor(() => expect(bridge.markWatchSeen).toHaveBeenCalledWith([2488]))
     expect(await within(detail()).findByText(/more than 10% above/)).toBeInTheDocument()
+  })
+
+  test('whose report was deleted goes by its prediction, and has no report to open', async () => {
+    const page = (await bridge.getWatchlist()).result!
+    const rows = page.rows.map((r) => (r.ticker === 'AMD' ? { ...r, levels: { ...r.levels!, source: 'prediction' as const, report_id: null } } : r))
+    bridge.getWatchlist.mockResolvedValue({ ok: true, result: { ...page, rows } })
+    const { user } = await openWatch_()
+    await user.click(screen.getAllByRole('button', { name: /^AMD/ })[0])
+    await waitFor(() => expect(detail().querySelector('.wsph')).toHaveTextContent(/Nov 7 prediction · /))
+    expect(within(detail()).queryByRole('button', { name: 'Open report' })).toBeNull()
+    expect(within(detail()).queryByRole('button', { name: 'Dig deeper' })).toBeNull()
+    expect(within(detail()).getByRole('button', { name: /Queue an update/ })).toBeInTheDocument()
   })
 
   test('its move since the report shows as a sentence with a small line, once, and not without a move', async () => {
@@ -114,7 +257,7 @@ describe('a company', () => {
 describe('lists', () => {
   test('make one, add a ticker to it, rename it, and the tab follows', async () => {
     const { user } = await openWatch_()
-    await user.click(tabs().getByRole('button', { name: '+ New list' }))
+    await user.click(tabs().getByRole('button', { name: 'New list' }))
     await user.type(screen.getByRole('textbox', { name: 'New list name' }), 'Bets{Enter}')
     await screen.findByRole('heading', { name: 'Bets' })
     await user.type(screen.getByRole('textbox', { name: 'Add a ticker' }), 'tsla{Enter}')
@@ -147,7 +290,7 @@ describe('lists', () => {
 
   test('deleting an empty list says it was empty, not that its companies are elsewhere', async () => {
     const { user } = await openWatch_()
-    await user.click(tabs().getByRole('button', { name: '+ New list' }))
+    await user.click(tabs().getByRole('button', { name: 'New list' }))
     await user.type(screen.getByRole('textbox', { name: 'New list name' }), 'Empty{Enter}')
     await screen.findByRole('heading', { name: 'Empty' })
     await user.click(screen.getByRole('button', { name: 'Delete list' }))
@@ -170,10 +313,10 @@ describe('lists', () => {
   test('Add to a list puts a company in another list too', async () => {
     const { user } = await openWatch_()
     await user.click(screen.getAllByRole('button', { name: /^AMD/ })[0])
-    await user.click(within(detail()).getByRole('button', { name: '+ Add to a list' }))
+    await user.click(within(detail()).getByRole('button', { name: 'Add to a list' }))
     await user.click(within(screen.getByRole('dialog', { name: 'Lists for AMD' })).getByRole('checkbox', { name: /Chips/ }))
     expect(bridge.addToWatchlist).toHaveBeenCalledWith(2, ['AMD'])
-    await waitFor(() => expect(detail()).toHaveTextContent('InCore×Chips×'))
+    await waitFor(() => expect(inLists()).toEqual(['Core', 'Chips']))
   })
 })
 
@@ -182,14 +325,15 @@ describe('queue, compare and alerts', () => {
     const { user } = await openWatch_()
     await user.click(tabs().getByRole('button', { name: /Chips/ }))
     // MU's report is from this week; it can still be queued as an update.
-    expect(screen.getByRole('button', { name: 'Queue 1' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Queue reports' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Queue reports' })).toHaveAttribute('title', expect.stringMatching(/^1 not in the line/))
   })
 
   test('Queue is off only when every company is already in the line', async () => {
     const page = (await bridge.getWatchlist()).result!
     bridge.getWatchlist.mockResolvedValue({ ok: true, result: { ...page, rows: page.rows.map((r) => ({ ...r, queued: 'waiting' as const })) } })
     await openWatch_()
-    expect(screen.getByRole('button', { name: 'Queue' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Queue reports' })).toBeDisabled()
   })
 
   test('with nothing out of date, Queue says why in the confirm area, not a toast', async () => {
@@ -197,7 +341,7 @@ describe('queue, compare and alerts', () => {
     const skipped = [{ query: 'AMD', reason: 'AMD is up to date.', kind: 'up_to_date' as const }]
     bridge.planLine.mockResolvedValue({ ok: true, result: { items: [], skipped, line, next_slots: [{ day: '2026-12-09', count: 1 }] } })
     const { user } = await openWatch_()
-    await user.click(screen.getByRole('button', { name: /^Queue \d+$/ }))
+    await user.click(screen.getByRole('button', { name: 'Queue reports' }))
     expect(await screen.findByText(/are up to date\. The next official slot opens Dec 9\./)).toBeInTheDocument()
     expect(bridge.planLine).toHaveBeenCalledWith(expect.any(Array), { existing: 'update' })
     expect(screen.queryByRole('button', { name: 'Add to the line' })).toBeNull()
@@ -212,7 +356,7 @@ describe('queue, compare and alerts', () => {
     const line = (await bridge.getLine()).result!
     bridge.planLine.mockResolvedValue({ ok: true, result: { items: [{ ticker: 'AMD', name: 'Advanced Micro Devices', official: true, kind: 'update', calls: 8 }], skipped: [], line } })
     const { user } = await openWatch_()
-    await user.click(screen.getByRole('button', { name: /^Queue \d+$/ }))
+    await user.click(screen.getByRole('button', { name: 'Queue reports' }))
     expect(await screen.findByText(/^1 update\./)).toBeInTheDocument()
     expect(bridge.planLine).toHaveBeenCalledWith(['AMD', 'MU'], { existing: 'update' })
     expect(bridge.addToLine).not.toHaveBeenCalled()
@@ -288,7 +432,7 @@ describe('the rest of the page', () => {
   test('Stop watching takes a company out of every list, and Undo puts it back', async () => {
     const { user } = await openWatch_()
     await user.click(screen.getAllByRole('button', { name: /^MU/ })[0])
-    await user.click(within(detail()).getByRole('button', { name: '+ Add to a list' }))
+    await user.click(within(detail()).getByRole('button', { name: 'Add to a list' }))
     await user.click(screen.getByRole('button', { name: 'Stop watching MU' }))
     await waitFor(() => expect(listRows()).toEqual(['AMD', 'LULU']))
     expect(bridge.removeFromWatchlist).toHaveBeenCalledWith(1, [723125])
@@ -300,7 +444,7 @@ describe('the rest of the page', () => {
   test('New list with a company makes the list with it in', async () => {
     const { user } = await openWatch_()
     await user.click(screen.getAllByRole('button', { name: /^AMD/ })[0])
-    await user.click(within(detail()).getByRole('button', { name: '+ Add to a list' }))
+    await user.click(within(detail()).getByRole('button', { name: 'Add to a list' }))
     await user.click(screen.getByRole('button', { name: 'New list with AMD' }))
     await user.type(screen.getByRole('textbox', { name: 'New list name' }), 'Turnarounds{Enter}')
     await waitFor(() => expect(tabs().getByRole('button', { name: /Turnarounds/ })).toBeInTheDocument())
@@ -309,7 +453,11 @@ describe('the rest of the page', () => {
 
   test('a group folds, and the arrow keys move through the list', async () => {
     const { user } = await openWatch_()
-    await user.click(screen.getByRole('button', { name: /▾ Chips/ }))
+    const group = document.querySelectorAll('.wlist .gh')[1] as HTMLElement
+    expect(group).toHaveTextContent('Chips 2')
+    expect(group).toHaveAttribute('aria-expanded', 'true')
+    await user.click(group)
+    expect(group).toHaveAttribute('aria-expanded', 'false')
     expect(listRows()).toEqual(['AMD', 'MU'])
     await user.click(document.querySelector('.wlist [data-cik="2488"]') as HTMLElement)
     await user.keyboard('{ArrowDown}')
@@ -352,7 +500,8 @@ describe('the rest of the page', () => {
     await user.click(within(screen.getByRole('region', { name: 'Needs a look' })).getByRole('button', { name: /^MU/ }))
     await waitFor(() => expect(detail()).toHaveTextContent('Micron Technology'))
     await user.click(within(detail()).getByRole('button', { name: 'Queue an update' }))
-    expect(await screen.findByText(/^1 update\. About 8 AI calls/)).toBeInTheDocument()
+    // The question comes where it was asked, in the company's panel.
+    expect(await within(detail()).findByText(/^1 update\. About 8 AI calls/)).toBeInTheDocument()
     expect(bridge.planLine).toHaveBeenCalledWith(['MU'], { existing: 'update' })
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByText(/^1 update\./)).toBeNull()
@@ -459,7 +608,7 @@ describe('Write takes', () => {
     bridge.getWatchlist.mockResolvedValue({ ok: true, result: { ...page, rows: page.rows.map((r) => (r.ticker === 'AMD' ? { ...r, take_at: day } : r.ticker === 'MU' ? { ...r, take_queued: 'waiting' as const } : r)) } })
     await openWatch_()
     const rowOf = (t: string) => [...document.querySelectorAll('.watchv .wrow > button')].find((b) => b.querySelector('b')?.childNodes[0]?.textContent === t) as HTMLElement
-    expect(within(rowOf('AMD')).getByText(/^Nov 17/)).toHaveClass('wtake')
-    expect(within(rowOf('MU')).getByText('Next')).toHaveClass('wtake')
+    expect(within(rowOf('AMD')).getByText(/^Take Nov 17/)).toHaveClass('wtake')
+    expect(within(rowOf('MU')).getByText('Take waiting')).toHaveClass('wtake')
   })
 })

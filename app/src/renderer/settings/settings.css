@@ -1,24 +1,26 @@
-/* Settings (pages/Settings.tsx) in the "Outline" look, round 2 of the settings mockups: a list of
-   six topics with the app sidebar's own line icons and no boxes, one short page per topic, Mac
-   pop-up menus and pill buttons. The shared pills, notices and spinner are styles.css's
-   (.panels, on each page); the paste-and-check card is setup's KeyCard, styled under .keyform.
-   Motion: under Animations Full, each page settles in part by part (A. Settle), the picked
-   topic's icon draws itself, and the storage bar grows; under Subtle a page just fades in
+/* Settings (pages/Settings.tsx) in the floating design: a 220 px list of topics on the page's own
+   surface, and one card up to 760 px wide for the topic picked, its settings as rows with a thin
+   line between them and the controls at the right. The shared pills, notices and spinner are
+   styles.css's (.panels, on each card); the paste-and-check card is setup's KeyCard, styled under
+   .keyform.
+   Motion: under Animations Full, each card settles in part by part (A. Settle), the picked
+   topic's icon draws itself, and the storage bar grows; under Subtle a card just fades in
    (motion.ts). Under Reduce motion or Off nothing moves (styles.css). Everything is
    scoped under .setv. */
 
-/* The page fills the frame: the topic list stays put and the page beside it scrolls. */
-.pagebody[data-page="settings"] { padding: 0; overflow: hidden; scrollbar-gutter: auto; }
+/* The page fills the frame: the topic list stays put and the card beside it scrolls. */
+.pagebody[data-page="settings"] { padding: 0; overflow: hidden; scrollbar-gutter: auto; container: setv / inline-size; }
 .enter > .setv { animation: none; }
 .setv { position: absolute; inset: 0; display: flex; }
 
-/* ---------- the topic list: flat, like the app sidebar ---------- */
-.setv .topics { width: 212px; flex: none; overflow-y: auto; scrollbar-gutter: stable; padding: 18px 10px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
-.setv .topic { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border-radius: var(--r-md); color: var(--text2); font-size: var(--fs-md); white-space: nowrap; cursor: pointer; transition: background var(--dur-1), color var(--dur-1); }
-.setv .topic:hover { background: rgb(var(--ink) / .045); color: var(--text); }
-.setv .topic.on { background: rgb(var(--ink) / .085); color: var(--text); }
-.setv .topic:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.setv .topic svg { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--icon); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: stroke var(--dur-2); }
+/* ---------- the topic list ---------- */
+.setv .topics { box-sizing: border-box; width: 236px; flex: none; overflow-y: auto; padding: 16px 0 16px 16px; display: flex; flex-direction: column; gap: 1px; }
+.setv .topic { all: unset; box-sizing: border-box; flex: none; display: flex; align-items: center; gap: 10px; width: 100%; height: 30px; padding: 0 10px; border-radius: var(--r-sm); color: var(--text); font-size: var(--fs-md); white-space: nowrap; cursor: pointer; transition: background var(--dur-1), color var(--dur-1); }
+.setv .topic:hover { background: rgb(var(--ink) / .06); }
+.setv .topic.on { background: rgb(var(--accent-rgb) / .10); color: var(--accent-fg); font-weight: calc(600 + var(--wt)); }
+:root[data-shade="dark"] .setv .topic.on { background: rgb(var(--accent-rgb) / .14); }
+.setv .topic:focus-visible { outline: var(--focus); outline-offset: -2px; }
+.setv .topic svg { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: stroke var(--dur-2); }
 .setv .topic.on svg { stroke: var(--accent); }
 /* Every part of the icons has pathLength 1, so a dash of 1 is the whole line: it draws in. */
 .setv .topic.on svg * { stroke-dasharray: 1; animation: set-draw .8s var(--ease-move) both; }
@@ -27,9 +29,9 @@
 .setv .topic .need.bad { background: var(--down); }
 .setv .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* ---------- a topic's page: it settles in part by part, 70 ms apart ---------- */
-.setv .tpage { flex: 1; min-width: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 28px 40px 48px; }
-.setv .tpin.panels { display: block; max-width: 640px; }
+/* ---------- a topic's card: its parts settle in 70 ms apart ---------- */
+.setv .tpage { flex: 1; min-width: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 16px 8px 48px 14px; }
+.setv .tpin.panels { display: block; box-sizing: border-box; max-width: 760px; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: inset 0 1px 0 var(--sheen), var(--shadow-0); }
 .setv .tpin > * { animation: settle-in var(--dur-4) var(--ease-out) backwards; animation-delay: 60ms; }
 .setv .tpin > :nth-child(2) { animation-delay: 130ms; }
 .setv .tpin > :nth-child(3) { animation-delay: 200ms; }
@@ -40,54 +42,68 @@
 :root:not([data-motion="full"]) .setv .tpage { animation: fade var(--dur-2) var(--ease-out) both; }
 :root:not([data-motion="full"]) .setv .tpin > *, :root:not([data-motion="full"]) .setv .topic.on svg *, :root:not([data-motion="full"]) .setv .stor i { animation: none; }
 :root:not([data-motion="full"]) .setv .keyform .card.mv { animation: fade var(--dur-2) var(--ease-out) both; }
-.setv .sh2 { margin: 0; font: var(--fs-xl)/1.3 var(--ui); font-weight: calc(600 + var(--wt)); }
-.setv .slead { margin: 3px 0 0; color: var(--muted); font-size: var(--fs-md); }
+.setv .sh2 { margin: 0 0 8px; font: var(--fs-xl)/1.3 var(--ui); font-weight: calc(600 + var(--wt)); }
+.setv .slead { margin: -4px 0 12px; max-width: 70ch; color: var(--muted); font-size: var(--fs-md); }
 
 /* What needs you, on General: amber, or red when new reports can't be written or rated. */
-.setv .snote { margin-top: 18px; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: var(--r); background: rgb(var(--hold-rgb) / .06); border: 1px solid rgb(var(--hold-rgb) / .28); }
+.setv .snote { margin: 0 0 8px; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: var(--r-md); background: rgb(var(--hold-rgb) / .08); border: 1px solid rgb(var(--hold-rgb) / .28); }
 .setv .snote.bad { background: rgb(var(--down-rgb) / .07); border-color: rgb(var(--down-rgb) / .32); }
-.setv .snote + .snote { margin-top: 8px; }
+.setv .snote:has(+ .sgrp) { margin-bottom: 14px; }
 
-/* ---------- groups of rows: a label with one line of help, a value, an action ---------- */
-.setv .sgrp { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); box-shadow: inset 0 1px 0 rgb(var(--ink) / .05); }
-.setv .sline { display: flex; align-items: center; gap: 14px; min-height: 58px; padding: 11px 16px; border-top: 1px solid var(--line); }
-.setv .sgrp > .sline:first-child, .setv .keyrow > .sline { border-top: 0; }
-.setv .sline.col { flex-direction: column; align-items: stretch; gap: 8px; padding-top: 14px; padding-bottom: 14px; }
+/* ---------- rows: a name with one line of help at the left, a value and an action at the right ---------- */
+.setv .sline { display: flex; align-items: center; gap: 8px; padding: 14px 0; border-top: 1px solid var(--line); }
+.setv .sline.col { flex-direction: column; align-items: stretch; }
 /* What a tool row's button set going (the paste command's steps), right under the row. */
-.setv .sline.col.sub { border-top: 0; padding-top: 0; min-height: 0; }
-.setv .slab { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.setv .slab b { font-weight: calc(500 + var(--wt)); font-size: var(--fs-md); }
+.setv .sline.col.sub { border-top: 0; padding-top: 0; }
+.setv .slab { min-width: 0; margin-right: auto; padding-right: 12px; display: flex; flex-direction: column; gap: 1px; }
+.setv .sline > .slab { max-width: 56ch; }
+.setv .sline.col > .slab { max-width: none; padding-right: 0; }
+.setv .slab b { font-weight: calc(600 + var(--wt)); font-size: var(--fs-md); }
 .setv .slab .help { font-size: var(--fs-sm); color: var(--muted); }
 .setv .slab .help.hold, .setv .sline .help.hold { color: var(--hold); }
 .setv .slab .st.hold { color: var(--hold); }
 .setv .sline > .help { font-size: var(--fs-sm); color: var(--muted); }
-.setv .sval { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); color: var(--soft); }
-.setv .sval em { font-style: normal; color: var(--muted); }
-.setv .sline input.sin { width: 260px; padding: 5px 10px; border-radius: var(--r-md); border: 1px solid var(--chipline); background: var(--field-bg); color: var(--text); font: var(--fs-md) var(--ui); font-weight: calc(400 + var(--wt)); outline: none; }
-.setv .sline input.sin:focus { box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / .12); }
-.setv .sgrp > .sfine { margin: 0; padding: 0 16px 10px; }
+.setv .sval { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); color: var(--muted); }
+.setv .sval.mono { font-family: var(--mono); font-size: var(--fs-sm); }
+.setv .sval em { font-style: normal; }
+.setv .sline input.sin { box-sizing: border-box; width: 260px; height: 28px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--line2); background: var(--field-bg); color: var(--text); font: var(--fs-md) var(--ui); font-weight: calc(400 + var(--wt)); outline: none; }
+.setv .sline input.sin:focus { border-color: var(--chipline); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / .12); }
+.setv .sgrp > .sfine { margin: 0; padding: 0 0 12px; }
+/* How something stands: plain green words when all is well, a coloured tag when it isn't. */
 .setv .sline > .pill { flex: none; }
+.setv .pill.ok { display: inline-flex; align-items: center; gap: 4px; padding: 0 4px 0 0; border: 0; background: none; font-size: var(--fs-md); }
+.setv .pill.ok svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 
-/* Mac pop-up menus: the shared .popw / .pop (styles.css), at Settings' width. */
-.setv .pop { min-width: 150px; }
+/* Mac pop-up menus: the shared .popw / .pop (styles.css), as wide as their words. */
+.setv .pop { min-width: 0; min-height: 28px; }
 
-/* ---------- pill buttons ---------- */
-.setv .pb { all: unset; box-sizing: border-box; flex: none; padding: 4px 13px; border-radius: var(--r-pill); border: 1px solid rgb(var(--ink) / .14); color: var(--text3); font-size: var(--fs-sm); white-space: nowrap; cursor: pointer; transition: background var(--dur-1), border-color var(--dur-1); }
-.setv .pb:hover { background: rgb(var(--ink) / .07); border-color: rgb(var(--ink) / .22); }
-.setv .pb.go { border-color: rgb(var(--accent-rgb) / .4); color: var(--accent-fg); }
-.setv .pb.go:hover { background: rgb(var(--accent-rgb) / .08); }
-.setv .pb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The On/Off switch (settings/General.tsx): the checkbox lies over the drawn switch. */
+.setv .tgl { position: relative; flex: none; display: inline-block; width: 34px; height: 20px; }
+.setv .tgl input { appearance: none; -webkit-appearance: none; position: absolute; inset: 0; z-index: 1; margin: 0; cursor: pointer; border-radius: var(--r-pill); outline: none; }
+.setv .tgl i { position: absolute; inset: 0; border-radius: var(--r-pill); background: rgb(var(--ink) / .24); transition: background var(--dur-2); }
+.setv .tgl i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--knob); box-shadow: 0 1px 2px rgb(var(--shade) / calc(.4 * var(--shade-k))); transition: transform var(--dur-2) var(--settle); }
+.setv .tgl input:checked + i { background: var(--accent); }
+.setv .tgl input:checked + i::after { transform: translateX(14px); }
+.setv .tgl input:focus-visible + i { outline: var(--focus); outline-offset: 2px; }
+.setv .tgl input:disabled { cursor: default; }
+.setv .tgl input:disabled + i { opacity: .45; }
+
+/* ---------- a row's buttons: words alone until the pointer is on them; the accent one is filled ---------- */
+.setv .pb { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border-radius: var(--r-sm); color: var(--text); font-size: var(--fs-sm); font-weight: calc(500 + var(--wt)); white-space: nowrap; cursor: pointer; transition: background var(--dur-1), color var(--dur-1); }
+.setv .pb:hover { background: rgb(var(--ink) / .06); }
+.setv .pb:active { background: rgb(var(--ink) / .10); }
+.setv .pb.go { background: rgb(var(--accent-rgb) / .10); color: var(--accent-fg); }
+.setv .pb.go:hover { background: rgb(var(--accent-rgb) / .18); }
+.setv .pb:focus-visible { outline: var(--focus); outline-offset: 1px; }
 .setv .pb:disabled, .setv .pb:disabled:hover { opacity: .45; cursor: default; background: none; }
-/* The shared accent buttons on Settings' pages (the key card's Check, Sign in again) are pills too,
-   like .pb.go, so a page never mixes round and square buttons. */
-.setv .btn2 { padding: 4px 13px; border-radius: var(--r-pill); border-color: rgb(var(--accent-rgb) / .4); background: none; font-size: var(--fs-sm); font-weight: calc(400 + var(--wt)); }
-.setv .btn2:hover { background: rgb(var(--accent-rgb) / .08); }
-.setv .btn2:active { transform: none; }
-.setv .acts { display: flex; gap: 8px; flex: none; }
-.setv .lkw { margin-top: 12px; }
+/* The shared accent buttons on Settings' cards (the key card's Check, Sign in again) are these
+   rows' size. */
+.setv .btn2 { min-height: 28px; padding: 0 12px; font-size: var(--fs-sm); }
+.setv .acts { display: flex; gap: 4px; flex: none; }
+.setv .lkw { padding: 12px 0; border-top: 1px solid var(--line); }
 .setv .lk { all: unset; cursor: pointer; color: var(--accent-fg); font-size: var(--fs-sm); border-radius: var(--r-sm); }
 .setv .lk:hover { text-decoration: underline; }
-.setv .lk:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.setv .lk:focus-visible { outline: var(--focus); outline-offset: 2px; }
 
 /* ---------- AI tools: the details behind Show details ---------- */
 .setv .sdl { display: grid; grid-template-columns: 130px minmax(0, 1fr); column-gap: 12px; row-gap: 3px; width: 100%; margin: 0; font-size: var(--fs-sm); }
@@ -97,19 +113,17 @@
 .setv .sdl dd.bad { color: var(--bad-text); }
 
 /* ---------- Data keys ---------- */
-.setv .keyrow { border-top: 1px solid var(--line); }
-.setv .keyrow:first-child { border-top: 0; }
-.setv .keyform { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 0 16px 14px; }
+.setv .keyform { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 0 0 14px; }
 .setv .link { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; color: var(--accent-fg); font-size: var(--fs-sm); border-radius: var(--r-sm); }
 .setv .link:hover { text-decoration: underline; }
-.setv .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.setv .link:focus-visible { outline: var(--focus); outline-offset: 2px; }
 .setv .link svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 2; }
-/* Setup's paste-and-check card, flatter inside the group. It settles in at once when it opens. */
-.setv .keyform .card { width: 100%; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--r-lg); background: rgb(var(--ink) / .025); border: 1px solid var(--line); transition: border-color var(--dur-3); }
+/* Setup's paste-and-check card, flatter inside the page's own. It settles in at once when it opens. */
+.setv .keyform .card { width: 100%; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--r-md); background: rgb(var(--ink) / .025); border: 1px solid var(--line); transition: border-color var(--dur-3); }
 .setv .keyform .card.mv { animation: settle-in var(--dur-3) var(--ease-out) backwards; animation-delay: 0s; }
 .setv .keyform .card.done { border-color: rgb(var(--up-rgb) / .28); }
 .setv .keyform .card .field { display: flex; gap: 8px; width: 100%; }
-.setv .keyform .card .field input { flex: 1; min-width: 0; padding: 5px 12px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--field-bg); color: var(--text); font: var(--fs-md) var(--mono); font-weight: calc(400 + var(--wt)); outline: none; transition: border-color var(--dur-2), box-shadow var(--dur-2); }
+.setv .keyform .card .field input { flex: 1; min-width: 0; padding: 4px 10px; border-radius: var(--r-sm); border: 1px solid var(--line2); background: var(--field-bg); color: var(--text); font: var(--fs-md) var(--mono); font-weight: calc(400 + var(--wt)); outline: none; transition: border-color var(--dur-2), box-shadow var(--dur-2); }
 .setv .keyform .card .field input:focus { border-color: var(--chipline); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / .12); }
 .setv .keyform .card .field input::placeholder { color: var(--edge); font-family: var(--ui); }
 .setv .keyform .card .st { min-height: 18px; }
@@ -118,11 +132,46 @@
 
 /* ---------- storage: the bar grows as the page settles ---------- */
 .setv .sbarhead { display: flex; justify-content: space-between; gap: 12px; }
-.setv .sbarhead b { font-weight: calc(500 + var(--wt)); font-size: var(--fs-md); }
+.setv .sbarhead b { font-weight: calc(600 + var(--wt)); font-size: var(--fs-md); }
 .setv .stor { position: relative; height: 8px; border-radius: var(--r-xs); background: var(--track); overflow: hidden; }
 .setv .stor i { position: absolute; inset: 0 auto 0 0; min-width: 3px; border-radius: var(--r-xs); background: var(--accent); transition: width var(--dur-4) var(--ease-move); animation: set-grow .9s var(--ease-move) .35s backwards; }
 .setv .stor.hold i { background: var(--hold); }
 @keyframes set-grow { from { width: 0; } }
 
-/* About and help (settings/About.tsx): the numbered terms and uninstall steps. */
-.setv .about-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; line-height: 1.45; }
+/* ---------- Privacy: who gets what ---------- */
+.setv .leaves { list-style: none; margin: 0; padding: 0; }
+.setv .leaves li { display: grid; grid-template-columns: 13em minmax(0, 1fr) 9em; align-items: baseline; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.setv .leaves b { font-weight: calc(600 + var(--wt)); }
+.setv .leaves small { font-size: var(--fs-sm); color: var(--muted); text-align: right; }
+
+/* ---------- About and help (settings/About.tsx) ---------- */
+/* The numbered terms and uninstall steps. */
+.setv .about-list { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 6px; line-height: 1.45; max-width: 78ch; font-size: var(--fs-sm); color: var(--muted); }
+/* Every shortcut, in groups side by side. The menu item that asks for them lands here. */
+.setv .skeys { padding: 14px 0; border-top: 1px solid var(--line); scroll-margin-top: 16px; outline: none; }
+.setv .skeys:focus-visible { outline: var(--focus); outline-offset: 6px; border-radius: var(--r-xs); }
+.setv .skeys h3 { margin: 0 0 10px; font: var(--fs-md) var(--ui); font-weight: calc(600 + var(--wt)); }
+.setv .skgrid { columns: 2; column-gap: 32px; }
+.setv .skgrid > div { break-inside: avoid; padding-bottom: 14px; }
+.setv .skeys h4 { margin: 0 0 2px; font: var(--fs-sm) var(--ui); font-weight: calc(500 + var(--wt)); color: var(--muted); }
+.setv .skeys dl { margin: 0; }
+.setv .skeys dl > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.setv .skeys dl > div + div { border-top: 1px solid var(--line); }
+.setv .skeys dd { margin: 0; display: flex; gap: 4px; flex: none; }
+.setv .skeys kbd { min-width: 20px; box-sizing: border-box; padding: 1px 6px; border: 1px solid var(--line); border-radius: var(--r-xs); background: rgb(var(--ink) / .03); color: var(--muted); font: var(--fs-xs)/16px var(--ui); font-weight: calc(500 + var(--wt)); text-align: center; white-space: nowrap; }
+
+/* ---------- a narrow page: the topics go across the top, and a row's controls go under it ---------- */
+@container setv (max-width: 640px) {
+  .setv { flex-direction: column; }
+  .setv .topics { width: 100%; flex-direction: row; overflow: auto hidden; padding: 12px 16px 0; scrollbar-width: none; }
+  .setv .topic { width: auto; }
+  .setv .topic .need { margin-left: 0; }
+  .setv .tpage { padding: 12px 8px 48px 16px; }
+}
+@container (max-width: 460px) {
+  .setv .sline:not(.col) { flex-wrap: wrap; }
+  .setv .sline:not(.col) > .slab { flex-basis: 100%; padding-right: 0; }
+  .setv .leaves li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .setv .leaves small { text-align: left; }
+  .setv .skgrid { columns: 1; }
+}

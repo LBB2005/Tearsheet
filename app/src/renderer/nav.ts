@@ -85,29 +85,35 @@ export interface StatusInput {
   grading?: boolean
   // Massive refused the stored key, so new reports can't be rated.
   keyRefused?: boolean
+  // The line is paused, in a few words ("Paused until 8:30 PM"); no report is being written.
+  paused?: string | null
 }
 
 export interface StatusLine {
-  tone: 'ok' | 'run' | 'stop'
+  tone: 'run' | 'hold' | 'stop'
   text: string
-  // 0–1, for the thin progress bar under the line.
-  progress?: number
+  // A quieter second line, like "about 3 min left".
+  sub?: string
+  // It is about the report line: a click goes to the New report page.
+  home?: boolean
 }
 
-// The sidebar's status line. A sign-out comes first, then a failed safety check, then a Massive
+// The sidebar's status line, or null: with nothing going on and nothing wrong there is nothing to
+// say, and the line isn't there. A sign-out comes first, then a failed safety check, then a Massive
 // key that stopped working, all in red, because new reports can't be written or rated until
-// they're fixed; then a run, the safety check and grading, then "ready".
-export function statusLine(input: StatusInput): StatusLine {
+// they're fixed; then a run, the safety check and grading; then a paused line.
+export function statusLine(input: StatusInput): StatusLine | null {
   if (input.signedOut) return { tone: 'stop', text: `${input.tools} signed out` }
   if (input.safetyFailed) return { tone: 'stop', text: 'Safety check didn’t pass' }
   if (input.keyRefused) return { tone: 'stop', text: 'Massive key not accepted' }
-  if (input.run) return { tone: 'run', text: `Writing ${input.run.ticker}, ${input.run.left}`, progress: input.run.progress }
+  if (input.run) return { tone: 'run', text: `Writing ${input.run.ticker} · ${Math.floor(input.run.progress * 100)}%`, sub: input.run.left, home: true }
   if (input.safety) {
     const { n, total: calls } = input.safety
-    return { tone: 'run', text: `Safety check, ${n} of ${calls}`, progress: calls > 0 ? Math.min(1, n / calls) : 0 }
+    return { tone: 'run', text: `Safety check, ${n} of ${calls}` }
   }
   if (input.grading) return { tone: 'run', text: 'Grading past predictions' }
-  return { tone: 'ok', text: `${input.tools} ready` }
+  if (input.paused) return { tone: 'hold', text: input.paused, home: true }
+  return null
 }
 
 // Whether the tool's safety check has failed: this session's check if one ran for this tool,

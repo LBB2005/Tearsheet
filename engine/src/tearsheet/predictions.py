@@ -169,7 +169,8 @@ def as_dict(p: Prediction) -> dict:
 
 def summary_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     """What the log page shows beside a prediction: the company, the run's numbers, its report,
-    and today's price in the prediction's shares. Reads only."""
+    and the report's price and today's, both in the prediction's shares. Reads only."""
+    from tearsheet.companies import report_close
     from tearsheet.data.prices import PriceStore, split_factor_after
 
     company = conn.execute(
@@ -182,12 +183,20 @@ def summary_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     store = PriceStore(conn)
     share_class = row["share_class"] or ""
     latest = store.latest_close(row["cik"], share_class)
+    made = datetime.fromisoformat(row["run_at"]).date()
+    splits = store.splits(row["cik"], share_class)
     price = price_date = None
     if latest is not None:
-        made = datetime.fromisoformat(row["run_at"]).date()
         # New shares per old share since the prediction: multiply to get back to its shares.
-        factor = split_factor_after(store.splits(row["cik"], share_class), made, up_to=latest[0])
+        factor = split_factor_after(splits, made, up_to=latest[0])
         price, price_date = round(latest[1] * factor, 6), latest[0].isoformat()
+    # report_close reads a company's main shares, so a prediction on another class has none.
+    then = report_close(store, row["cik"], row["run_at"]) if not share_class else None
+    report_price = report_price_date = None
+    if then is not None:
+        # That close is from before the run: a split between the two is already in its shares.
+        factor = split_factor_after(splits, then[0], up_to=made)
+        report_price, report_price_date = round(then[1] / factor, 6), then[0].isoformat()
     return {
         "name": company[0] if company else None,
         "sector": company[1] if company else None,
@@ -198,6 +207,8 @@ def summary_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         "report_id": report[0] if report else None,
         "price": price,
         "price_date": price_date,
+        "report_price": report_price,
+        "report_price_date": report_price_date,
     }
 
 

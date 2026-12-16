@@ -37,28 +37,28 @@ const button = (name: string | RegExp) => screen.getByRole('button', { name })
 const slider = (name: string) => screen.getByRole('slider', { name })
 
 describe('the looks', () => {
-  test('six looks, More looks, then Import a theme; one goes on at once and is named', async () => {
+  test('seven looks, More looks, then Import a theme; one goes on at once and is named', async () => {
     const { user } = await openAppearance()
-    expect(looks().getAllByRole('button').map((b) => b.querySelector('.nm')?.firstChild?.textContent)).toEqual(['Tearsheet', 'Graphite', 'Evergreen', 'Amber', 'Dusk', 'High contrast', 'More looks', 'Import a theme…'])
-    expect(card('Tearsheet')).toHaveAttribute('aria-pressed', 'true')
+    expect(looks().getAllByRole('button').map((b) => b.querySelector('.nm')?.firstChild?.textContent)).toEqual(['Floating', 'Tearsheet', 'Graphite', 'Evergreen', 'Amber', 'Dusk', 'High contrast', 'More looks', 'Import a theme…'])
+    expect(card('Floating')).toHaveAttribute('aria-pressed', 'true')
     await user.click(card('Graphite'))
     expect(card('Graphite')).toHaveAttribute('aria-pressed', 'true')
     expect(token('--bg')).toBe('#0F1012')
     // A look as it comes needs no name under the cards; a changed one does.
-    expect(document.querySelector('.lookline')).toHaveTextContent(/^$/)
+    expect(document.querySelector('.lookline')).toHaveTextContent(/^LookPick one, then make it yours below\.$/)
     expect(JSON.parse(localStorage.getItem('appearance.look')!)['based-on']).toBe('graphite')
   })
 
-  test('Dark, Light or Match the Mac', async () => {
+  test('Auto, Light or Dark', async () => {
     const { user } = await openAppearance()
     const mode = within(screen.getByRole('group', { name: 'Light or dark' }))
     await user.click(mode.getByRole('button', { name: 'Light' }))
     expect(html().dataset.shade).toBe('light')
-    expect(token('--text')).toBe('#0E1726')
-    expect(bridge.setLook).toHaveBeenLastCalledWith({ zoom: 1, background: '#F0F3F9' })
-    await user.click(mode.getByRole('button', { name: 'Match the Mac' }))
+    expect(token('--text')).toBe('#0E1720')
+    expect(bridge.setLook).toHaveBeenLastCalledWith({ zoom: 1, background: '#F4F9FD' })
+    await user.click(mode.getByRole('button', { name: 'Auto' }))
     expect(html().dataset.shade).toBe('dark')
-    expect(mode.getByRole('button', { name: 'Match the Mac' })).toHaveAttribute('aria-pressed', 'true')
+    expect(mode.getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   test('opens even when the engine can’t give the other settings', async () => {
@@ -92,14 +92,14 @@ describe('More looks', () => {
     await user.click(within(screen.getByRole('group', { name: 'Light or dark' })).getByRole('button', { name: 'Light' }))
     expect(token('--base')).toBe('#F3F7F3')
     await user.click(button('‹ Appearance'))
-    // The card now shows the look in use; the six aren't picked.
+    // The card now shows the look in use; the first ones aren't picked.
     expect(card('More looks')).toHaveTextContent('Terminal')
     expect(card('More looks')).toHaveTextContent('From More looks')
     expect(card('Tearsheet')).toHaveAttribute('aria-pressed', 'false')
     expect(JSON.parse(localStorage.getItem('appearance.look')!)['based-on']).toBe('terminal')
   })
 
-  test('back to one of the six brings today’s font, corners and glow back', async () => {
+  test('back to one of the first looks brings today’s font, corners and glow back', async () => {
     const { user } = await openAppearance()
     await user.click(card('More looks'))
     await user.click(more().getByRole('button', { name: /^Signal/ }))
@@ -118,17 +118,17 @@ describe('the common choices', () => {
     expect(token('--glow')).toBe('.7')
     expect(screen.getByText('70%')).toBeInTheDocument()
     fireEvent.change(slider('Text size'), { target: { value: '120' } })
-    expect(bridge.setLook).toHaveBeenLastCalledWith({ zoom: 1.2, background: '#0A0F1C' })
+    expect(bridge.setLook).toHaveBeenLastCalledWith({ zoom: 1.2, background: '#0B1015' })
   })
 
   test('Sidebar contrast lifts the sidebar in dark mode, Raised at 50% to begin with', async () => {
     const { user } = await openAppearance()
     expect(slider('Sidebar contrast')).toHaveValue('50')
-    expect(token('--side')).toBe('#1B1E25')
+    expect(token('--side')).toBe('#0F1317')
     fireEvent.change(slider('Sidebar contrast'), { target: { value: '0' } })
-    expect(token('--side')).toBe('#0A0D14')
+    expect(token('--side')).toBe('#070B0F')
     fireEvent.change(slider('Sidebar contrast'), { target: { value: '100' } })
-    expect(token('--side')).toBe('#2C2F36')
+    expect(token('--side')).toBe('#171B1F')
     expect(JSON.parse(localStorage.getItem('appearance.look')!)['sidebar-contrast']).toBe(100)
     // A sidebar colour picked by hand is drawn as picked, and the slider says why it's off.
     await user.click(button('Customize…'))
@@ -141,6 +141,7 @@ describe('the common choices', () => {
 
   test('a swatch the same as the look’s own accent isn’t shown twice', async () => {
     const { user } = await openAppearance()
+    await user.click(card('Tearsheet'))
     expect(screen.queryByRole('button', { name: 'Teal' })).toBeNull()
     expect(button('The look’s own')).toHaveAttribute('aria-pressed', 'true')
     await user.click(card('Graphite'))
@@ -152,7 +153,7 @@ describe('the common choices', () => {
     await user.click(button('Pink'))
     expect(token('--accent')).toBe('#FF9EC7')
     expect(button('Pink')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByText('Custom, based on Tearsheet')).toBeInTheDocument()
+    expect(screen.getByText('Custom, based on Floating')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Any accent colour'), { target: { value: '#ff5500' } })
     expect(token('--accent')).toBe('#FF5500')
     expect(button('Pink')).toHaveAttribute('aria-pressed', 'false')
@@ -231,7 +232,7 @@ describe('Customize', () => {
     expect(token('--muted')).toBe('#20242C')
     expect(screen.getByText('Hard to read.').parentElement).toHaveTextContent(/Hard to read\. Secondary text is 1\.\d:1 against its background\. Aim for 4\.5:1 or more\./)
     await user.click(button('Use the look’s own'))
-    expect(token('--muted')).toBe('#92A4B6')
+    expect(token('--muted')).toBe('#A1A9B0')
     expect(screen.queryByText('Hard to read.')).toBeNull()
   })
 
@@ -241,9 +242,9 @@ describe('Customize', () => {
     const hex = screen.getByRole('textbox', { name: 'Background as a hex code' })
     await user.clear(hex)
     await user.type(hex, 'red')
-    expect(token('--base')).toBe('#070B14')
+    expect(token('--base')).toBe('#0A0F13')
     await user.tab()
-    expect(hex).toHaveValue('#070B14')
+    expect(hex).toHaveValue('#0A0F13')
   })
 
   test('the pickers set the background, sidebar, glows and lines', async () => {
@@ -254,7 +255,7 @@ describe('Customize', () => {
     expect(token('--base')).toBe('#101010')
     expect(token('--g1')).toBe('255 0 0')
     await user.click(within(screen.getByRole('group', { name: 'Lines' })).getByRole('button', { name: 'Strong' }))
-    expect(token('--line-a')).toBe('.2')
+    expect(token('--line-a')).toBe('.3')
   })
 
   test('Text: font, boldness and size', async () => {
@@ -266,7 +267,7 @@ describe('Customize', () => {
     await user.click(within(screen.getByRole('group', { name: 'Boldness' })).getByRole('button', { name: 'Bold' }))
     expect(token('--wt')).toBe('200')
     fireEvent.change(slider('Text size'), { target: { value: '90' } })
-    expect(bridge.setLook).toHaveBeenLastCalledWith({ zoom: 0.9, background: '#080D19' })
+    expect(bridge.setLook).toHaveBeenLastCalledWith({ zoom: 0.9, background: '#0A0F14' })
   })
 
   test('Shape: corners and glass', async () => {
@@ -303,7 +304,7 @@ describe('theme files', () => {
     expect(token('--bg')).toBe('#0E0A16')
     await user.click(button('Undo'))
     expect(looks().queryByRole('button', { name: /^Night shift/ })).toBeNull()
-    expect(token('--bg')).toBe('#0A0D14')
+    expect(token('--bg')).toBe('#070B0F')
   })
 
   test('a file with odd parts says how many were skipped', async () => {
@@ -318,7 +319,7 @@ describe('theme files', () => {
     const { user } = await openAppearance()
     await user.click(button('Import…'))
     expect(await screen.findByRole('alert')).toHaveTextContent('That file couldn’t be read as a Tearsheet theme. Nothing changed.')
-    expect(token('--bg')).toBe('#0A0D14')
+    expect(token('--bg')).toBe('#070B0F')
 
     bridge.openTheme.mockResolvedValueOnce({ ok: false, message: 'That file is too big to be a Tearsheet theme. Nothing changed.' })
     await user.click(button('Import…'))
@@ -337,14 +338,14 @@ describe('theme files', () => {
   })
 
   test('Export… saves the look as a theme file through the Mac’s save panel', async () => {
-    bridge.saveTheme.mockResolvedValue({ ok: true, file: '/Users/liam/Desktop/My Tearsheet.tearsheet-theme' })
+    bridge.saveTheme.mockResolvedValue({ ok: true, file: '/Users/liam/Desktop/My Floating.tearsheet-theme' })
     const { user } = await openAppearance()
     await user.click(button('Amber'))
     await user.click(button('Export…'))
     const [name, text] = bridge.saveTheme.mock.calls[0]
-    expect(name).toBe('My Tearsheet')
-    expect(JSON.parse(text)).toMatchObject({ 'tearsheet-theme': 1, name: 'My Tearsheet', accent: 'amber' })
-    expect(await screen.findByText('Saved as My Tearsheet.tearsheet-theme.')).toBeInTheDocument()
+    expect(name).toBe('My Floating')
+    expect(JSON.parse(text)).toMatchObject({ 'tearsheet-theme': 1, name: 'My Floating', accent: 'amber' })
+    expect(await screen.findByText('Saved as My Floating.tearsheet-theme.')).toBeInTheDocument()
 
     bridge.saveTheme.mockResolvedValueOnce({ ok: false, message: 'Tearsheet couldn’t save the file there. Try another folder.' })
     await user.click(button('Export…'))
@@ -356,7 +357,7 @@ describe('theme files', () => {
     expect(button('Reset to default')).toBeDisabled()
     await user.click(card('Evergreen'))
     await user.click(button('Reset to default'))
-    expect(token('--bg')).toBe('#0A0D14')
+    expect(token('--bg')).toBe('#070B0F')
     expect(await screen.findByText('Back to Tearsheet’s own look')).toBeInTheDocument()
     await user.click(button('Undo'))
     expect(token('--bg')).toBe('#08110E')

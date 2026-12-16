@@ -5,29 +5,30 @@
 <meta http-equiv="Content-Security-Policy" content="{{ csp | safe }}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ r.company }} ({{ r.ticker }}): Tearsheet report</title>
-{#- Look C: dark glass over a faint coloured light, Avenir Next, tabular figures. Everything is in
-    this one style block; the page loads nothing. Interactivity is CSS only: :target and :has()
-    switch the views, and <details> folds out each quoted source. In the app, one fixed script
-    (render.FRAME_SCRIPT, allowed by its hash alone) takes the numbers column's width. #}
+{#- The Floating design: flat on the page, with hairlines between its parts. Everything is in this
+    one style block; the page loads nothing. Interactivity is CSS only: :target and :has() switch
+    the views, and <details> folds out each quoted source. In the app, one fixed script
+    (render.FRAME_SCRIPT, allowed by its hash alone) takes the numbers column's width, marks the
+    section tab on show and says which view the page is on. #}
 <style>
 :root {
   color-scheme: dark;
   /* Every colour, weight, corner and the panels' blur go through these names. The defaults are
-     Tearsheet's dark look at full glow, which a report file keeps; in the app, the window adds a
-     second block after this one with the look picked on Settings → Appearance
-     (app/src/renderer/appearance/report.ts). */
-  --base: #070B14; --ink: 255 255 255; --shade: 0 0 0; --shade-k: 1;
-  --panel-a: .045; --line-a: .085;
+     Tearsheet's Floating look, dark, at full glow, which a report file keeps; in the app, the window
+     adds a second block after this one with the look picked on Settings → Appearance
+     (app/src/renderer/appearance/report.ts), and the two Geist fonts these names ask for. */
+  --base: #0A0F13; --ink: 255 255 255; --shade: 0 0 0; --shade-k: 1;
+  --panel-a: .045; --line-a: .14;
   --panel: rgb(var(--ink) / var(--panel-a)); --line: rgb(var(--ink) / var(--line-a)); --track: rgb(var(--ink) / .08);
   --band: rgb(var(--accent-rgb) / .18); --chipline: rgb(var(--accent-rgb) / .30);
-  --text: #EAF1F7; --muted: #92A4B6; --accent: #7FE3F7; --accent2: #8FA2FF; --accent-lo: #4C8DFF;
-  --hold: #FFC56B; --up: #63DFA5; --down: #FF7F8A; --readout: #0E1422;
-  --base-rgb: 7 11 20; --text-rgb: 234 241 247; --accent-rgb: 127 227 247; --accent2-rgb: 143 162 255;
-  --up-rgb: 99 223 165; --hold-rgb: 255 197 107; --down-rgb: 255 127 138;
-  --g1: 32 120 150; --g2: 70 60 170; --g3: 20 90 120; --glow: 1;
-  --wt: 0; --round: 1; --frost: 1;
-  --ui: "Avenir Next", "Helvetica Neue", sans-serif; --num: "Avenir Next", "Helvetica Neue", sans-serif;
-  --mono: "SF Mono", ui-monospace, Menlo, monospace; --r: calc(14px * var(--round));
+  --text: #EBEFF2; --muted: #A1A9B0; --faint: #969EA5; --accent: #6DB7FC; --accent2: #BA9CEF; --accent-lo: #97A8F5;
+  --hold: #F7C15F; --up: #58DA98; --down: #FB8083; --readout: #161B1F; --bar: #5E8AB4; --c-spy: #EFB062;
+  --base-rgb: 10 15 19; --text-rgb: 235 239 242; --accent-rgb: 109 183 252; --accent2-rgb: 186 156 239;
+  --up-rgb: 88 218 152; --hold-rgb: 247 193 95; --down-rgb: 251 128 131;
+  --g1: 2 58 100; --g2: 51 36 78; --g3: 0 54 63; --glow: 1;
+  --wt: 0; --round: 1.7857; --frost: 1;
+  --ui: Geist, system-ui, sans-serif; --num: "Geist Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  --mono: "Geist Mono", "SF Mono", ui-monospace, Menlo, monospace;
 }
 * { box-sizing: border-box; }
 html {
@@ -36,12 +37,12 @@ html {
     radial-gradient(520px 420px at 55% 112%, rgb(var(--g3) / calc(.16 * var(--glow))), transparent 70%), var(--base);
   background-attachment: fixed;
 }
-body { margin: 0; color: var(--text); font: 13px/1.45 var(--ui); font-weight: calc(400 + var(--wt)); font-variant-numeric: tabular-nums; }
+body { margin: 0; color: var(--text); font: 13.5px/1.5 var(--ui); font-weight: calc(400 + var(--wt)); font-variant-numeric: tabular-nums; }
 a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
-a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: calc(6px * var(--round)); }
+a:hover { text-decoration: underline; text-underline-offset: 3px; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 
-/* Readouts. Each chart, bar, ring, tile and row is a hot element (report/_hot.html.j2): in the
+/* Readouts. Each chart, bar, ring, row and figure is a hot element (report/_hot.html.j2): in the
    app a link that opens it bigger, in a file an element that takes keyboard focus. Its readout
    (.ro) shows while it is pointed at or has keyboard focus. :focus-visible, not :focus, so the
    focus a click leaves never keeps a readout up once the pointer goes. A readout is shown and
@@ -50,14 +51,12 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outli
    appears and goes at once. These come before the panels' own rules, so a hot bar or
    red-flag row keeps its own display. */
 .hot { color: inherit; text-decoration: none; display: block; }
-.hot:hover { text-decoration: none; background: var(--panel); }
-.ro { display: none; position: absolute; pointer-events: none; padding: 6px 9px; border-radius: calc(9px * var(--round)); background: var(--readout); border: 1px solid var(--line); color: var(--text); font: 12px/1.4 var(--ui); font-weight: calc(400 + var(--wt)); z-index: 5; }
+.hot:hover { text-decoration: none; }
+.ro { display: none; position: absolute; pointer-events: none; padding: 6px 9px; border-radius: calc(8px * var(--round)); background: var(--readout); border: 1px solid var(--line); color: var(--text); font: 12px/1.4 var(--ui); font-weight: calc(400 + var(--wt)); z-index: 5; }
 .hot:hover > .ro, .hot:focus-visible > .ro, .hit:hover > .ro, tr:hover > td > .hot > .ro, tr:has(:focus-visible) .ro { display: block; }
-/* Over a chart, the week, case or method pointed at has its own readout, which stands in for
-   the chart's. */
-.hot:has(.hit:hover) > .ro, .hot:has(~ .hits .hit:hover) > .ro { display: none; }
-.defs { position: absolute; width: 0; height: 0; }
-.glass { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); backdrop-filter: blur(calc(18px * var(--frost))); -webkit-backdrop-filter: blur(calc(18px * var(--frost))); box-shadow: inset 0 1px 0 rgb(var(--ink) / .05); }
+/* Over a chart, the week or case pointed at has its own readout, which stands in for the
+   chart's. */
+.hot:has(.hit:hover) > .ro { display: none; }
 
 /* Layout. In the app both columns fill the frame and scroll on their own; a file is a page. */
 /* The numbers column's width in two columns: the one the app sets by dragging the line between
@@ -66,8 +65,8 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outli
    The usual width is set on html, so the app's own :root block, or the script, wins. */
 html { --nums-w: {{ nums_width }}px; }
 .layout { display: flex; height: 100vh; }
-.nums { width: clamp({{ nums_min }}px, var(--nums-w), calc(100vw - {{ nums_text_min }}px)); flex: none; overflow: auto; padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; align-content: start; border-right: 1px solid var(--line); }
-.col-numbers .nums { width: auto; flex: 1; min-width: 0; max-width: 640px; grid-template-columns: 1fr 1fr; border-right: 0; }
+.nums { width: clamp({{ nums_min }}px, var(--nums-w), calc(100vw - {{ nums_text_min }}px)); flex: none; overflow: auto; padding: 16px; border-right: 1px solid var(--line); }
+.col-numbers .nums { width: auto; flex: 1; min-width: 0; border-right: 0; }
 .textcol { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 /* The app's layout that follows the frame (column "auto"): both columns from {{ two_min }} px, and
    below that the one column the side names. The other is put away at its own size, out of
@@ -79,7 +78,7 @@ html { --nums-w: {{ nums_width }}px; }
 {%- macro one_column(at) %}
   {{ at }}.side-text .nums, {{ at }}.side-numbers .textcol { position: absolute; top: 0; left: -300vw; height: 100vh; visibility: hidden; }
   {{ at }}.side-numbers .textcol { width: 100vw; }
-  {{ at }}.side-numbers .nums { width: auto; flex: 1; min-width: 0; max-width: 640px; grid-template-columns: 1fr 1fr; border-right: 0; }
+  {{ at }}.side-numbers .nums { width: auto; flex: 1; min-width: 0; border-right: 0; }
 {%- endmacro %}
 @media (max-width: {{ two_min - 1 }}px) {
 {{- one_column(".col-auto") }}
@@ -88,136 +87,137 @@ html { --nums-w: {{ nums_width }}px; }
 @media (min-width: {{ keys_min }}px) and (max-width: {{ two_min - 1 }}px) { .col-auto .keys { display: grid; } }
 .tscroll { flex: 1; min-height: 0; overflow: auto; }
 .mode-file .layout { display: block; height: auto; max-width: 1140px; margin: 0 auto; padding-bottom: 40px; }
-.mode-file .nums { width: auto; overflow: visible; border-right: 0; grid-auto-flow: dense; }
+.mode-file .nums { width: auto; overflow: visible; border-right: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 44px; }
 .mode-file .textcol { max-width: 860px; margin: 0 auto; }
 .mode-file .tscroll { overflow: visible; }
-.mode-file .tbar { position: sticky; top: 0; z-index: 2; background: rgb(var(--base-rgb) / .86); backdrop-filter: blur(calc(18px * var(--frost))); -webkit-backdrop-filter: blur(calc(18px * var(--frost))); }
-.rsec { scroll-margin-top: 18px; }
+.rsec { scroll-margin-top: 58px; }
 .mode-file .rsec, .mode-file .view { scroll-margin-top: 96px; }
 .rhead { max-width: 1140px; margin: 0 auto; padding: 26px 16px 4px; }
-.rhead h1 { margin: 0 0 4px; font: 26px/1.2 var(--ui); font-weight: calc(600 + var(--wt)); }
-.rhead p, .foot { margin: 0 0 4px; color: var(--muted); font-size: 12.5px; }
-.foot { margin: 0 14px 28px; padding: 0 22px; }
+.rhead h1 { margin: 0 0 4px; font: 26px/1.2 var(--ui); font-weight: calc(600 + var(--wt)); letter-spacing: -.01em; }
+.rhead p, .foot { margin: 0 0 4px; color: var(--muted); font-size: 12px; }
+.foot { margin: 0; padding: 0 24px 28px; color: var(--faint); }
 /* The downloads at the end of the report (export/): made from this saved report when clicked. */
-.dl { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 14px 14px; padding: 0 22px; }
-.dlb { font: 12.5px var(--ui); font-weight: calc(500 + var(--wt)); color: var(--accent); background: var(--panel); border: 1px solid var(--chipline); border-radius: calc(8px * var(--round)); padding: 6px 13px; transition: background .2s; }
-.dlb:hover { background: rgb(var(--accent-rgb) / .16); text-decoration: none; }
+.dl { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0 24px 12px; }
+.dlb { font-size: 12.15px; font-weight: calc(500 + var(--wt)); }
 
-/* Numbers column */
-.span2 { grid-column: span 2; }
-@media (max-width: 560px) { .span2 { grid-column: 1 / -1; } .col-numbers .nums, .col-auto.side-numbers .nums { grid-template-columns: minmax(0, 1fr); } }
-/* A readout in a numbers panel shows by the item pointed at, not at the panel's heading: the
-   column scrolls, and a tall panel's heading is often out of view while its bars and tiles are
-   in it. A tile, figure, ring or legend entry is far narrower than its panel, and a readout
-   held by it would wrap to many lines, so the panel holds the readout (nothing between them is
-   positioned) and keeps it panel-wide. With no top or bottom, the readout stays where it starts
-   in the item, its top edge (report/_hot.html.j2 makes it the first child), and is lifted by
-   its own height to sit just above. One marked below is the last child, at the item's bottom
-   edge, and stays there. A tile's padding is stepped over. */
-.p { position: relative; padding: 12px 14px; min-width: 0; }
-.p .ro { left: 10px; right: 10px; transform: translateY(-100%); margin-top: -3px; }
+/* Numbers column: one flat list of parts with a hairline between them. A readout shows by the
+   item pointed at, not at the part's heading: the column scrolls, and a tall part's heading is
+   often out of view while its bars are in it. A figure, the ring or a bar's segment is narrower
+   than its part, and a readout held by it would wrap to many lines, so the part holds the
+   readout (nothing between them is positioned) and keeps it as wide as the column. With no top
+   or bottom, the readout stays where it starts in the item, its top edge (report/_hot.html.j2
+   makes it the first child), and is lifted by its own height to sit just above. One marked below
+   is the last child, at the item's bottom edge, and stays there. */
+.p { position: relative; min-width: 0; }
+.p + .p { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+.mode-file .p, .mode-file .p + .p { margin: 0; padding: 18px 0 20px; border-top: 1px solid var(--line); }
+@media (max-width: 700px) { .mode-file .nums { grid-template-columns: minmax(0, 1fr); } }
+.p .ro { left: 0; right: 0; transform: translateY(-100%); margin-top: -3px; }
 .p .ro.below { transform: none; margin-top: 3px; }
-.p .tile > .ro { margin-top: -12px; }
-.p .tile > .ro.below { margin-top: 12px; }
-/* A bar or red-flag row is as wide as its panel, so it holds its own readout: just above it, or
-   below the first one under the heading, where above would leave the panel. */
+/* A row is as wide as its part, so it holds its own readout: just above it, or below the first
+   one under the heading, where above would leave the part. */
 .p > .hot { position: relative; }
-.p > .hot > .ro { left: -4px; right: -4px; bottom: calc(100% + 3px); transform: none; margin: 0; }
+.p > .hot > .ro { left: 0; right: 0; bottom: calc(100% + 3px); transform: none; margin: 0; }
 .p > h4 + .hot > .ro { top: calc(100% + 3px); bottom: auto; }
-/* A readout may reach past its panel's edge, where the next panel's glass would blur it and draw
-   over it, so the panel pointed at or focused is drawn over the others. */
-.p:hover, .p:focus-within { z-index: 1; }
-.p h4 { margin: 0 0 8px; display: flex; justify-content: space-between; gap: 8px; font: 12px var(--ui); font-weight: calc(500 + var(--wt)); color: var(--muted); }
-.p h4 em { font-style: normal; text-align: right; }
+.p h4 { margin: 0 0 10px; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; font: 12.825px/1.5 var(--ui); font-weight: calc(600 + var(--wt)); letter-spacing: -.01em; }
+.p h4 em { font-style: normal; font-size: 11.6px; font-weight: calc(400 + var(--wt)); letter-spacing: 0; color: var(--muted); }
+.p h4.sub { margin-top: 16px; }
 .gap { margin: 4px 0 2px; color: var(--muted); font-size: 12.5px; }
-.tkr { font: 19px var(--ui); font-weight: calc(600 + var(--wt)); letter-spacing: .5px; }
-.tkr small { display: block; font: 12.5px var(--ui); font-weight: calc(400 + var(--wt)); color: var(--muted); letter-spacing: 0; margin-top: 1px; }
-.callrow { display: flex; align-items: center; gap: 14px; margin: 10px 0 8px; }
-.callrow > div > span { color: var(--muted); font-size: 12px; line-height: 1.35; }
-.callrow > .hot, .callrow > .hot:focus-visible { flex: none; border-radius: 50%; }
-.ring { position: relative; width: 84px; height: 84px; flex: none; }
+.fine { margin: 12px 0 0; font-size: 11.07px; color: var(--faint); }
+
+/* The call: the ticker and the score ring, the rating, and four figures. */
+.headrow { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; min-height: 76px; }
+.tkr { margin: 0; font: 21.6px/1.1 var(--ui); font-weight: calc(600 + var(--wt)); letter-spacing: -.01em; }
+.tkr small { display: block; font: 11.88px/1.5 var(--ui); font-weight: calc(400 + var(--wt)); color: var(--muted); letter-spacing: 0; margin-top: 2px; }
+.headrow > .hot, .headrow > .hot:focus-visible { flex: none; border-radius: 50%; }
+.ring { position: relative; width: 76px; height: 76px; flex: none; }
 .ring > div { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
-.ring b { font: 22px/1.1 var(--num); font-weight: calc(600 + var(--wt)); }
-.ring span { font-size: 10.5px; color: var(--muted); }
+.ring b { font: 22px/1 var(--num); font-weight: calc(700 + var(--wt)); letter-spacing: -.04em; }
+.ring span { font-size: 10.5px; line-height: 1.2; color: var(--muted); }
 .ring-svg { display: block; }
-.call { font: 36px/1 var(--ui); font-weight: calc(600 + var(--wt)); letter-spacing: .5px; margin-bottom: 2px; }
+.g-track { stroke: var(--track); fill: none; } .g-fill { stroke: var(--accent); fill: none; stroke-linecap: round; }
+.callrow { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; margin: 8px 0 14px; }
+.callrow > span { color: var(--muted); }
+.call { font: 28.35px/1 var(--ui); font-weight: calc(700 + var(--wt)); letter-spacing: -.02em; }
 .buy { color: var(--up); } .hold { color: var(--hold); } .sell { color: var(--down); }
-.note { font-size: 12.5px; color: var(--hold); line-height: 1.4; background: rgb(var(--hold-rgb) / .07); border: 1px solid rgb(var(--hold-rgb) / .2); border-radius: calc(10px * var(--round)); padding: 6px 9px; }
-.kvs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 14px; margin: 10px 0 0; }
+.note { margin: 0 0 14px; padding-left: 12px; border-left: 2px solid var(--hold); font-size: 12.5px; line-height: 1.5; color: var(--hold); }
+.kvs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 0; }
+.kvs > :nth-child(even) { border-left: 1px solid var(--line); padding-left: 16px; }
 .kvs dl { margin: 0; }
-.kvs dt { color: var(--muted); font-size: 12px; line-height: 1.3; }
-.kvs dd { margin: 2px 0 0; font: 15px var(--num); font-weight: calc(600 + var(--wt)); }
-.kvs dd.miss, .kvs dd.words { font: 12px/1.3 var(--ui); font-weight: calc(400 + var(--wt)); color: var(--muted); }
-.kvs dd.words { color: var(--text); }
+.kvs dt { color: var(--muted); font-size: 11.6px; line-height: 1.5; }
+.kvs dd { margin: 2px 0 0; font: 14.3px/1.5 var(--num); font-weight: calc(600 + var(--wt)); letter-spacing: -.01em; }
+.kvs dd.miss, .kvs dd.words { font: 12px/1.5 var(--ui); font-weight: calc(400 + var(--wt)); color: var(--muted); }
+.kvs dd.words { color: var(--text); padding-right: 12px; }
+
+/* The past year and the range. A chart is a readout box: its readouts show on its top edge.
+   Pointer targets laid over it (.hits) have a readout each: a column per week over the price
+   line and a cell per case over the range's labels. They aren't positioned, so their readouts
+   sit against .hits, which covers the chart. */
 .chart { display: block; width: 100%; height: auto; overflow: visible; }
-/* A chart is a readout box: its readouts show on its top edge. Pointer targets laid over it
-   (.hits) have a readout each: a column per week over the price line and a cell per case over
-   the range's labels, or a row per method. A week's column and a case's cell aren't
-   positioned, so their readouts sit against .hits, which covers the chart. A method's row is
-   as wide as the chart, so it holds its own readout, which shows just above the row pointed
-   at; the first row's top is the chart's. */
 .cw { position: relative; }
 .cw .ro { left: 0; right: 0; bottom: 100%; transform: none; margin: 0; }
-.hits.col > .hit { position: relative; }
 .hits { position: absolute; inset: 0; display: flex; }
-.hits.col { flex-direction: column; }
 .wk { flex: none; display: flex; }
 .wk > .hit { flex: 1; }
 .tgts { flex: none; margin-left: auto; display: flex; flex-direction: column; }
-.bar { display: grid; grid-template-columns: 116px 1fr 28px 38px; align-items: center; gap: 8px; height: 23px; font-size: 12.5px; }
-.bar.fbar { grid-template-columns: 130px 1fr 28px 40px; }
-.bar.rbar { grid-template-columns: 74px 1fr 50px; }
-.bar > span:not(.ro) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bar .tr { height: 7px; background: var(--track); position: relative; border-radius: calc(4px * var(--round)); }
-.bar .tr i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: calc(4px * var(--round)); background: linear-gradient(90deg, var(--accent-lo), var(--accent)); transform-origin: left; }
-.bar .tr i.neg { background: var(--down); } .bar .tr i.self { background: var(--hold); }
-.bar .tr .mid { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: rgb(var(--ink) / .26); }
-.bar .tr .zero { position: absolute; top: -3px; bottom: -3px; width: 1px; background: rgb(var(--ink) / .32); }
-.bar b { font: 13px var(--num); font-weight: calc(600 + var(--wt)); text-align: right; }
-.bar small { color: var(--muted); font-size: 12px; text-align: right; }
-.kv { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
-.kv b { font: 12.5px var(--num); font-weight: calc(600 + var(--wt)); text-align: right; }
-.kv b.clear { color: var(--muted); font-weight: calc(500 + var(--wt)); } .kv b.found { color: var(--hold); }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 8px; }
-.tile { padding: 9px 10px; border-radius: calc(12px * var(--round)); background: rgb(var(--ink) / .035); border: 1px solid var(--line); min-width: 0; }
-.hot.tile:focus-visible { border-radius: calc(12px * var(--round)); }
-.tile span:not(.ro) { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.25; min-height: 29px; }
-.tile b { font: 18px var(--num); font-weight: calc(600 + var(--wt)); display: block; margin: 1px 0; }
-.tile small { color: var(--muted); font-size: 11.5px; }
-.tile .rk { height: 4px; background: var(--track); border-radius: calc(2px * var(--round)); position: relative; margin-top: 6px; }
-.tile .rk i { position: absolute; top: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-left: -4px; }
-.tile .rk::after { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: rgb(var(--ink) / .28); }
-.flags { display: flex; gap: 4px; height: 8px; margin: 6px 0 8px; }
-.flags i { flex: 1; border-radius: calc(4px * var(--round)); background: var(--track); transform-origin: left; }
-.flags i.on { background: linear-gradient(90deg, rgb(var(--hold-rgb) / .45), var(--hold)); }
-.macro { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 6px; }
-.macro div { text-align: center; }
-.macro b { display: block; font: 15px var(--num); font-weight: calc(600 + var(--wt)); }
-.macro span:not(.ro) { font-size: 11px; color: var(--muted); line-height: 1.25; display: block; }
-.macro small { font-size: 10.5px; color: var(--muted); opacity: .8; }
-.donutrow { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-/* A ring's slices show their readouts just above the ring, as the legend's show just above
-   their lines; the count in the middle sits in its own box (.dn). The legend is the keyboard's
-   way in. The count's box covers the whole ring, so it lets the pointer through to the slices
-   under it. */
-.dn { position: relative; }
-.dn b { position: absolute; inset: 0; display: grid; place-content: center; font: 15px var(--num); font-weight: calc(600 + var(--wt)); pointer-events: none; }
-.donut:has(.dn-buy:hover) > .ro-buy, .donut:has(.dn-hold:hover) > .ro-hold, .donut:has(.dn-sell:hover) > .ro-sell,
-.donut:has(.dn-kept:hover) > .ro-kept, .donut:has(.dn-removed:hover) > .ro-removed { display: block; }
-.legend { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); margin-right: 8px; }
-.legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
-.legend i.buy { background: var(--up); } .legend i.hold { background: var(--hold); } .legend i.sell { background: var(--down); } .legend i.kept { background: var(--accent); }
-.legend .sub { padding-left: 13px; font-size: 11.5px; }
-.half { flex: 1; min-width: 160px; }
-/* The Analyst ratings panel (analystdb): the peer ratings ring's layout, the targets beside the
-   ring, and under them the analysts' low-to-high target bar with the average and median, and
-   Tearsheet's base value and the price marked. */
-.akvs { min-width: 170px; }
-.akvs > .kv:first-child { border-top: 0; }
-.astriphot { margin-top: 10px; border-radius: calc(8px * var(--round)); padding: 4px 2px; }
+.ch-lab { fill: var(--muted); font: 11px var(--ui); font-weight: calc(400 + var(--wt)); }
+.ch-val { font: 11px var(--num); font-weight: calc(600 + var(--wt)); }
+.ch-move { fill: var(--muted); font-weight: calc(400 + var(--wt)); }
+.ch-now { stroke: rgb(var(--ink) / .26); stroke-dasharray: 2 3; }
+.ch-today { fill: var(--accent); stroke: var(--base); stroke-width: 2; }
+.ch-line { fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linejoin: round; }
+/* The 12-month range: bull green, bear red, base dotted, with the names in the same colours. */
+.ch-fan { fill: rgb(var(--accent-rgb) / .13); }
+.ch-bull { stroke: var(--up); stroke-width: 1.4; } .ch-bear { stroke: var(--down); stroke-width: 1.4; }
+.ch-base { stroke: var(--accent); stroke-dasharray: 4 3; stroke-width: 1.4; fill: none; }
+.ch-bulln { fill: var(--up); } .ch-basen { fill: var(--accent); } .ch-bearn { fill: var(--down); }
+
+/* Rows: a name, a thin track and the figures. */
+.bar { display: grid; align-items: center; gap: 10px; min-height: 19px; }
+.bar + .bar { margin-top: 9px; }
+.bar.fbar { grid-template-columns: 128px minmax(40px, 1fr) 30px 36px; }
+.bar.met { grid-template-columns: 136px 58px minmax(40px, 1fr) 54px; }
+.bar.meth { grid-template-columns: 128px minmax(40px, 1fr) 68px; }
+.bar.rbar { grid-template-columns: 68px minmax(40px, 1fr) 62px; }
+.bar > span:not(.ro) { font-size: 12.7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar b, .bar small { font: 12.7px/1.5 var(--num); letter-spacing: -.01em; text-align: right; white-space: nowrap; }
+.bar b { font-weight: calc(600 + var(--wt)); } .bar small { font-weight: calc(400 + var(--wt)); color: var(--muted); }
+.tr { position: relative; height: 4px; border-radius: 1px; background: var(--track); }
+.tr i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 1px; background: var(--bar); transform-origin: left; }
+.tr .mid { position: absolute; left: 50%; top: -4px; bottom: -4px; width: 1.5px; background: rgb(var(--text-rgb) / .45); }
+.met .tr { background: linear-gradient(90deg, var(--track), color-mix(in srgb, var(--bar) 34%, transparent)); }
+.met .tr .mid { background: rgb(var(--text-rgb) / .35); }
+.met .tr i, .meth .tr i { top: 50%; bottom: auto; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--accent); }
+.meth .tr, .rbar .tr { height: 14px; background: none; }
+.meth .tr .band { position: absolute; top: 5px; bottom: 5px; border-radius: 1px; background: var(--band); }
+.meth .tr .px { position: absolute; top: 0; bottom: 0; width: 1.5px; background: rgb(var(--text-rgb) / .5); }
+.rbar .tr .mid { left: 50%; top: 0; bottom: 0; width: 1px; background: rgb(var(--ink) / .24); }
+.rbar .tr i { top: 2px; bottom: 2px; left: 50%; }
+.rbar .tr i.neg { left: auto; right: 50%; transform-origin: right; }
+.tr i.company { background: var(--accent); } .tr i.peers { background: var(--accent2); } .tr i.spy { background: var(--c-spy); }
+
+/* Lists: the red flags, the economy and the analysts' targets. */
+.kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px 0; }
+.kv.ic { grid-template-columns: 16px minmax(0, 1fr) auto; } .kv.dated { grid-template-columns: minmax(0, 1fr) auto 62px; gap: 14px; }
+.kv + .kv { border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.kv svg { width: 13px; height: 13px; fill: none; stroke: var(--up); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.kv.warn svg { stroke: var(--hold); }
+.kv small { font-size: 12px; color: var(--muted); }
+.kv b { font: 12.7px var(--num); font-weight: calc(600 + var(--wt)); text-align: right; }
+.kv b.clear, .kv b.found { font: 12.7px var(--ui); font-weight: calc(400 + var(--wt)); color: var(--muted); } .kv b.found { color: var(--hold); font-weight: calc(600 + var(--wt)); }
+
+/* A count split into parts: one segment each, as long as its share. */
+.split { display: flex; gap: 3px; margin-bottom: 10px; }
+.split .hot { flex: 1 1 0; min-width: max-content; padding: 7px 0 0; border-top: 3px solid var(--sc); color: var(--sc); font-size: 11.6px; line-height: 1.5; font-weight: calc(600 + var(--wt)); white-space: nowrap; }
+.split .s-buy { --sc: var(--up); } .split .s-hold { --sc: var(--hold); } .split .s-sell, .split .s-removed { --sc: var(--down); } .split .s-kept { --sc: var(--accent); } .split .s-none .hot { border-color: transparent; color: var(--faint); }
+.small { margin: 0; font-size: 11.9px; color: var(--muted); }
+
+/* Analyst ratings (analystdb): the targets, and under them the analysts' low-to-high target bar
+   with the average and median, and Tearsheet's base value and the price marked. */
+.astriphot { margin-top: 16px; }
 .astrip { position: relative; height: 18px; }
 .astrip i { position: absolute; }
-.aband { top: 6px; height: 6px; border-radius: calc(3px * var(--round)); background: var(--band); }
+.aband { top: 7px; height: 4px; border-radius: 1px; background: var(--band); }
 .aavg, .amed { top: 2px; width: 2px; height: 14px; margin-left: -1px; }
 .aavg { background: var(--accent); } .amed { background: var(--text); opacity: .7; }
 .abase { top: 4px; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); border: 2px solid var(--accent2); background: var(--base); }
@@ -225,54 +225,43 @@ html { --nums-w: {{ nums_width }}px; }
 .aends { display: flex; justify-content: space-between; font: 11px var(--num); font-weight: calc(400 + var(--wt)); color: var(--muted); }
 .akeys { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: 11.5px; color: var(--muted); }
 .akeys i { display: inline-block; vertical-align: middle; margin-right: 5px; }
-.akeys .k-band { width: 14px; height: 6px; border-radius: calc(3px * var(--round)); background: var(--band); }
+.akeys .k-band { width: 14px; height: 4px; border-radius: 1px; background: var(--band); }
 .akeys .k-avg, .akeys .k-med, .akeys .k-px { width: 2px; height: 11px; }
 .akeys .k-avg { background: var(--accent); } .akeys .k-med { background: var(--text); opacity: .7; } .akeys .k-px { background: var(--hold); }
 .akeys .k-base { width: 8px; height: 8px; transform: rotate(45deg); border: 2px solid var(--accent2); }
-.afoot { margin: 8px 0 0; font-size: 11.5px; color: var(--muted); }
-.aquiet { margin: 0; font-size: 12.5px; color: var(--muted); }
-.ch-band { fill: var(--band); opacity: .6; } .ch-axis { stroke: var(--line); } .ch-grid { stroke: rgb(var(--ink) / .06); }
-.ch-lab { fill: var(--muted); font: 11px var(--ui); font-weight: calc(400 + var(--wt)); } .ch-val { fill: var(--text); font: 11.5px var(--num); font-weight: calc(600 + var(--wt)); }
-.ch-plab { fill: var(--hold); font: 11.5px var(--num); font-weight: calc(600 + var(--wt)); } .ch-dot { fill: var(--accent); } .ch-row { fill: var(--muted); font: 12px var(--ui); font-weight: calc(400 + var(--wt)); }
-.ch-pline { stroke: var(--hold); stroke-dasharray: 3 3; } .ch-today { fill: var(--hold); }
-.ch-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
-.ch-area { fill: url(#area-g); } .ch-fan { fill: url(#fan-g); }
-/* The 12-month range: bull green, bear red, base dotted, with the names in the same colours. */
-.ch-bull { stroke: var(--up); stroke-width: 2; } .ch-bear { stroke: var(--down); stroke-width: 2; }
-.ch-base { stroke: var(--accent2); stroke-dasharray: 4 4; stroke-width: 1.8; fill: none; }
-.ch-bulln { fill: var(--up); } .ch-basen { fill: var(--accent2); } .ch-bearn { fill: var(--down); }
-.g-track { stroke: var(--track); fill: none; } .g-fill { stroke: url(#ring-g); fill: none; stroke-linecap: round; }
-.dn-seg { fill: none; } .dn-buy { stroke: var(--up); } .dn-hold { stroke: var(--hold); } .dn-sell, .dn-removed { stroke: var(--down); } .dn-kept { stroke: var(--accent); }
 
-/* One column: five key-number tiles above the text. They wrap onto a second row rather than cut
+/* One column: five key numbers above the text. They wrap onto a second row rather than cut
    their labels and figures short when the frame is narrow. */
-.keys { position: relative; flex: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.keys { position: relative; flex: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px 0; padding: 14px 24px; border-bottom: 1px solid var(--line); }
 /* The key strip is a readout box: a tile's readout shows just below the strip. */
-.keys .ro { top: 100%; left: 14px; right: 14px; }
-.keys .hot, .keys .hot:focus-visible { border-radius: calc(12px * var(--round)); }
+.keys .ro { top: 100%; left: 24px; right: 24px; }
 /* A hot tile's link is the grid item, so it narrows with the frame as the tile does. */
 .keys > .hot { min-width: 0; }
-.kt { padding: 8px 11px; border-radius: calc(12px * var(--round)); background: var(--panel); border: 1px solid var(--line); min-width: 0; }
-.kt span { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.3; overflow-wrap: anywhere; }
-.kt b { font: 16px var(--num); font-weight: calc(600 + var(--wt)); white-space: nowrap; }
-.kt b.miss { font: 12px/1.95 var(--ui); font-weight: calc(400 + var(--wt)); color: var(--muted); }
+.kt { min-width: 0; padding: 0 12px; border-left: 1px solid var(--line); height: 100%; }
+.kt span { display: block; color: var(--muted); font-size: 11.6px; line-height: 1.5; overflow-wrap: anywhere; }
+.kt b { font: 14.3px/1.5 var(--num); font-weight: calc(600 + var(--wt)); white-space: nowrap; }
+.kt b.miss { font: 12px/1.75 var(--ui); font-weight: calc(400 + var(--wt)); color: var(--muted); }
 .kt b.up { color: var(--up); } .kt b.down { color: var(--down); }
-.mini { height: 12px; position: relative; margin-top: 5px; }
+.mini { height: 12px; position: relative; margin-top: 2px; }
 .mini i { position: absolute; }
-.mini .b { top: 4px; height: 4px; background: var(--band); border-radius: calc(2px * var(--round)); }
+.mini .b { top: 4px; height: 4px; background: var(--band); border-radius: 1px; }
 .mini .m { top: 2px; width: 2px; height: 8px; margin-left: -1px; background: var(--accent); }
 .mini .pm { top: 0; width: 2px; height: 12px; margin-left: -1px; background: var(--hold); }
 
-/* Text column */
-.tbar { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 20px; border-bottom: 1px solid var(--line); background: rgb(var(--base-rgb) / .5); }
-.segc { display: inline-flex; align-self: flex-start; padding: 2px; border-radius: calc(9px * var(--round)); background: rgb(var(--ink) / .06); border: 1px solid var(--line); }
-.seg { padding: 4px 14px; border-radius: calc(7px * var(--round)); color: var(--muted); font-size: 12.5px; transition: background .2s, color .2s; }
-.seg:hover { text-decoration: none; color: var(--text); }
-.seg kbd { font: 10.5px var(--ui); font-weight: calc(400 + var(--wt)); color: var(--muted); margin-left: 6px; }
-.pills { display: none; gap: 5px; flex-wrap: wrap; }
-.pills a { font-size: 12px; color: var(--muted); padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; }
-.pills a:hover { text-decoration: none; color: var(--text); border-color: var(--chipline); }
-.pills a b { font: 11px var(--num); font-weight: calc(600 + var(--wt)); margin-left: 4px; color: var(--muted); }
+/* Text column. The section tabs are one row that sticks to the top, over what scrolls under it;
+   the one on show is underlined (render.FRAME_SCRIPT marks it). In the app the toolbar has the
+   Summary / Full report switch; a file has it here. */
+.tbar { display: none; position: sticky; top: 0; z-index: 3; align-items: stretch; gap: 24px; padding: 0 24px; border-bottom: 1px solid var(--line); background: rgb(var(--base-rgb) / .78); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); }
+.mode-file .tbar { display: flex; flex-wrap: wrap; }
+.segc { display: inline-flex; gap: 16px; }
+.seg, .pills a { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 42px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--muted); font-weight: calc(500 + var(--wt)); white-space: nowrap; transition: color .12s, border-color .12s; }
+.seg:hover, .pills a:hover { text-decoration: none; color: var(--text); }
+.seg:focus-visible, .pills a:focus-visible { outline-offset: -2px; }
+.pills { display: none; min-width: 0; gap: 20px; overflow-x: auto; scrollbar-width: none; }
+.pills::-webkit-scrollbar { display: none; }
+.mode-file .pills { flex-wrap: wrap; gap: 0 20px; }
+.pills a b { font-weight: calc(400 + var(--wt)); }
+.pills a[aria-current] { color: var(--text); border-bottom-color: var(--accent); }
 .view { display: none; }
 
 /* Which view shows: the one data-view names, unless a same-page link (render._anchor) has
@@ -281,99 +270,92 @@ body[data-view="summary"]:not(:has(#full:target, #full :target)) #summary,
 body:has(#summary:target) #summary,
 body[data-view="full"]:not(:has(#summary:target)) #full,
 body:has(#full:target, #full :target) #full { display: block; }
-body[data-view="full"]:not(:has(#summary:target)) .pills,
-body:has(#full:target, #full :target) .pills { display: flex; }
+body[data-view="full"]:not(:has(#summary:target)) :is(.tbar, .pills),
+body:has(#full:target, #full :target) :is(.tbar, .pills) { display: flex; }
 body[data-view="summary"]:not(:has(#full:target, #full :target)) .to-summary,
 body:has(#summary:target) .to-summary,
 body[data-view="full"]:not(:has(#summary:target)) .to-full,
-body:has(#full:target, #full :target) .to-full { background: rgb(var(--ink) / .14); color: var(--text); box-shadow: 0 1px 2px rgb(var(--shade) / calc(.3 * var(--shade-k))); }
+body:has(#full:target, #full :target) .to-full { color: var(--text); border-bottom-color: var(--accent); }
 
-.txt { margin: 12px 14px 18px; padding: 4px 22px 26px; max-width: 860px; }
-.txt h3 { font: 18px/1.3 var(--ui); font-weight: calc(600 + var(--wt)); margin: 20px 0 12px; }
-.txt h4.sh { margin: 22px 0 10px; font: 12.5px var(--ui); font-weight: calc(600 + var(--wt)); color: var(--muted); }
-.cl { margin: 0 0 16px; }
-.cl p { margin: 0; font: 15.5px/1.62 var(--ui); font-weight: calc(400 + var(--wt)); }
-.meta { display: flex; gap: 6px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.txt { padding: 22px 24px 34px; }
+.txt > *, .rsec { max-width: 645px; }
+.txt > .callline { max-width: 666px; }
+.txt h3 { font: 15.1px/1.5 var(--ui); font-weight: calc(600 + var(--wt)); margin: 0 0 10px; }
+.txt h3 .no, .kp .sec .no { color: var(--muted); }
+.rsec { padding-bottom: 28px; }
+.txt h4.sh { margin: 22px 0 8px; font: 11.07px/1.5 var(--ui); font-weight: calc(700 + var(--wt)); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.orig { font-size: 12px; font-weight: calc(400 + var(--wt)); color: var(--muted); }
+p.orig { margin: -4px 0 10px; }
+.cl { margin: 0 0 14px; }
+.cl p { margin: 0; line-height: 1.65; text-wrap: pretty; }
+.meta { display: flex; gap: 4px 14px; align-items: baseline; margin-top: 6px; flex-wrap: wrap; font-size: 12.15px; line-height: 1.5; }
 details.src[open] { flex-basis: 100%; }
 details.src > summary { list-style: none; display: inline-block; }
 details.src > summary::-webkit-details-marker { display: none; }
-.chip { font: 11.5px var(--ui); font-weight: calc(500 + var(--wt)); color: var(--accent); border: 1px solid var(--chipline); border-radius: 999px; padding: 1px 9px; cursor: pointer; transition: background .2s; }
-.chip:hover, details[open] > .chip { background: rgb(var(--accent-rgb) / .16); }
-.flag, .cid { margin-left: auto; font-size: 12px; color: var(--muted); }
-.flag:hover { color: var(--text); text-decoration: none; }
-.cid { font: 11.5px var(--mono); font-weight: calc(400 + var(--wt)); }
-.read { font-size: 12px; color: var(--accent); }
-.quote { margin: 8px 0 0; padding: 10px 13px; border-radius: calc(12px * var(--round)); background: rgb(var(--ink) / .045); border: 1px solid var(--line); font-size: 13.5px; line-height: 1.5; }
+.chip { font-size: 11px; font-weight: calc(500 + var(--wt)); color: var(--accent); cursor: pointer; }
+.chip sup { font-size: 9px; font-weight: calc(700 + var(--wt)); line-height: 1; margin-right: 4px; }
+.chip:hover, details[open] > .chip { text-decoration: underline; text-underline-offset: 3px; }
+.read, .flag { font-weight: calc(500 + var(--wt)); color: var(--accent); }
+.flag { display: inline-flex; align-items: baseline; gap: 4px; }
+.flag svg { align-self: center; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.meta > .read, .meta > .flag, .meta > .cid { margin-left: auto; }
+.meta > .read ~ .flag, .meta > .read ~ .cid { margin-left: 0; }
+/* In the Full report, Flag waits until its paragraph is pointed at or focused. */
+#full .flag { color: var(--muted); opacity: 0; transition: opacity .12s, color .12s; }
+#full .cl:hover .flag, #full .cl:focus-within .flag { opacity: 1; }
+#full .flag:hover { color: var(--text); }
+.cid { font: 11.5px var(--mono); font-weight: calc(400 + var(--wt)); color: var(--muted); }
+.quote { margin: 8px 0 4px; padding-left: 14px; border-left: 2px solid rgb(var(--accent-rgb) / .45); font-size: 13px; line-height: 1.6; }
 .quote span { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; }
-.cnote { margin-top: 7px; color: var(--hold); font-size: 13px; padding: 6px 10px; border-radius: calc(10px * var(--round)); background: rgb(var(--hold-rgb) / .06); }
-.code { font-size: 14px; color: var(--muted); margin: 0 0 12px; line-height: 1.55; }
-.code b { color: var(--text); font-weight: calc(600 + var(--wt)); }
-.rf { padding: 10px 13px; border-radius: calc(12px * var(--round)); margin: 0 0 14px; font-size: 14px; background: rgb(var(--hold-rgb) / .07); border: 1px solid rgb(var(--hold-rgb) / .24); }
-.rf b { color: var(--hold); }
-.callline { font: 17px/1.5 var(--ui); font-weight: calc(500 + var(--wt)); margin: 6px 0 14px; }
-.callline b { font-weight: calc(600 + var(--wt)); }
-.kp { list-style: none; margin: 0; padding: 0; }
-.kp li { padding: 12px 0; border-top: 1px solid var(--line); }
-.kp li.none { color: var(--muted); font-size: 14px; }
-.kp .sec { font: 12px var(--ui); font-weight: calc(600 + var(--wt)); color: var(--accent); display: block; margin-bottom: 3px; }
-.heads { list-style: none; padding: 0; margin: 0 0 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; }
-.heads li { font-size: 13.5px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.cnote, .rf { margin: 0 0 14px; padding-left: 14px; border-left: 2px solid var(--hold); line-height: 1.6; }
+.cnote { margin: 8px 0 0; color: var(--hold); font-size: 12.5px; }
+.rf b { color: var(--hold); font-weight: calc(600 + var(--wt)); }
+.code { margin: 0 0 12px; line-height: 1.65; text-wrap: pretty; }
+.code b { font-weight: calc(600 + var(--wt)); }
+.callline { font-size: 16.2px; line-height: 1.55; margin: 6px 0 22px; text-wrap: pretty; }
+.callline b { font-weight: calc(700 + var(--wt)); }
+.kp { list-style: none; margin: 4px 0 0; padding: 0; }
+.kp li { padding: 16px 0; }
+.kp li + li { border-top: 1px solid var(--line); }
+.kp li.none { color: var(--muted); }
+.kp .sec { display: block; margin-bottom: 4px; font-weight: calc(600 + var(--wt)); }
+.kp .sec .orig { margin-left: 6px; }
+.kp .cl { margin: 0; } .kp .cl p { line-height: 1.6; }
+.kp .meta { margin-top: 8px; }
+.heads { list-style: none; padding: 0; margin: 0 0 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 24px; }
+.heads li { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .heads a { color: var(--text); }
 .heads small, .removed small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
-table.t { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 0 0 14px; }
-table.t th { text-align: left; font: 12px var(--ui); font-weight: calc(500 + var(--wt)); color: var(--muted); padding: 7px 10px; border-bottom: 1px solid var(--line); }
+table.t { width: 100%; border-collapse: collapse; margin: 0 0 14px; font-size: 12.7px; }
+table.t th { text-align: left; font-size: 11.2px; font-weight: calc(600 + var(--wt)); color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--line); }
 table.t td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 /* A table sits in a readout box with a strip kept free below it, where a row's readout shows,
    over a hint while no row is pointed at. A row's links fill its cells, so a click anywhere
    in the row opens the table bigger. */
 .tw { position: relative; padding-bottom: 28px; }
 .tw .ro { left: 0; right: 0; bottom: 0; }
-.rhint { position: absolute; left: 0; bottom: 6px; margin: 0; color: var(--muted); font-size: 12px; }
+.rhint { position: absolute; left: 0; bottom: 6px; margin: 0; color: var(--faint); font-size: 12px; }
 table.t .hot, .cell { display: block; margin: -7px -10px; padding: 7px 10px; }
 .cell, .cell:hover { color: inherit; text-decoration: none; }
-table.t tr:has(.hot):hover > td { background: var(--panel); }
-table.t .hot:hover { background: none; }
+table.t tr:has(.hot):hover > td:first-child { box-shadow: inset 2px 0 0 rgb(var(--accent-rgb) / .35); }
 .removed, .filings { list-style: none; padding: 0; margin: 0 0 14px; }
-.removed li, .filings li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
-.filings li { font-size: 13px; color: var(--muted); }
+.removed li, .filings li { padding: 8px 0; }
+.removed li + li, .filings li + li { border-top: 1px solid var(--line); }
+.filings li { font-size: 12.7px; color: var(--muted); }
 .filings .read { margin-left: 8px; }
 
 /* Printing shows the report as it reads, with no readouts. */
 @media print { .ro, .rhint { display: none !important; } .tw { padding-bottom: 0; } }
 
-/* Motion: panels rise in turn, bars grow, rings draw, the price line traces and the fan fades
-   in. Each plays once, and none plays under the Mac's Reduce motion setting, or in a frame
-   loaded after the report was already on show (motion off). */
+/* Motion: on a new report only, the bars grow and the ring draws, once and quickly. Nothing
+   plays under the Mac's Reduce motion setting, or in a frame loaded after the report was
+   already on show (motion off), so switching views replays nothing. */
 {%- if motion %}
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
   @keyframes grow { from { transform: scaleX(0); } }
   @keyframes draw { from { stroke-dasharray: 0 2000; } }
-  /* A ring's slice has no dash of its own to grow from, so its draw-in names both ends, along
-     the slice's pathLength of 1, and fills backwards only: once drawn, the slice has no dash. */
-  @keyframes draw-arc { from { stroke-dasharray: 0 1; } to { stroke-dasharray: 1 0; } }
-  @keyframes trace { from { stroke-dashoffset: 1; } }
-  @keyframes fade { from { opacity: 0; } }
-  .nums > * { animation: rise .5s cubic-bezier(.2,.7,.2,1) both; }
-  .nums > :nth-child(2) { animation-delay: .07s; } .nums > :nth-child(3) { animation-delay: .14s; }
-  .nums > :nth-child(4) { animation-delay: .21s; } .nums > :nth-child(5) { animation-delay: .28s; }
-  .nums > :nth-child(6) { animation-delay: .35s; } .nums > :nth-child(7) { animation-delay: .42s; }
-  .nums > :nth-child(8) { animation-delay: .49s; } .nums > :nth-child(9) { animation-delay: .56s; }
-  /* Filled backwards only: a transform kept after the rise would hold each key tile as its
-     readout's containing block, squeezing the readout under the tile instead of the strip. */
-  .keys > * { animation: rise .5s cubic-bezier(.2,.7,.2,1) backwards; }
-  .keys > :nth-child(2) { animation-delay: .07s; } .keys > :nth-child(3) { animation-delay: .14s; }
-  .keys > :nth-child(4) { animation-delay: .21s; } .keys > :nth-child(5) { animation-delay: .28s; }
-  .bar .tr i, .flags i { animation: grow .9s .25s cubic-bezier(.2,.7,.2,1) both; }
-  .g-fill { animation: draw 1.4s .2s cubic-bezier(.2,.7,.2,1) both; }
-  .dn-seg { animation: draw-arc 1.4s .2s cubic-bezier(.2,.7,.2,1) backwards; }
-  .ch-line { stroke-dasharray: 1; animation: trace 1.6s .25s cubic-bezier(.4,.1,.2,1) both; }
-  .ch-area { animation: fade .8s .9s both; }
-  .ch-fan, .ch-bull, .ch-base, .ch-bear { animation: fade .9s 1.5s both; }
-  .ch-band { transform-box: fill-box; transform-origin: left; animation: grow 1s .3s cubic-bezier(.2,.7,.2,1) both; }
-  .tile .rk i { animation: rise .5s .6s both; }
-  .view .txt { animation: rise .5s .15s cubic-bezier(.2,.7,.2,1) both; }
-  details[open] > .quote { animation: rise .25s ease-out both; }
+  .fbar .tr i, .rbar .tr i { animation: grow .28s cubic-bezier(.2,.7,.2,1) both; }
+  .g-fill { animation: draw .3s cubic-bezier(.2,.7,.2,1) both; }
 }
 {%- endif %}
 </style>
@@ -386,11 +368,6 @@ table.t .hot:hover { background: none; }
 {%- from "report/_full.html.j2" import full_view with context %}
 {%- set SHORT = {"rating": "Rating", "score": "Score", "valuation": "Valuation", "business": "Business", "risks": "Risks", "results": "Results", "news": "News", "trends": "Trends", "watch": "Watch"} %}
 <body data-view="{{ view }}" class="mode-{{ mode }} col-{{ column }} side-{{ side }}">
-<svg class="defs" width="0" height="0" aria-hidden="true" focusable="false"><defs>
-<linearGradient id="ring-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color: var(--accent-lo)"/><stop offset="1" style="stop-color: var(--accent)"/></linearGradient>
-<linearGradient id="area-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color: var(--accent)" stop-opacity=".18"/><stop offset="1" style="stop-color: var(--accent)" stop-opacity="0"/></linearGradient>
-<linearGradient id="fan-g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color: var(--accent2)" stop-opacity=".04"/><stop offset="1" style="stop-color: var(--accent2)" stop-opacity=".14"/></linearGradient>
-</defs></svg>
 {%- if mode == "file" %}
 <header class="rhead">
 <h1>{{ r.company }} ({{ r.ticker }})</h1>
@@ -407,14 +384,16 @@ table.t .hot:hover { background: none; }
 {%- if key_tiles %}
 {{ key_strip() }}
 {%- endif %}
-<nav class="tbar" aria-label="Views">
-<div class="segc"><a class="seg to-summary" href="{{ anchor('summary') }}">Summary{% if mode == "app" %}<kbd>⌘1</kbd>{% endif %}</a><a class="seg to-full" href="{{ anchor('full') }}">Full report{% if mode == "app" %}<kbd>⌘2</kbd>{% endif %}</a></div>
+<div class="tscroll">
+<nav class="tbar" aria-label="{% if mode == "file" %}Views{% else %}Sections{% endif %}">
+{%- if mode == "file" %}
+<div class="segc"><a class="seg to-summary" href="{{ anchor('summary') }}">Summary</a><a class="seg to-full" href="{{ anchor('full') }}">Full report</a></div>
+{%- endif %}
 <div class="pills">
-{%- for s in r.sections %}<a href="{{ anchor('s-' ~ s.key) }}">{{ SHORT.get(s.key) or s.title }}{% if s.sentences %}<b>{{ s.sentences | length }}</b>{% endif %}</a>{% endfor -%}
+{%- for s in r.sections %}<a href="{{ anchor('s-' ~ s.key) }}">{{ SHORT.get(s.key) or s.title }}{% if s.sentences %} <b>{{ s.sentences | length }}</b>{% endif %}</a>{% endfor -%}
 <a href="{{ anchor('s-checks') }}">Checks</a><a href="{{ anchor('s-methodology') }}">Method</a>
 </div>
 </nav>
-<div class="tscroll">
 {{ summary_view() }}
 {{ full_view() }}
 {%- if mode == "app" and report_id %}

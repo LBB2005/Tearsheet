@@ -25,10 +25,12 @@ def test_no_colour_is_typed_into_a_rule():
     assert LITERAL.findall(re.sub(r"/\*.*?\*/", "", REST, flags=re.S)) == []
 
 
-def test_the_svg_gradients_use_the_names_too():
-    defs = TEMPLATE[TEMPLATE.index("</style>") :]
-    assert re.findall(r'stop-color="#', defs) == []
-    assert "stop-color: var(--accent)" in defs
+def test_the_drawings_type_no_colour_of_their_own():
+    """The charts and the ring take their colours from the stylesheet's names."""
+    parts = [TEMPLATE[TEMPLATE.index("</style>") :]]
+    parts += [f.read_text() for f in (Path(render.__file__).parent / "templates/report").iterdir()]
+    for part in parts:
+        assert re.findall(r'(?:stop-color|fill|stroke)(?:="|:\s*)(?:#|rgba?\()', part) == []
 
 
 def test_every_name_used_is_declared():
@@ -38,11 +40,11 @@ def test_every_name_used_is_declared():
         assert used in names or used in local, used
 
 
-def test_a_report_file_keeps_todays_look_at_full_glow():
+def test_a_report_file_keeps_the_default_look_at_full_glow():
     names = declared()
     assert names["--glow"] == "1"
-    assert names["--base"] == "#070B14"
-    assert names["--accent"] == "#7FE3F7"
-    assert [names["--g1"], names["--g2"], names["--g3"]] == ["32 120 150", "70 60 170", "20 90 120"]
-    assert names["--wt"] == "0" and names["--round"] == "1" and names["--frost"] == "1"
+    assert names["--base"] == "#0A0F13"
+    assert names["--accent"] == "#6DB7FC"
+    assert [names["--g1"], names["--g2"], names["--g3"]] == ["2 58 100", "51 36 78", "0 54 63"]
+    assert names["--wt"] == "0" and names["--round"] == "1.7857" and names["--frost"] == "1"
     assert "rgb(var(--g1) / calc(.20 * var(--glow)))" in STYLE

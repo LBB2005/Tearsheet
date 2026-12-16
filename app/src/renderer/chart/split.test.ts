@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { CHART_MIN, DIV, fitsBeside, presetSplit, snapWidth, splitWidth, TEXT_MIN } from './split'
+import { CHART_MIN, DIV, fitsBeside, halfSplit, snapWidth, splitWidth, TEXT_MIN } from './split'
 
 // A 1,280 px window with the 232 px sidebar shown.
 const AVAIL = 1280 - 232
@@ -11,11 +11,11 @@ describe('snapWidth', () => {
   })
 
   it('follows the drag between the snaps', () => {
-    expect(snapWidth(700, AVAIL)).toEqual({ width: 700, mode: 'free', label: null })
+    expect(snapWidth(600, AVAIL)).toEqual({ width: 600, mode: 'free', label: null })
   })
 
   it('stops at the report’s limit and asks to drag further for full', () => {
-    expect(snapWidth(AVAIL - TEXT_MIN - DIV + 10, AVAIL)).toMatchObject({ width: 700, label: 'Drag further for full' })
+    expect(snapWidth(AVAIL - TEXT_MIN - DIV + 10, AVAIL)).toMatchObject({ width: AVAIL - TEXT_MIN - DIV, label: 'Drag further for full' })
   })
 
   it('goes to full past the limit by more than the overshoot', () => {
@@ -24,7 +24,7 @@ describe('snapWidth', () => {
   })
 
   it('never goes narrower than the chart’s limit', () => {
-    expect(snapWidth(200, AVAIL)).toEqual({ width: 360, mode: 'min', label: 'Narrowest' })
+    expect(snapWidth(200, AVAIL)).toEqual({ width: CHART_MIN, mode: 'min', label: 'Narrowest' })
   })
 
   it('gives the whole width when the window is too narrow for both', () => {
@@ -32,38 +32,28 @@ describe('snapWidth', () => {
   })
 
   it('is never negative and never wider than the space', () => {
-    expect(snapWidth(-50, AVAIL).width).toBe(360)
+    expect(snapWidth(-50, AVAIL).width).toBe(CHART_MIN)
     expect(snapWidth(5000, AVAIL).width).toBe(AVAIL)
     expect(snapWidth(-50, 0).width).toBe(0)
   })
 })
 
-describe('presetSplit', () => {
-  it('gives Narrow a third, Half a half and Wide two thirds of the space', () => {
-    expect(presetSplit('narrow', 1200)).toEqual({ mode: 'narrow', width: 400 })
-    expect(presetSplit('half', 1200)).toEqual({ mode: 'half', width: 600 })
-    expect(presetSplit('wide', 1200)).toEqual({ mode: 'wide', width: 800 })
-    expect(presetSplit('full', 1200)).toEqual({ mode: 'full', width: 1200 })
-  })
-
-  it('keeps each preset inside the chart’s and the report’s limits', () => {
-    expect(presetSplit('narrow', 900)).toEqual({ mode: 'narrow', width: CHART_MIN })
-    expect(presetSplit('half', 900)).toEqual({ mode: 'half', width: 450 })
-    expect(presetSplit('wide', 900)).toEqual({ mode: 'wide', width: 900 - TEXT_MIN - DIV })
+describe('halfSplit', () => {
+  it('opens the chart at half the space, the report keeping its least', () => {
+    expect(halfSplit(1200)).toEqual({ mode: 'half', width: 600 })
+    expect(halfSplit(740)).toEqual({ mode: 'half', width: 740 - TEXT_MIN - DIV })
   })
 
   it('gives the whole width when the window is too narrow for both', () => {
-    for (const p of ['narrow', 'half', 'wide', 'full'] as const) expect(presetSplit(p, 700)).toEqual({ mode: 'full', width: 700 })
+    expect(halfSplit(700)).toEqual({ mode: 'full', width: 700 })
+  })
+
+  it('keeps both at the sizes the design gives them: the chart 340, the report 380', () => {
+    expect([CHART_MIN, TEXT_MIN]).toEqual([340, 380])
   })
 })
 
 describe('splitWidth', () => {
-  it('keeps Narrow and Wide as the space changes', () => {
-    expect(splitWidth({ mode: 'wide', width: 800 }, 900)).toBe(552)
-    expect(splitWidth({ mode: 'wide', width: 552 }, 1200)).toBe(800)
-    expect(splitWidth({ mode: 'narrow', width: 400 }, 900)).toBe(CHART_MIN)
-  })
-
   it('keeps half and full as the space changes', () => {
     expect(splitWidth({ mode: 'half', width: 524 }, 1280)).toBe(640)
     expect(splitWidth({ mode: 'full', width: 1048 }, 1280)).toBe(1280)
@@ -92,8 +82,9 @@ describe('fitsBeside', () => {
   it('fits in every window Tearsheet allows, so a narrow window keeps the split', () => {
     // The narrowest window (820 px, main/index.ts), with the sidebar over the page.
     expect(fitsBeside(820)).toBe(true)
-    // The narrowest wide window (1,100 px) beside the widest sidebar (360 px).
-    expect(fitsBeside(1100 - 360)).toBe(true)
+    // The narrowest wide window (1,100 px) with the sidebar as wide as it goes there (styles.css
+    // leaves 740 px beside it).
+    expect(fitsBeside(740)).toBe(true)
   })
 })
 

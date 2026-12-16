@@ -26,7 +26,7 @@ import { AboutPage } from '../settings/About'
 import type { Notify } from '../settings/Appearance'
 import { AppearancePage } from '../settings/Appearance'
 import { ChartChoice } from '../settings/ChartChoice'
-import { FieldRow, Label, ToolChoice } from '../settings/General'
+import { FieldRow, Label, Standing, ToolChoice } from '../settings/General'
 import { KeysPanel } from '../settings/Keys'
 import { lockdownText } from '../settings/lockdown'
 import { PRICE_POLL_MS, priceLine } from '../settings/prices'
@@ -51,13 +51,16 @@ export interface SettingsProps {
   // The topic shown. App keeps it, so the toolbar names it and the home page can open Data keys.
   topic: Topic
   onTopic: (topic: Topic) => void
+  // The part of a topic to land on, once: the profile menu's "Keyboard shortcuts".
+  spot?: 'shortcuts' | null
+  onSpotShown?: () => void
   // A notice at the bottom right, with Undo after a look changes (App's notify).
   onNotify?: Notify
 }
 
 const unanswered = 'Tearsheet’s engine didn’t answer.'
 
-export function Settings({ tools, onTools, buttonOn, safety, onSafetyStarted, onSettings, topic, onTopic, onNotify }: SettingsProps) {
+export function Settings({ tools, onTools, buttonOn, safety, onSafetyStarted, onSettings, topic, onTopic, spot, onSpotShown, onNotify }: SettingsProps) {
   const [s, setS] = useState<SettingsResult | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const told = useRef(onSettings)
@@ -106,7 +109,7 @@ export function Settings({ tools, onTools, buttonOn, safety, onSafetyStarted, on
       <div className="setv">
         <TopicList topic={topic} dots={s ? needsYou(problems(healthOf(s, tools, safety))) : new Map()} onTopic={onTopic} />
         <div className="tpage" key={topic}>
-          <div className="tpin panels">{topic === 'appearance' ? <AppearancePage onNotify={onNotify} /> : <AboutPage onPrivacy={() => onTopic('privacy')} />}</div>
+          <div className="tpin panels">{topic === 'appearance' ? <AppearancePage onNotify={onNotify} /> : <AboutPage onPrivacy={() => onTopic('privacy')} spot={spot} onSpotShown={onSpotShown} />}</div>
         </div>
       </div>
     )
@@ -265,11 +268,11 @@ function TopicList({ topic, dots, onTopic }: { topic: Topic; dots: Map<Topic, Pr
 
 // ---------- the parts of a page ----------
 
-function Head({ title, lead }: { title: string; lead: string }) {
+function Head({ title, lead }: { title: string; lead?: string }) {
   return (
     <>
       <h2 className="sh2">{title}</h2>
-      <p className="slead">{lead}</p>
+      {lead && <p className="slead">{lead}</p>}
     </>
   )
 }
@@ -292,7 +295,7 @@ function GeneralPage({ s, primary, found, onSaved, onTopic }: { s: SettingsResul
   const email = s.sec_contact_email
   return (
     <>
-      <Head title="General" lead="The few choices most people set once." />
+      <Head title="General" />
       {found.map((p) => (
         <Note key={p.title} p={p} onOpen={() => onTopic(p.topic)} />
       ))}
@@ -301,7 +304,7 @@ function GeneralPage({ s, primary, found, onSaved, onTopic }: { s: SettingsResul
         <ChartChoice />
       </div>
       <div className="sgrp">
-        <FieldRow k="sec_contact_email" label="SEC contact email" help="SEC asks every app that downloads its filings for one. Only SEC gets it." shown={email ? maskEmail(email) : null} initial={email ?? ''} onSaved={onSaved} />
+        <FieldRow k="sec_contact_email" label="SEC contact email" help="SEC asks every app that downloads its filings for one. Only SEC gets it." shown={email ? maskEmail(email) : null} initial={email ?? ''} mono onSaved={onSaved} />
       </div>
     </>
   )
@@ -467,7 +470,7 @@ function ToolRow({ tool, buttonOn, role, pill, onTools }: { tool: ToolStatus; bu
     <>
       <div className="sline">
         <Label title={tool.name} help={role} />
-        <span className={`pill ${pill.tone}`}>{pill.text}</span>
+        <Standing tone={pill.tone} text={pill.text} />
         {action}
       </div>
       {below && <div className="sline col sub">{below}</div>}
@@ -571,12 +574,12 @@ function StoragePage({ s, onSaved }: { s: SettingsResult; onSaved: () => Promise
   const st = storage(s.raw_bytes, s.raw_cap)
   return (
     <>
-      <Head title="Storage and backup" lead="Where Tearsheet keeps its files." />
+      <Head title="Storage and backup" />
       <div className="sgrp">
         <div className="sline col">
           <div className="sbarhead">
             <b>Downloads</b>
-            <span className="sval">
+            <span className="sval mono">
               {st.used} of {st.cap}
             </span>
           </div>
@@ -589,7 +592,7 @@ function StoragePage({ s, onSaved }: { s: SettingsResult; onSaved: () => Promise
             <span className="help">Raw files from SEC, Massive and FRED, kept so every number can be traced.</span>
           )}
         </div>
-        <FieldRow k="raw_cap" label="Storage limit" help="Tearsheet warns you when downloads get close." shown={st.cap} initial={String(s.raw_cap)} onSaved={onSaved} />
+        <FieldRow k="raw_cap" label="Storage limit" help="Tearsheet warns you when downloads get close." shown={st.cap} initial={String(s.raw_cap)} mono onSaved={onSaved} />
       </div>
       <div className="sgrp">
         <FieldRow
@@ -599,6 +602,7 @@ function StoragePage({ s, onSaved }: { s: SettingsResult; onSaved: () => Promise
           helpTone={s.backup_in_icloud ? 'hold' : undefined}
           shown={tildePath(s.backup_dir)}
           initial={tildePath(s.backup_dir)}
+          mono
           onSaved={onSaved}
         />
       </div>
@@ -649,14 +653,15 @@ function PrivacyPage({ services }: { services: SettingsResult['services'] }) {
   return (
     <>
       <Head title="Privacy" lead="What leaves your Mac: Tearsheet talks only to these services. Nothing else is sent." />
-      <div className="sgrp">
+      <ul className="leaves">
         {services.map((x) => (
-          <div key={x.name} className="sline">
-            <Label title={x.name} help={`${x.sent}. Key: ${x.key}.`} />
-            <span className="sval">{x.cost}</span>
-          </div>
+          <li key={x.name}>
+            <b>{x.name}</b>
+            <span>{`${x.sent}. Key: ${x.key}.`}</span>
+            <small>{x.cost}</small>
+          </li>
         ))}
-      </div>
+      </ul>
     </>
   )
 }
@@ -666,11 +671,11 @@ function PrivacyPage({ services }: { services: SettingsResult['services'] }) {
 function AdvancedPage({ s, onSaved }: { s: SettingsResult; onSaved: () => Promise<void> }) {
   return (
     <>
-      <Head title="Advanced" lead="Rarely needed." />
+      <Head title="Advanced" />
       {/* Only for Tearsheet's author, with the author_tools setting on (launch-readiness S3). */}
       {s.author_tools === true && (
         <div className="sgrp">
-          <FieldRow k="goal1_round" label="Goal 1 round" help="New full reports count toward this round. Raise it to restart the test after a fix." shown={String(s.goal1_round)} initial={String(s.goal1_round)} onSaved={onSaved} />
+          <FieldRow k="goal1_round" label="Goal 1 round" help="New full reports count toward this round. Raise it to restart the test after a fix." shown={String(s.goal1_round)} initial={String(s.goal1_round)} mono onSaved={onSaved} />
         </div>
       )}
       <div className="sgrp">

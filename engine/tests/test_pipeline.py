@@ -540,7 +540,7 @@ def test_the_full_method_also_writes_recent_results(database, tmp_path):
     )
     result = asyncio.run(run.run("T0"))
     html = result.html_path.read_text()
-    assert "6. Recent results" in html and "Quarterly demand improved." in html
+    assert "6.</span> Recent results" in html and "Quarterly demand improved." in html
     assert [r.task for r in connector.requests].count("narrate") == 4
 
 
@@ -679,7 +679,7 @@ def test_news_reaches_only_section_7(database, tmp_path):
     )
     result = asyncio.run(run.run("T0"))
     html = result.html_path.read_text()
-    assert "7. News and views" in html
+    assert "7.</span> News and views" in html
     assert "https://www.reuters.com/one" in html
     for request in connector.requests:
         has_article = any(s.id.startswith("art-") for s in request.sources)
@@ -833,7 +833,7 @@ def test_trends_use_the_largest_peers_and_reach_only_section_8(database, tmp_pat
     )
     result = asyncio.run(run.run("T0"))
     html = result.html_path.read_text()
-    assert "8. Industry trends" in html and "Unemployment stands at 4.3%" in html
+    assert "8.</span> Industry trends" in html and "Unemployment stands at 4.3%" in html
     peer_prefixes = tuple(f"000{cik}-26-000009" for cik in run.group.trend_peers)
     assert len(peer_prefixes) == 3
     for request in connector.requests:
@@ -914,7 +914,7 @@ def test_the_earnings_release_feeds_section_6_and_press_releases_section_7(datab
     assert (
         "0001-26-000004" in narrates[(False, True)]
     )  # press releases make section 7 even with no articles
-    assert "7. News and views" in result.html_path.read_text()
+    assert "7.</span> News and views" in result.html_path.read_text()
     assert "No readable articles" not in result.html_path.read_text()
 
 
@@ -1038,13 +1038,13 @@ def test_sections_come_in_report_order(database, tmp_path):
     order = [
         html.index(h)
         for h in (
-            "4. The business",
-            "5. Risks",
-            "6. Recent results",
-            "7. News and views",
-            "8. Industry trends",
+            "4.</span> The business",
+            "5.</span> Risks",
+            "6.</span> Recent results",
+            "7.</span> News and views",
+            "8.</span> Industry trends",
             "What to watch",
-            "9. Methodology",
+            "9.</span> Methodology",
         )
     ]
     assert order == sorted(order)

@@ -1,10 +1,12 @@
 // The ready-made looks, accents, Buy/Hold/Sell sets and fonts on Settings → Appearance (Liam's
-// picks of 7 Nov 2026: six looks, each dark and light; ratings only from tested sets; Mac fonts
-// only, so nothing is downloaded; then on 8 Nov, twenty more looks on a More looks page, each with
-// its own font, corners and glow). Everything a look can be is listed here, so a theme file can
+// picks of 7 Nov 2026: six looks, each dark and light; ratings only from tested sets; then on
+// 8 Nov, twenty more looks on a More looks page, each with its own font, corners and glow; and on
+// 15 Dec, Floating, the default, with the new design). The fonts ship with the app (fonts/) or
+// come with the Mac, so nothing is downloaded. Everything a look can be is listed here, so a theme file can
 // only ever name one of these or give a hex colour (appearance/themeFile.ts).
 
 export type LookId =
+  | 'floating'
   | 'tearsheet' | 'graphite' | 'evergreen' | 'amber' | 'dusk' | 'contrast'
   // More looks (Liam: "just add all", 8 Nov 2026), on a page of their own.
   | 'midnight' | 'terminal' | 'ledger' | 'glacier' | 'rosewood' | 'cobalt' | 'moss' | 'ultraviolet' | 'lavender' | 'coral'
@@ -34,7 +36,11 @@ export interface LookStyle {
   glow: number
 }
 
-// The six first looks come with today's: Avenir Next, 14 px corners, Liam's 40% glow.
+// Floating, the new design's own look (Liam, 15 Dec 2026): Geist, and corners 1.8 times the first
+// look's.
+export const FLOATING_STYLE: LookStyle = { font: 'geist', corners: 25, glow: 40 }
+
+// The six looks before it come with the first look's: Avenir Next, 14 px corners, Liam's 40% glow.
 export const PLAIN_STYLE: LookStyle = { font: 'avenir', corners: 14, glow: 40 }
 
 export interface Look {
@@ -43,18 +49,34 @@ export interface Look {
   note: string
   // Strong lines and bright text; picking it sets Lines to Strong.
   contrast?: boolean
-  // One of the twenty on More looks, rather than the six on the Appearance page.
+  // One of the twenty on More looks, rather than the seven on the Appearance page.
   more?: boolean
   style?: LookStyle
+  // How far the sidebar is lifted from `bg`, where it isn't the usual (tokens.ts sideOf): in dark
+  // mode toward the text at 50% Sidebar contrast, in light mode toward the page.
+  side?: Record<Shade, number>
+  // Buy, Hold and Sell as this look draws them, in place of the Standard set.
+  ratings?: Record<Shade, RatingColours>
   dark: Core
   light: Core
 }
 
 export const LOOKS: Look[] = [
+  // The design kit's colours (look 9, "Floating"), from its OKLCH tokens.
+  {
+    id: 'floating',
+    name: 'Floating',
+    note: 'Blue glass, the new design',
+    style: FLOATING_STYLE,
+    side: { dark: 0.036, light: 0.6 },
+    ratings: { dark: { up: '#58DA98', hold: '#F7C15F', down: '#FB8083' }, light: { up: '#008B4E', hold: '#B77610', down: '#C8393C' } },
+    dark: { bg: '#070B0F', base: '#0A0F13', ink: '#FFFFFF', text: '#EBEFF2', muted: '#A1A9B0', accent: '#6DB7FC', accent2: '#BA9CEF', g1: '#023A64', g2: '#33244E', g3: '#00363F' },
+    light: { bg: '#DFEBF7', base: '#F7FBFE', ink: '#0E1720', text: '#0E1720', muted: '#47515C', accent: '#0065B8', accent2: '#8059BB', g1: '#95CAFC', g2: '#DCC7F0', g3: '#A9E3EC' }
+  },
   {
     id: 'tearsheet',
     name: 'Tearsheet',
-    note: 'Today’s look',
+    note: 'The first look',
     dark: { bg: '#0A0D14', base: '#070B14', ink: '#FFFFFF', text: '#EAF1F7', muted: '#92A4B6', accent: '#7FE3F7', accent2: '#8FA2FF', g1: '#207896', g2: '#463CAA', g3: '#145A78' },
     light: { bg: '#E8EDF2', base: '#F5F7FA', ink: '#0E1726', text: '#0E1726', muted: '#55677B', accent: '#087A96', accent2: '#4F5FD1', g1: '#3CAAC8', g2: '#786EDC', g3: '#3C96B4' }
   },
@@ -311,10 +333,13 @@ export const RATINGS: { id: RatingSet; name: string; dark: RatingColours; light:
   { id: 'strong', name: 'High contrast', dark: { up: '#3DFFB0', hold: '#FFD400', down: '#FF5468' }, light: { up: '#006B3C', hold: '#7A4D00', down: '#B0001A' } }
 ]
 
-// Mac fonts only. The stacks are fixed here; a theme file names one by its id.
-export type FontId = 'avenir' | 'sf' | 'ny' | 'rounded' | 'mono'
+// Geist ships with the app (fonts/, styles.css @font-face); the rest are the Mac's own. The stacks
+// are fixed here; a theme file names one by its id. Numbers, tickers and codes are always in Geist
+// Mono (styles.css --mono).
+export type FontId = 'geist' | 'avenir' | 'sf' | 'ny' | 'rounded' | 'mono'
 export const FONTS: { id: FontId; name: string; stack: string }[] = [
-  { id: 'avenir', name: 'Avenir Next (today’s)', stack: '"Avenir Next", "Helvetica Neue", sans-serif' },
+  { id: 'geist', name: 'Geist', stack: 'Geist, system-ui, sans-serif' },
+  { id: 'avenir', name: 'Avenir Next', stack: '"Avenir Next", "Helvetica Neue", sans-serif' },
   { id: 'sf', name: 'SF Pro (the Mac’s own)', stack: '-apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif' },
   { id: 'ny', name: 'New York (serif)', stack: 'ui-serif, "New York", Georgia, serif' },
   { id: 'rounded', name: 'SF Rounded', stack: 'ui-rounded, "SF Pro Rounded", -apple-system, sans-serif' },

@@ -2,7 +2,8 @@
 // Cancel run). The first press asks in place, beside where it was pressed: the question, the
 // button again in its own words, and a way back. Esc or the way back closes the question. What the
 // button does is unchanged; it only waits for the second press. Its look is the destructive
-// button (home.css .btn2.danger).
+// button (styles.css .btn2.danger), or, with `quiet`, plain red words until it is pressed, for the
+// toolbar and a card's head (.btn2.quiet, home.css).
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
@@ -13,10 +14,11 @@ export interface ConfirmButtonProps {
   yes: string
   no: string
   disabled?: boolean
+  quiet?: boolean
   onConfirm: () => void
 }
 
-export function ConfirmButton({ label, question, yes, no, disabled, onConfirm }: ConfirmButtonProps) {
+export function ConfirmButton({ label, question, yes, no, disabled, quiet = false, onConfirm }: ConfirmButtonProps) {
   const [asking, setAsking] = useState(false)
   const first = useRef<HTMLButtonElement>(null)
   const yesButton = useRef<HTMLButtonElement>(null)
@@ -31,7 +33,7 @@ export function ConfirmButton({ label, question, yes, no, disabled, onConfirm }:
 
   if (!asking) {
     return (
-      <button ref={first} className="btn2 danger" disabled={disabled} onClick={() => setAsking(true)}>
+      <button ref={first} className={quiet ? 'btn2 danger quiet' : 'btn2 danger'} disabled={disabled} onClick={() => setAsking(true)}>
         {label}
       </button>
     )

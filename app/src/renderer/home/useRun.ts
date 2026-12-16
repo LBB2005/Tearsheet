@@ -28,7 +28,8 @@ import type { Notice } from '../overlays/Toast'
 import type { ToolKind } from '../../shared/tools'
 import type { SafetyState } from '../setup/state/safety'
 import { refreshNote, type RefreshAsk } from '../shell/refresh'
-import { lineGoing, newlyUnstarted, PAUSES, REOPENED, type Existing } from './line'
+import type { Batch } from './compose'
+import { lineGoing, newlyUnstarted, PAUSES, REOPENED, SCHEDULED } from './line'
 import { freshNotes, refusal, withNote, type RunNotes, type RunState } from './run'
 
 // A cancelled run stops at its next step, and the engine says nothing when it has, so for a
@@ -218,13 +219,17 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
     return (r !== null && !r.reportId && !r.failure) || lineGoing(lineNow.current)
   }
 
+  // A brand-new install: the writing tool has never been checked, so its full check starts before
+  // the first report, which waits in the line for it.
+  const unchecked = () => !checking && !lockdown[writer] && !passedNow.current.has(writer)
+
   // Start a report for a ticker or name. Gives what went wrong, or null once it has started.
   // While a report is being written (or the line has more to come), or a safety check runs, it
   // joins the line instead. On a brand-new install the full check starts first, and the report
   // waits in the line for it.
   const start = async (query: string): Promise<string | null> => {
     if (isBusy() || checking) return addOne(query, checking)
-    if (!lockdown[writer] && !passedNow.current.has(writer)) {
+    if (unchecked()) {
       const problem = await startSafetyCheck(writer)
       return problem ?? addOne(query, true)
     }
@@ -251,15 +256,28 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
     return null
   }
 
-  // Start the line with several companies (the home page's list, checked first), and what becomes
-  // of those with a report (the plan card's choice). The engine says when its first report has
-  // started, and the run view follows it.
-  const startLine = async (queries: string[], existing: Existing): Promise<string | null> => {
-    const reply = await window.tearsheet.addToLine(queries, { existing })
-    if (!reply.ok || !reply.result) return reply.error?.message || 'The reports didn’t start.'
-    if (reply.result.items.length === 0) return reply.result.skipped[0]?.reason ?? 'None of these could be added.'
-    // A stopped run waiting for Resume is put away, as New report does.
-    if (current.current?.failure) track(null)
+  // Start the line with the companies put together on the New report page (checked first), or add
+  // them to it. They come in batches, by what becomes of those with a report. `startAt` holds the
+  // line until then. The engine says when its first report has started, and the run view follows it.
+  const startLine = async (batches: Batch[], startAt: string | null = null): Promise<string | null> => {
+    if (unchecked()) {
+      const problem = await startSafetyCheck(writer)
+      if (problem) return problem
+    }
+    let line: LineState | null = null
+    let why: string | null = null
+    for (const { tickers, existing } of batches) {
+      const reply = await window.tearsheet.addToLine(tickers, { existing, ...(startAt ? { startAt } : {}) })
+      if (!reply.ok || !reply.result) why ??= reply.error?.message || 'The reports didn’t start.'
+      else if (reply.result.items.length === 0) why ??= reply.result.skipped[0]?.reason ?? 'None of these could be added.'
+      else line = reply.result.line
+    }
+    if (!line) return why ?? 'None of these could be added.'
+    // The run view may have this page's place by now, so what didn't join is said on its own.
+    if (why) notify('Some companies didn’t join the line', why, 'stop')
+    // A stopped run waiting for Resume is put away, as New report does, unless the line is paused
+    // on it: the companies then wait behind it.
+    if (current.current?.failure && (line.paused === null || line.paused.code === SCHEDULED)) track(null)
     setReadyHold(false)
     return null
   }
@@ -275,7 +293,7 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
     const added = reply.result.items
     if (added.length === 0) return reply.result.skipped[0]?.reason ?? 'None of these could be added.'
     const paused = reply.result.line.paused
-    const note = refreshNote(added, { busy, paused: paused !== null && paused.code !== REOPENED, fresh })
+    const note = refreshNote(added, { busy, paused: paused?.code === REOPENED ? null : paused, fresh })
     notify(note.title, note.text)
     return null
   }

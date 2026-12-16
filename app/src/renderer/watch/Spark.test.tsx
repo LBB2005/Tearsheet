@@ -12,9 +12,10 @@ describe('the move line', () => {
     expect(zero).toBeGreaterThan(3)
     expect(zero).toBeLessThan(23)
   })
-  test('a flat line still draws', () => {
+  test('a flat line still draws, in neither colour', () => {
     const svg = render(<Spark path={[0, 0]} />).container.querySelector('svg')!
-    expect(svg).toHaveClass('up')
+    expect(svg).toHaveClass('flat')
+    expect(svg).not.toHaveClass('up')
     expect(svg.querySelector('path')!.getAttribute('d')).not.toContain('NaN')
   })
 })
