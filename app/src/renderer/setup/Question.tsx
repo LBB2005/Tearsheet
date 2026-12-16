@@ -1,6 +1,7 @@
-// The setup screen's one question at a time (first-run design item 33), under the list: connect
-// the AI, then the price key, then the email and Start. Ported from
-// docs/designs/first-run/canvas/Spine.dc.html (.ask, .pick, .prog, .inst, .krow3, .erow, .go).
+// The setup screen's one question at a time (first-run design item 33), inside the step it belongs
+// to (List.tsx), whose circle spins while there is work going on: connect the AI, then the price
+// key, then the email. Start is at the foot of the card (StartRow), off until all three are in,
+// with why beside it.
 //
 // The Install guard: every button that starts an install or a sign-in (the three Install buttons,
 // and CUJ 5's Update and Sign in buttons) ignores a click within half a second of the window's
@@ -12,10 +13,10 @@ import type { TerminalResult, ToolCommands, ToolKind } from '../../shared/tools'
 import { tildePath, versionNumber } from '../../shared/tools'
 import { KeyCard } from './KeyCard'
 import { Keys } from './List'
-import { CodeLine, Spinner } from './parts'
+import { CodeLine } from './parts'
 import type { EmailMachine } from './state/email'
 import type { ConnectCard, ScreenView } from './view'
-import { TOOL_TEXT, WORDS } from './words'
+import { emailHint, TOOL_TEXT, WORDS } from './words'
 
 // A click this soon after the window comes to the front only brought it forward.
 export const GUARD_MS = 500
@@ -75,11 +76,8 @@ export interface QuestionProps {
   email: EmailMachine
   keyRef: RefObject<HTMLInputElement>
   emailRef: RefObject<HTMLInputElement>
-  // Start, which takes the keyboard once it can be pressed (pages/Setup.tsx).
-  startRef?: RefObject<HTMLButtonElement>
   saving: boolean
-  // Why Start didn't finish, or why Show log didn't open.
-  problem: string | null
+  // Why Show log didn't open.
   note: string | null
   on: QuestionHandlers
 }
@@ -111,6 +109,16 @@ export function CopyNote({ copy }: { copy: CopyState | null }) {
   )
 }
 
+// The question, in the place of its step's name, with which step it is at the right.
+function Title({ text, step }: { text: string; step: string }) {
+  return (
+    <div className="askh">
+      <h2>{text}</h2>
+      <span className="step">{step}</span>
+    </div>
+  )
+}
+
 function Connect({ card, commands, copy, guard, on, note }: { card: ConnectCard; commands: QuestionProps['commands']; copy: CopyState | null; guard: ReturnType<typeof useInstallGuard>; on: QuestionHandlers; note: string | null }) {
   const stepsOf = (kinds: ToolKind[]) => commands(kinds)?.steps.map((s) => s.command) ?? []
   const pasteOf = (kinds: ToolKind[]) => commands(kinds)?.paste ?? null
@@ -122,13 +130,8 @@ function Connect({ card, commands, copy, guard, on, note }: { card: ConnectCard;
         <div className="pick">
           {CHOICES.map((c) => (
             <button key={c.install} className="pbtn" onClick={guard(() => on.install(c.kinds))}>
-              <span className="pg" aria-hidden="true">
-                &gt;_
-              </span>
-              <span>
-                <b>{c.install}</b>
-                <small>{c.has}</small>
-              </span>
+              <b>{c.install}</b>
+              <small>{c.has}</small>
             </button>
           ))}
         </div>
@@ -162,10 +165,7 @@ function Connect({ card, commands, copy, guard, on, note }: { card: ConnectCard;
   } else if (card.kind === 'progress') {
     body = (
       <div className="prog" aria-live="polite">
-        <div className="pl">
-          <Spinner />
-          <b>{card.title}</b>
-        </div>
+        <div className="pl">{card.title}</div>
         {card.lines.map((line, k) => (
           <div key={`${k}:${line}`} className={k === card.lines.length - 1 && /installed$/.test(line) ? 'pline ok' : 'pline'}>
             {line}
@@ -183,7 +183,7 @@ function Connect({ card, commands, copy, guard, on, note }: { card: ConnectCard;
         {card.button && (
           <div className="row">
             {card.mode === 'button' ? (
-              <button className="btn" onClick={guard(() => on.install(kinds))}>
+              <button className="primary" onClick={guard(() => on.install(kinds))}>
                 {card.button}
               </button>
             ) : (
@@ -233,8 +233,7 @@ function Connect({ card, commands, copy, guard, on, note }: { card: ConnectCard;
         {note && <p className="st">{note}</p>}
       </>
     ) : (
-      <p className="st" role="status">
-        <Spinner />
+      <p className="lead" role="status">
         {card.sentence}
       </p>
     )
@@ -246,7 +245,7 @@ function Connect({ card, commands, copy, guard, on, note }: { card: ConnectCard;
         </p>
         <div className="row">
           {card.mode === 'button' && (
-            <button className="btn" onClick={guard(() => on.install(card.kinds))}>
+            <button className="primary" onClick={guard(() => on.install(card.kinds))}>
               {WORDS.tryAgain}
             </button>
           )}
@@ -265,21 +264,19 @@ function Connect({ card, commands, copy, guard, on, note }: { card: ConnectCard;
   }
   return (
     <section className="ask" aria-label="Connect your AI" key={`connect:${card.kind}`}>
-      <p className="step">{WORDS.connectStep}</p>
-      <h1 className="h1 big3">{WORDS.connectTitle}</h1>
+      <Title text={WORDS.connectTitle} step={WORDS.connectStep} />
       {body}
     </section>
   )
 }
 
-export function Question({ view, commands, copy, email, keyRef, emailRef, startRef, saving, problem, note, on }: QuestionProps) {
+export function Question({ view, commands, copy, email, keyRef, emailRef, saving, note, on }: QuestionProps) {
   const guard = useInstallGuard()
   if (view.card === 'connect' && view.connect) return <Connect card={view.connect} commands={commands} copy={copy} guard={guard} on={on} note={note} />
   if (view.card === 'key') {
     return (
       <section className="ask" aria-label="Your price key" key="key">
-        <p className="step">{view.keyStep}</p>
-        <h1 className="h1 big3">{WORDS.keyTitle}</h1>
+        <Title text={WORDS.keyTitle} step={view.keyStep} />
         <p className="lead">{WORDS.keyLead}</p>
         <KeyCard service="massive" i={0} checkOnPaste getKey={{ onOpen: on.toMassive }} placeholder="Then paste it here" inputRef={keyRef} onWorks={on.keyWorks} />
       </section>
@@ -288,8 +285,7 @@ export function Question({ view, commands, copy, email, keyRef, emailRef, startR
   const { finish, start } = view
   return (
     <section className="ask" aria-label="Your email, then Start" key="finish">
-      <p className="step">{WORDS.finishStep}</p>
-      <h1 className="h1 big3">{finish.title}</h1>
+      <Title text={finish.title} step={WORDS.finishStep} />
       {finish.emailFixed ? (
         <div className="erow">
           <span className="grow">
@@ -302,7 +298,10 @@ export function Question({ view, commands, copy, email, keyRef, emailRef, startR
         </div>
       ) : (
         <>
-          <p className="lead">{WORDS.emailLead}</p>
+          <p className="lead">
+            {WORDS.emailLead}
+            {view.writer === 'codex' && email.state !== 'editing' && <span> {emailHint('codex')}.</span>}
+          </p>
           <input
             ref={emailRef}
             className="ein"
@@ -329,17 +328,25 @@ export function Question({ view, commands, copy, email, keyRef, emailRef, startR
         </>
       )}
       <p className="fine data">{finish.data}</p>
-      <div className="go">
-        <button ref={startRef} className={start.enabled ? 'btn big ready' : 'btn big'} disabled={!start.enabled || saving} onClick={on.start}>
-          {WORDS.start}
-        </button>
-        <span className="why">{saving ? 'Saving…' : start.reason}</span>
-      </div>
+    </section>
+  )
+}
+
+// The foot of the card: Start, and why it can't be pressed yet.
+export function StartRow({ start, startRef, saving, problem, onStart }: { start: ScreenView['start']; startRef: RefObject<HTMLButtonElement>; saving: boolean; problem: string | null; onStart: () => void }) {
+  return (
+    <>
       {problem && (
         <p className="st bad" role="alert">
           {problem}
         </p>
       )}
-    </section>
+      <div className="go">
+        <span className="why">{saving ? 'Saving…' : start.reason}</span>
+        <button ref={startRef} className={start.enabled ? 'primary ready' : 'primary'} disabled={!start.enabled || saving} onClick={onStart}>
+          {WORDS.start}
+        </button>
+      </div>
+    </>
   )
 }

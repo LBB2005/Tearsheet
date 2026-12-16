@@ -8,6 +8,7 @@ import { ADVICE_SHORT, TAKE_LINE } from '../../shared/wording'
 import { openReport, renderApp } from '../test/app'
 import { bridge, emit, fail, ok } from '../test/bridge'
 import { digPage, digSnapshot, digTake, takeList } from '../test/dig'
+import { clickReaches } from '../test/dragMap'
 
 const sidebar = () => within(screen.getByRole('complementary', { name: 'Sidebar' }))
 const digRegion = () => screen.findByRole('region', { name: /^Dig deeper/ })
@@ -189,6 +190,15 @@ describe('the page', () => {
     await user.click(bar.getByRole('button', { name: 'AAPL report' }))
     await waitFor(() => expect(screen.queryByRole('region', { name: /^Dig deeper/ })).toBeNull())
     expect(await screen.findByRole('button', { name: 'Dig deeper' })).toBeInTheDocument()
+  })
+
+  test('a real click reaches the toolbar’s way back and Write a take', async () => {
+    await openDig()
+    // The toolbar drags the window, and its buttons must not (shell/clicks.test.tsx).
+    for (const name of ['AAPL report', 'Write a take']) {
+      const button = within(document.querySelector('.top') as HTMLElement).getByRole('button', { name })
+      expect(clickReaches(button).reaches).toBe(true)
+    }
   })
 
   test('a load that fails says why and tries again', async () => {
