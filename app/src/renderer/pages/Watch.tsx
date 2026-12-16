@@ -1,16 +1,17 @@
-// The Watchlist (Liam's pick E of round two, 12 Nov 2026): a row of list tabs; a strip of what
-// needs a look; the companies on the left, grouped by list under All watched, each with its range
-// bar; and the picked company on the right (price with the report's range ahead, key numbers,
+// The Watchlist, flat on the main sheet (the Floating design's "Signal, open", Liam, 15 Dec 2026):
+// the lists as tabs; a line of what needs a look; on the left the companies, one hairline row each
+// with a bar out from the report's price, and "Up and down" right under them; and on the right the
+// picked company (its move since the report, the chart with the report's range ahead, key numbers,
 // factors, alerts and a note), or, with 2 to 6 ticked, a chart comparing them with the S&P 500.
 // Every number comes from the engine (get_watchlist, engine watchlist.py); alerts arrive as
 // watch_changed notes, which App turns into a fresh `refresh`. A right-click on a company (its
-// row, the needs-a-look strip, the detail's heading, the compare table) opens the stock menu
+// row, the needs-a-look line, the detail's heading, the compare table) opens the stock menu
 // (stock/menu.ts), whose Compare ticks it. Write takes asks Dig deeper's AI for a take on each
 // company, one after another (the take line, watch/TakeStrip.tsx); each row shows its take's day.
 
 import '../watch/watch.css'
 
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
 import type { CallResult } from '../../preload/api'
 import type { FactorItem, LineState, PredictionPrices, WatchEvent, WatchItemBack, WatchList, WatchPage, WatchRow } from '../../shared/protocol'
@@ -18,40 +19,51 @@ import { ADVICE_SHORT } from '../../shared/wording'
 import { callsPerReportOf, perReportOf, planSummary } from '../home/line'
 import { CompareChart } from '../log/CompareChart'
 import { compareSeries, sinceFor, type CompareRange, type CompareSeries } from '../log/compare'
-import { signedPct } from '../log/screen'
 import { shortDate } from '../nav'
 import type { Notice } from '../overlays/Toast'
 import { Spinner } from '../setup/parts'
 import { money } from '../shell/Sidebar'
 import { useStockMenu, type StockMenu } from '../stock/StockMenu'
+import { Axis, Diverge } from '../watch/Diverge'
 import { PriceChart } from '../watch/PriceChart'
 import { Spark } from '../watch/Spark'
 import { TakeStrip } from '../watch/TakeStrip'
+import { ThenNow, UpDown } from '../watch/UpDown'
 import {
+  ageWords,
   attention,
   averageSince,
+  barEnd,
   barSpot,
+  byReason,
   flipOf,
   groups,
+  inOrder,
   isSmart,
   listName,
   liveKey,
   loadKey,
+  loadOrder,
   loadPick,
+  movePct,
+  moveTone,
   needsLook,
   readable,
   rowsOf,
   saveKey,
-  takeChip,
-  toTake,
+  saveOrder,
   savePick,
+  takeWords,
+  toTake,
   SMART,
   nothingToQueue,
   toQueue,
   topReason,
+  upAndDown,
   watchCsv,
   watchCsvName,
-  type ListKey
+  type ListKey,
+  type WatchOrder
 } from '../watch/watch'
 
 export interface WatchProps {
@@ -73,17 +85,34 @@ const SPANS: [days: number, label: string][] = [
   [126, '6M'],
   [252, '1Y']
 ]
+const ORDERS: [WatchOrder, string][] = [
+  ['move', 'Biggest move'],
+  ['date', 'Newest report']
+]
 const UNCERTAINTY: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', very_high: 'Very high', extreme: 'Extreme' }
 const UNDO_MS = 8000
 const answerOf = <T,>(r: CallResult<T>) => (r.ok ? (r.result as T) : null)
 const stockOf = (r: WatchRow) => ({ ticker: r.ticker, cik: r.cik, name: r.name, reportId: r.levels?.report_id ?? null, reportDate: r.levels?.report_date ?? null })
 const why = (r: CallResult<unknown>) => r.error?.message || 'Tearsheet’s engine didn’t answer.'
 
-function Tag({ rating }: { rating: string | null | undefined }) {
-  if (!rating) return <span className="tag4 none">No report</span>
-  return <span className={`tag4 ${rating.toLowerCase()}`}>{rating}</span>
+const ICON = {
+  plus: 'M12 5v14M5 12h14',
+  x: 'M6 6l12 12M18 6L6 18',
+  fold: 'M6 9l6 6 6-6',
+  bell: 'M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10.3 20a2 2 0 0 0 3.4 0'
+}
+const Icon = ({ d }: { d: string }) => (
+  <svg className="wic" viewBox="0 0 24 24" aria-hidden="true">
+    <path d={d} />
+  </svg>
+)
+
+function Rate({ rating }: { rating: string | null | undefined }) {
+  if (!rating) return <span className="rate none">No report</span>
+  return <span className={`rate ${rating.toLowerCase()}`}>{rating}</span>
 }
 
+// The report's low to high, with the base, the price at the report and the price now on it.
 function Bar({ row }: { row: WatchRow }) {
   const spot = barSpot(row)
   if (!spot) return <span className="wbar empty" aria-hidden="true" />
@@ -105,6 +134,7 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
   const [tries, setTries] = useState(0)
   const [again, setAgain] = useState(0)
   const [key, setKeyState] = useState<ListKey>(loadKey)
+  const [order, setOrderState] = useState<WatchOrder>(loadOrder)
   const [pick, setPickState] = useState<number | null>(loadPick)
   const [ticked, setTicked] = useState<number[]>([])
   const [folded, setFolded] = useState<Set<string>>(new Set())
@@ -115,7 +145,9 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
   const queueing = useRef(false) // an Add to the line is on its way (a double click sends one)
   const [lists, setListsOpen] = useState(false)
   const [newFor, setNewFor] = useState(false)
-  const [queueAsk, setQueueAsk] = useState<{ tickers: string[]; text: string; existing: 'update' | 'full' } | null>(null)
+  // The question before reports are queued, shown where it was asked: the list's, or a company's
+  // (its CIK), in its panel.
+  const [queueAsk, setQueueAsk] = useState<{ tickers: string[]; text: string; existing: 'update' | 'full'; from: 'list' | number } | null>(null)
   const [takeAsk, setTakeAsk] = useState<{ ciks: number[]; text: string } | null>(null)
   const [takeLine, setTakeLine] = useState<LineState | null>(null)
   const subtitle = useRef(onSubtitle)
@@ -175,6 +207,10 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
     setQueueAsk(null)
     setTakeAsk(null)
   }
+  const setOrder = (o: WatchOrder) => {
+    setOrderState(o)
+    saveOrder(o)
+  }
   const setPick = useCallback((cik: number) => {
     setPickState(cik)
     savePick(cik)
@@ -191,10 +227,11 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
   }, [focus, setPick])
 
   const shownKey = page ? liveKey(page, key) : key
-  const rows = useMemo(() => (page ? rowsOf(page, shownKey) : []), [page, shownKey])
-  const row = rows.find((r) => r.cik === pick) ?? rows[0] ?? null
+  const rows = useMemo(() => (page ? inOrder(rowsOf(page, shownKey), order) : []), [page, shownKey, order])
+  const parts = useMemo(() => (page && shownKey === 'all' ? groups(page).map((g) => ({ ...g, rows: inOrder(g.rows, order) })) : null), [page, shownKey, order])
+  // The first company shown is open until one is picked.
+  const row = rows.find((r) => r.cik === pick) ?? parts?.[0]?.rows[0] ?? rows[0] ?? null
   const looks = useMemo(() => attention(rows), [rows])
-  const avg = averageSince(rows)
   const compareOn = ticked.length >= 2
 
   // Seeing a company marks its alerts seen.
@@ -338,12 +375,25 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
     if (!tickers.length) return
     const plan = answerOf(await window.tearsheet.planLine(tickers, { existing: 'update' }))
     if (!plan) return onNotify('The report line didn’t answer', undefined, 'stop')
+    setTakeAsk(null)
     // Nothing to write: say why where the question would have been (nothingToQueue), not a toast.
     setQueueAsk({
       tickers: plan.items.map((i) => i.ticker),
       text: plan.items.length ? planSummary(plan, perReportOf(plan.line), callsPerReportOf(plan.line)) : nothingToQueue(plan, tickers.length),
-      existing: 'update'
+      existing: 'update',
+      from: 'list'
     })
+  }
+  // One company, from its panel: an update when it has a report, a full report when it has none.
+  const askQueueOne = async (r: WatchRow) => {
+    setQueueAsk(null)
+    const existing = r.levels ? 'update' : 'full'
+    const plan = answerOf(await window.tearsheet.planLine([r.ticker], { existing }))
+    if (plan?.items.length) {
+      const text = r.levels ? planSummary(plan, perReportOf(plan.line), callsPerReportOf(plan.line)) : `${r.ticker}: ${plan.items[0].official ? 'an official prediction' : 'a report, not an official prediction (one was made in the last 30 days)'}.`
+      setQueueAsk({ tickers: [r.ticker], text, existing, from: r.cik })
+    } else if (plan?.skipped.some((s) => s.kind === 'up_to_date')) setQueueAsk({ tickers: [], text: nothingToQueue(plan, 1), existing, from: r.cik })
+    else onNotify('Can’t queue it', plan?.skipped.map((s) => s.reason).join(' '), 'stop')
   }
   const queue = async () => {
     if (!queueAsk || queueing.current) return
@@ -387,15 +437,18 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
   const menuOf = (r: WatchRow) =>
     stockMenu.bind(stockOf(r), { compare: { on: ticked.includes(r.cik), toggle: () => tickOne(r.cik), why: ticked.length >= 6 ? 'Six at most' : undefined } })
 
-  const onListKey = (e: KeyboardEvent) => {
+  // The arrow keys go through the rows as they are shown (folded groups left out), from the one
+  // with the keyboard, or from the picked one.
+  const onListKey = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
     e.preventDefault()
-    const at = rows.findIndex((r) => r.cik === row?.cik)
-    const next = rows[at + (e.key === 'ArrowDown' ? 1 : -1)]
-    if (next) {
-      setPick(next.cik)
-      ;(document.querySelector(`.watchv [data-cik="${next.cik}"]`) as HTMLElement | null)?.focus()
-    }
+    const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-cik]')]
+    const from = (e.target as HTMLElement).closest('.wrow, .wudr')
+    const here = from ? all.findIndex((b) => from.contains(b)) : all.findIndex((b) => Number(b.dataset.cik) === row?.cik)
+    const next = all[here + (e.key === 'ArrowDown' ? 1 : -1)]
+    if (!next) return
+    setPick(Number(next.dataset.cik))
+    next.focus()
   }
 
   // ---------- drawing ----------
@@ -403,7 +456,7 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
   if (failed && !page)
     return (
       <div className="panels watchv">
-        <div className="notice error lfail">
+        <div className="notice error wline">
           <span>The watchlist didn’t load: {failed}</span>
           <button className="btn2" onClick={() => setTries((n) => n + 1)}>
             Try again
@@ -422,6 +475,7 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
     )
 
   const current = typeof shownKey === 'number' ? page.lists.find((l) => l.list_id === shownKey) ?? null : null
+  const name = listName(page, shownKey)
   const queueN = toQueue(rows).length
   const takeN = toTake(rows).length
   const nameField = (onSave: () => void, label: string) => (
@@ -456,45 +510,62 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
       </button>
     </span>
   )
+  const queueQuestion = queueAsk && <Ask text={queueAsk.text} yes={queueAsk.tickers.length > 0 ? 'Add to the line' : null} onYes={() => void queue()} onNo={() => setQueueAsk(null)} />
 
-  const rowButton = (r: WatchRow, group: string) => (
-    <div className={`wrow${r.cik === row?.cik && !compareOn ? ' on' : ''}`} key={`${group}:${r.cik}`} {...menuOf(r)}>
-      <input type="checkbox" aria-label={`Compare ${r.ticker}`} checked={ticked.includes(r.cik)} disabled={!ticked.includes(r.cik) && ticked.length >= 6} onChange={() => tickOne(r.cik)} />
-      <button data-cik={r.cik} onClick={() => setPick(r.cik)} title={readable(topReason(r)?.text ?? r.move_note ?? '') || undefined}>
-        <b>
-          {r.ticker}
-          {needsLook(r) && <i className={r.unseen ? 'dot new' : 'dot'} aria-label={r.unseen ? 'New alert' : 'Needs a look'} />}
-        </b>
-        <Bar row={r} />
-        <span className="px">{r.price === null ? '—' : money.format(r.price)}</span>
-        <span className={`chg ${r.since_report === null ? '' : r.since_report >= 0 ? 'up' : 'down'}`}>{r.since_report === null ? '' : signedPct(r.since_report, 1)}</span>
-        {r.queued ? <span className="tag4 none">{r.queued === 'writing' ? 'Writing' : 'Queued'}</span> : <Tag rating={r.levels?.rating} />}
-        <span className={takeChip(r) ? `wtake${r.take_queued ? ' q' : ''}` : 'wtake none'} title={r.take_at && !r.take_queued ? `AI take from ${takeChip(r)}` : undefined}>
-          {takeChip(r) ?? ''}
-        </span>
-      </button>
-    </div>
-  )
+  // ---------- the list ----------
 
-  const listColumn = (
-    <section className="glass wlist" aria-label={listName(page, shownKey)} onKeyDown={onListKey}>
-      {ticked.length ? (
-        <div className="selbar4">
-          <span>
-            {ticked.length} ticked{ticked.length < 2 ? ': tick one more to compare' : ''}
+  const moved = upAndDown(rows)
+  const nMoved = moved.up.length + moved.down.length + moved.flat.length
+  const avg = averageSince(rows)
+  const end = barEnd(rows)
+
+  const rowLine = (r: WatchRow, group: string) => {
+    const take = takeWords(r)
+    const lv = r.levels
+    return (
+      <div className={`wrow pickrow${r.cik === row?.cik && !compareOn ? ' on' : ''}${ticked.includes(r.cik) ? ' ticked' : ''}`} key={`${group}:${r.cik}`} {...menuOf(r)}>
+        <button data-cik={r.cik} onClick={() => setPick(r.cik)} title={readable(topReason(r)?.text ?? r.move_note ?? '') || undefined}>
+          <span className="wco">
+            <span>
+              <b>
+                {r.ticker}
+                {needsLook(r) && <i className={r.unseen ? 'dot new' : 'dot'} role="img" aria-label={r.unseen ? 'New alert' : 'Needs a look'} />}
+              </b>
+              {r.queued ? <span className="rate run">{r.queued === 'writing' ? 'Writing' : 'Queued'}</span> : lv?.rating && <Rate rating={lv.rating} />}
+            </span>
+            {take && <small className={r.take_queued ? 'wtake q' : 'wtake'}>{take}</small>}
           </span>
-          <button onClick={() => setTicked([])}>Clear</button>
-        </div>
-      ) : (
-        <p className="hint">Tick 2 to 6 to compare them.</p>
-      )}
+          <span className="wwhen">
+            {lv ? (
+              <>
+                <span className="mono">{shortDate(lv.report_date)}</span>
+                <small>{ageWords(lv.report_date)}</small>
+              </>
+            ) : (
+              <small>No report yet</small>
+            )}
+          </span>
+          <Diverge move={r.since_report} end={end} />
+          <span className="wsince">
+            <b className={`mono ${moveTone(r.since_report)}`}>{movePct(r.since_report)}</b>
+            <ThenNow row={r} />
+          </span>
+        </button>
+        <input type="checkbox" aria-label={`Compare ${r.ticker}`} title={`Compare ${r.ticker}`} checked={ticked.includes(r.cik)} disabled={!ticked.includes(r.cik) && ticked.length >= 6} onChange={() => tickOne(r.cik)} />
+      </div>
+    )
+  }
+
+  const list = (
+    <section className={`wlist${ticked.length ? ' ticking' : ''}`} aria-label={name} onKeyDown={onListKey}>
+      {nMoved > 0 && <Axis end={end} />}
       {rows.length === 0 ? (
         <div className="empty">
           <b>{shownKey === 'look' ? 'Nothing needs a look.' : shownKey === 'norep' ? 'Every company here has a report.' : 'Nothing here yet.'}</b>
           <span>{isSmart(shownKey) && shownKey !== 'all' ? 'This list fills itself.' : 'Add a ticker with the box above.'}</span>
         </div>
-      ) : shownKey === 'all' ? (
-        groups(page).map((g) => {
+      ) : parts ? (
+        parts.map((g) => {
           const id = String(g.id)
           const shut = folded.has(id)
           return (
@@ -504,135 +575,79 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
                 aria-expanded={!shut}
                 onClick={() => setFolded((f) => (f.has(id) ? new Set([...f].filter((x) => x !== id)) : new Set([...f, id])))}
               >
-                <span>
-                  {shut ? '▸' : '▾'} {g.name}
-                </span>
-                <em>{g.rows.length}</em>
+                <Icon d={ICON.fold} />
+                {g.name} <em className="mono">{g.rows.length}</em>
               </button>
-              {!shut && g.rows.map((r) => rowButton(r, id))}
+              {!shut && <div className="hair">{g.rows.map((r) => rowLine(r, id))}</div>}
             </div>
           )
         })
       ) : (
-        rows.map((r) => rowButton(r, 'l'))
+        <div className="hair">{rows.map((r) => rowLine(r, 'l'))}</div>
+      )}
+      {(rows.length > 1 || ticked.length > 0) && (
+        <p className="whint">
+          {ticked.length ? (
+            <>
+              {ticked.length} ticked{ticked.length < 2 ? ': tick one more to compare' : ''}
+              <button className="link" onClick={() => setTicked([])}>
+                Clear
+              </button>
+            </>
+          ) : (
+            'Tick 2 to 6 to compare them.'
+          )}
+        </p>
       )}
     </section>
   )
 
-  return (
-    <div className="panels watchv">
-      <nav className="wtabs" aria-label="Watchlists">
-        {[SMART[0], ...page.lists.map((l) => [l.list_id, l.name] as [ListKey, string])].map(([k, label]) => {
-          const n = rowsOf(page, k).length
-          const flagged = rowsOf(page, k).some(needsLook)
-          return (
-            <button key={String(k)} className={`wtab${shownKey === k ? ' on' : ''}`} aria-current={shownKey === k ? 'page' : undefined} onClick={() => setKey(k)}>
-              {label}
-              <em>{n}</em>
-              {flagged && k !== 'all' && <i className="dot" aria-label="Something needs a look" />}
-            </button>
-          )
-        })}
-        <span className="sep" />
-        {SMART.slice(1).map(([k, label]) => (
-          <button key={k} className={`wtab smart${shownKey === k ? ' on' : ''}`} aria-current={shownKey === k ? 'page' : undefined} onClick={() => setKey(k)}>
-            {label}
-            <em>{rowsOf(page, k).length}</em>
-          </button>
-        ))}
-        <span className="sep" />
-        {naming === 'new' ? (
-          nameField(saveName, 'New list name')
-        ) : (
-          <button
-            className="wtab"
-            onClick={() => {
-              setNameText('')
-              setNaming('new')
-            }}
-          >
-            + New list
-          </button>
-        )}
-      </nav>
-
-      {page.prices_note && <p className="notice">{readable(page.prices_note)}</p>}
-
-      {looks.length > 0 ? (
-        <div className="attn" role="region" aria-label="Needs a look">
-          <b>
-            {looks.length} {looks.length === 1 ? 'needs' : 'need'} a look
-          </b>
-          {looks.slice(0, 6).map(({ row: r, reason }) => (
-            <button key={r.cik} onClick={() => setPick(r.cik)} className={r.unseen ? 'new' : ''} {...menuOf(r)}>
-              <b>{r.ticker}</b> {readable(reason?.text ?? '')}
-            </button>
-          ))}
-          {looks.length > 6 && <button onClick={() => setKey('look')}>and {looks.length - 6} more</button>}
-        </div>
-      ) : (
-        rows.length > 0 && <p className="attn ok">Nothing here needs a look today.</p>
-      )}
-
+  const head = (
+    <>
       <div className="whead">
-        {naming === 'rename' ? (
-          nameField(saveName, 'List name')
-        ) : (
-          <h3>{listName(page, shownKey)}</h3>
+        {naming === 'rename' ? nameField(saveName, 'List name') : <h3>{name}</h3>}
+        {nMoved > 1 && (
+          <span className="segc" role="group" aria-label="Order the list">
+            {ORDERS.map(([key, label]) => (
+              <button key={key} className={order === key ? 'on' : ''} aria-pressed={order === key} onClick={() => setOrder(key)}>
+                {label}
+              </button>
+            ))}
+          </span>
         )}
-        <span className="meta">
+        <p className="meta">
           {rows.length} {rows.length === 1 ? 'company' : 'companies'}
           {avg !== null && (
             <>
-              {' '}
-              · average since report <b className={avg >= 0 ? 'up' : 'down'}>{signedPct(avg, 1)}</b>
+              {' · '}
+              <b className={`mono ${moveTone(avg)}`}>{movePct(avg)}</b> {nMoved > 1 ? 'average ' : ''}since the report
             </>
           )}
-        </span>
-        <span className="grow" />
-        <span className="find4 wadd">
-          <input
-            aria-label="Add a ticker"
-            placeholder={`Add to ${current ? current.name : page.lists[0]?.name ?? 'Watchlist'}`}
-            value={adding}
-            onChange={(e) => setAdding(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && void add()}
-          />
-          {busy && <Spinner />}
-        </span>
-        {queueAsk ? (
-          <span className="confirm">
-            <span>{queueAsk.text}</span>
-            {queueAsk.tickers.length > 0 && (
-              <button className="btn2 sm primary2" onClick={() => void queue()}>
-                Add to the line
-              </button>
-            )}
-            <button className="btn2 sm quiet" onClick={() => setQueueAsk(null)}>
-              {queueAsk.tickers.length > 0 ? 'Cancel' : 'OK'}
-            </button>
-          </span>
-        ) : takeAsk ? (
-          <span className="confirm">
-            <span>{takeAsk.text}</span>
-            <button className="btn2 sm primary2" onClick={() => void writeTakes()}>
-              Write takes
-            </button>
-            <button className="btn2 sm quiet" onClick={() => setTakeAsk(null)}>
-              Cancel
-            </button>
-          </span>
-        ) : (
-          <button className="btn2 sm" disabled={queueN === 0} onClick={() => void askQueue()} title={queueN === 0 ? 'Every company here is already in the report line.' : 'Every company not in the line: an update when it has a report and something is out of date, a full report when it has none'}>
-            Queue{queueN ? ` ${queueN}` : ''}
-          </button>
-        )}
-        {!queueAsk && !takeAsk && (
-          <button className="btn2 sm" disabled={takeN === 0} onClick={askTake} title="Dig deeper’s AI take on each company with a report and no take from the last 7 days">
-            Write {takeN ? `${takeN} ` : ''}
-            {takeN === 1 ? 'take' : 'takes'}
-          </button>
-        )}
+          {nMoved > 1 && ` · ${moved.up.length} up, ${moved.down.length} down${moved.flat.length ? `, ${moved.flat.length} flat` : ''}`}
+        </p>
+      </div>
+      <div className="wtools">
+        <input
+          className="textfield"
+          aria-label="Add a ticker"
+          placeholder={`Add to ${current ? current.name : page.lists[0]?.name ?? 'Watchlist'}`}
+          value={adding}
+          onChange={(e) => setAdding(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && void add()}
+        />
+        {busy && <Spinner />}
+        <button
+          className="btn2 sm quiet"
+          disabled={queueN === 0}
+          onClick={() => void askQueue()}
+          title={queueN === 0 ? 'Every company here is already in the report line.' : `${queueN} not in the line: an update when it has a report and something is out of date, a full report when it has none`}
+        >
+          Queue reports
+        </button>
+        <button className="btn2 sm quiet" disabled={takeN === 0} onClick={askTake} title="Dig deeper’s AI take on each company with a report and no take from the last 7 days">
+          Write {takeN ? `${takeN} ` : ''}
+          {takeN === 1 ? 'take' : 'takes'}
+        </button>
         <button className="btn2 sm quiet" disabled={!rows.length} onClick={() => void exportCsv()}>
           Export CSV
         </button>
@@ -653,7 +668,8 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
           </>
         )}
       </div>
-
+      {queueAsk?.from === 'list' && queueQuestion}
+      {takeAsk && <Ask text={takeAsk.text} yes="Write takes" onYes={() => void writeTakes()} onNo={() => setTakeAsk(null)} />}
       {takeLine && (
         <TakeStrip
           line={takeLine}
@@ -662,58 +678,124 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
           onClear={() => void window.tearsheet.clearTakeLine().then(answer)}
         />
       )}
+    </>
+  )
 
-      {page.rows.length === 0 ? (
-        <section className="glass p wfirst">
-          <h4>
-            <span>Start a watchlist</span>
-          </h4>
-          <p>Type tickers in the box above (MU, AMD…) to follow their price against each report’s low, base and high, and hear when one crosses a line. Companies with no report yet can be watched too.</p>
-          <p className="fine">{ADVICE_SHORT}</p>
-        </section>
-      ) : (
-        <div className="wsplit">
-          {listColumn}
-          {compareOn ? (
-            <Compare rows={page.rows.filter((r) => ticked.includes(r.cik))} order={ticked} onClear={() => setTicked([])} onRemove={(cik) => setTicked((t) => t.filter((c) => c !== cik))} menuOf={menuOf} />
-          ) : row ? (
-            <Detail
-              key={row.cik}
-              row={row}
-              lists={page.lists}
-              listsOpen={lists}
-              onListsOpen={setListsOpen}
-              newFor={newFor}
-              onNewFor={(on) => {
-                setNameText('')
-                setNewFor(on)
-              }}
-              newField={nameField(() => newListWith(row.cik), 'New list name')}
-              onToggleIn={(l) => void toggleIn(l, row)}
-              onTakeOut={(l) => void takeOut(l, row)}
-              onStop={() => void stopWatching(row)}
-              onAlert={(c) => void setAlert(row, c)}
-              onOpenReport={onOpenReport}
-              onDig={() => onDig({ cik: row.cik, ticker: row.ticker })}
-              onQueue={() => {
-                setQueueAsk(null)
-                // A company with a report is queued as an update; one without gets a full report.
-                const existing = row.levels ? 'update' : 'full'
-                void window.tearsheet.planLine([row.ticker], { existing }).then((p) => {
-                  const plan = answerOf(p)
-                  if (plan?.items.length) {
-                    const text = row.levels ? planSummary(plan, perReportOf(plan.line), callsPerReportOf(plan.line)) : `${row.ticker}: ${plan.items[0].official ? 'an official prediction' : 'a report, not an official prediction (one was made in the last 30 days)'}.`
-                    setQueueAsk({ tickers: [row.ticker], text, existing })
-                  } else if (plan?.skipped.some((s) => s.kind === 'up_to_date')) setQueueAsk({ tickers: [], text: nothingToQueue(plan, 1), existing })
-                  else onNotify('Can’t queue it', plan?.skipped.map((s) => s.reason).join(' '), 'stop')
-                })
-              }}
-              onSaved={reload}
-              menu={menuOf(row)}
-            />
-          ) : null}
+  const tab = (k: ListKey, label: string, flagged = false) => (
+    <button key={String(k)} className={`wtab${shownKey === k ? ' on' : ''}`} aria-current={shownKey === k ? 'page' : undefined} onClick={() => setKey(k)}>
+      {label} <em className="mono">{rowsOf(page, k).length}</em>
+      {flagged && <i className="dot new" role="img" aria-label="Something needs a look" />}
+    </button>
+  )
+  const right = compareOn ? (
+    <Compare rows={page.rows.filter((r) => ticked.includes(r.cik))} order={ticked} onClear={() => setTicked([])} onRemove={(cik) => setTicked((t) => t.filter((c) => c !== cik))} menuOf={menuOf} />
+  ) : row ? (
+    <Detail
+      key={row.cik}
+      row={row}
+      lists={page.lists}
+      listsOpen={lists}
+      onListsOpen={setListsOpen}
+      newFor={newFor}
+      onNewFor={(on) => {
+        setNameText('')
+        setNewFor(on)
+      }}
+      newField={nameField(() => newListWith(row.cik), 'New list name')}
+      onToggleIn={(l) => void toggleIn(l, row)}
+      onTakeOut={(l) => void takeOut(l, row)}
+      onStop={() => void stopWatching(row)}
+      onAlert={(c) => void setAlert(row, c)}
+      onOpenReport={onOpenReport}
+      onDig={() => onDig({ cik: row.cik, ticker: row.ticker })}
+      onQueue={() => void askQueueOne(row)}
+      question={queueAsk?.from === row.cik ? queueQuestion : null}
+      onSaved={reload}
+      menu={menuOf(row)}
+    />
+  ) : null
+
+  return (
+    <div className="panels watchv">
+      <nav className="wtabs" aria-label="Watchlists">
+        {tab(...SMART[0])}
+        {page.lists.map((l) => tab(l.list_id, l.name, rowsOf(page, l.list_id).some(needsLook)))}
+        {SMART.slice(1).map(([k, label]) => tab(k, label))}
+        {naming === 'new' ? (
+          nameField(saveName, 'New list name')
+        ) : (
+          <button
+            className="wtab new"
+            onClick={() => {
+              setNameText('')
+              setNaming('new')
+            }}
+          >
+            <Icon d={ICON.plus} />
+            New list
+          </button>
+        )}
+      </nav>
+
+      {page.prices_note && <p className="notice wline">{readable(page.prices_note)}</p>}
+
+      {looks.length > 0 && (
+        <div className="wline attn" role="region" aria-label="Needs a look">
+          <b>
+            {looks.length} {looks.length === 1 ? 'needs' : 'need'} a look
+          </b>
+          {byReason(looks.slice(0, 6)).map(({ text, looks: same }) => (
+            <span key={text ?? 'new'}>
+              {text === null && <span>{same.length === 1 ? 'New alert' : 'New alerts'}</span>}
+              {same.map(({ row: r, reason }) => (
+                <button key={r.cik} onClick={() => setPick(r.cik)} title={reason ? readable(reason.text) : undefined} {...menuOf(r)}>
+                  <b>{r.ticker}</b>
+                  {same.length === 1 && text && ` ${text}`}
+                </button>
+              ))}
+              {same.length > 1 && text && <span>{text}</span>}
+            </span>
+          ))}
+          {looks.length > 6 && <button onClick={() => setKey('look')}>and {looks.length - 6} more</button>}
         </div>
       )}
+
+      <div className={`wsplit${right ? '' : ' solo'}`}>
+        <div className="wleft">
+          {head}
+          {page.rows.length === 0 ? (
+            <section className="wfirst">
+              <h4>Start a watchlist</h4>
+              <p>Type tickers in the box above (MU, AMD…) to follow their price against each report’s low, base and high, and hear when one crosses a line. Companies with no report yet can be watched too.</p>
+              <p className="fine">{ADVICE_SHORT}</p>
+            </section>
+          ) : (
+            <>
+              {list}
+              <UpDown name={name} rows={rows} asOf={page.as_of} picked={compareOn ? null : row?.cik ?? null} onPick={setPick} onKeyDown={onListKey} menuOf={menuOf} />
+            </>
+          )}
+        </div>
+        {right}
+      </div>
+    </div>
+  )
+}
+
+// A question before something is started, on a line of its own where it was asked. With nothing to
+// say yes to it only tells why, with OK.
+function Ask({ text, yes, onYes, onNo }: { text: string; yes: string | null; onYes: () => void; onNo: () => void }) {
+  return (
+    <div className="wline confirm wask">
+      <span>{text}</span>
+      {yes && (
+        <button className="btn2 sm primary2" onClick={onYes}>
+          {yes}
+        </button>
+      )}
+      <button className="btn2 sm quiet" onClick={onNo}>
+        {yes ? 'Cancel' : 'OK'}
+      </button>
     </div>
   )
 }
@@ -727,7 +809,7 @@ interface DetailProps {
   onListsOpen: (open: boolean) => void
   newFor: boolean
   onNewFor: (on: boolean) => void
-  newField: React.ReactNode
+  newField: ReactNode
   onToggleIn: (l: WatchList) => void
   onTakeOut: (l: WatchList) => void
   onStop: () => void
@@ -737,10 +819,12 @@ interface DetailProps {
   onOpenReport: (reportId: string) => void
   onDig: () => void
   onQueue: () => void
+  // The question before this company is queued, once asked.
+  question: ReactNode
   onSaved: () => void
 }
 
-function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField, onToggleIn, onTakeOut, onStop, onAlert, onOpenReport, onDig, onQueue, onSaved, menu }: DetailProps) {
+function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField, onToggleIn, onTakeOut, onStop, onAlert, onOpenReport, onDig, onQueue, question, onSaved, menu }: DetailProps) {
   const lv = row.levels
   const [span, setSpan] = useState(252)
   const [series, setSeries] = useState<{ dates: string[]; close: number[] } | null>(null)
@@ -803,19 +887,74 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
   const flip = flipOf(row)
   const inLists = lists.filter((l) => row.lists.includes(l.list_id))
   const day = row.price !== null && row.previous_close ? row.price / row.previous_close - 1 : null
+  const share = row.price !== null && lv?.report_price != null ? row.price - lv.report_price : null
+  // The move note says the move in full, so the engine's own line about it is left out; "No report
+  // yet" is said below, where a report can be queued.
+  const reasons = row.reasons.filter((r) => (r.kind !== 'moved' || !row.move_note) && r.text !== 'No report yet.')
+  const move = (
+    <>
+      {row.move_note && (
+        <p className={`wmove${row.reasons.some((r) => r.kind === 'moved') ? ' big' : ''}`}>
+          <Spark path={row.since_path} />
+          <span>{readable(row.move_note)}</span>
+        </p>
+      )}
+      {reasons.length > 0 && (
+        <ul className="reasons">
+          {reasons.map((r) => (
+            <li key={r.kind} className={r.kind}>
+              {readable(r.text)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
 
   return (
     <section className="wdet" aria-label={`${row.ticker}, ${row.name}`}>
       <div className="dhead" onContextMenu={menu?.onContextMenu}>
-        <h3>{row.ticker}</h3>
-        <span className="nm">{row.name}</span>
-        <Tag rating={lv?.rating} />
-        {lv?.capped && <span className="pill hold" title="A red flag holds the rating at Hold">Capped</span>}
-        <span className="grow" />
-        <span className="big">{row.price === null ? '—' : money.format(row.price)}</span>
-        {day !== null && <span className={day >= 0 ? 'up' : 'down'}>{signedPct(day, 1)}</span>}
-        {row.price_date && <span className="mut">{shortDate(row.price_date)} close{row.stale ? ' (old)' : ''}</span>}
+        <h3>
+          {row.ticker} <span className="nm">{row.name}</span>
+        </h3>
+        <p>
+          <Rate rating={lv?.rating} />
+          {lv?.capped && (
+            <span className="rate hold" title="A red flag holds the rating at Hold">
+              Capped
+            </span>
+          )}
+          <b className="mono">{row.price === null ? '—' : money.format(row.price)}</b>
+          {day !== null && <span className={`mono ${moveTone(day)}`}>{movePct(day)}</span>}
+          {row.price_date && (
+            <span className="mut">
+              {shortDate(row.price_date)} close{row.stale ? ' (old)' : ''}
+            </span>
+          )}
+          {row.queued && <span className="rate run">{row.queued === 'writing' ? 'Being written now' : 'In the report line'}</span>}
+        </p>
       </div>
+
+      {lv ? (
+        <div className="wsp">
+          <div className="wsph">
+            <span className="eyebrow">Since the report</span>
+            <span className="mut">
+              {shortDate(lv.report_date)} {lv.source === 'prediction' ? 'prediction' : 'report'} · {ageWords(lv.report_date)}
+            </span>
+          </div>
+          <div className="wspb">
+            <b className={`mono ${moveTone(row.since_report)}`}>{movePct(row.since_report)}</b>
+            <span>
+              <ThenNow row={row} />
+              {share !== null && <small className="mono mut">{perShare(share)} a share</small>}
+            </span>
+          </div>
+          {move}
+        </div>
+      ) : (
+        move
+      )}
 
       <div className="mem">
         <span className="mut">In</span>
@@ -824,7 +963,7 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
             <span className="mchip" key={l.list_id}>
               {l.name}
               <button aria-label={`Take ${row.ticker} out of ${l.name}`} onClick={() => onTakeOut(l)}>
-                ×
+                <Icon d={ICON.x} />
               </button>
             </span>
           ))
@@ -833,7 +972,8 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
         )}
         <span className="relw">
           <button className="link" aria-expanded={listsOpen} onClick={() => onListsOpen(!listsOpen)}>
-            + Add to a list
+            <Icon d={ICON.plus} />
+            Add to a list
           </button>
           {listsOpen && (
             <div className="wpop" role="dialog" aria-label={`Lists for ${row.ticker}`} onKeyDown={(e) => e.key === 'Escape' && onListsOpen(false)}>
@@ -854,29 +994,11 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
             </div>
           )}
         </span>
-        {row.queued && <span className="pill run">{row.queued === 'writing' ? 'Being written now' : 'In the report line'}</span>}
       </div>
 
-      {row.move_note && (
-        <p className={`wmove${row.reasons.some((r) => r.kind === 'moved') ? ' big' : ''}`}>
-          <Spark path={row.since_path} />
-          <span>{readable(row.move_note)}</span>
-        </p>
-      )}
-
-      {row.reasons.some((r) => r.kind !== 'moved' || !row.move_note) && (
-        <ul className="reasons">
-          {row.reasons.filter((r) => r.kind !== 'moved' || !row.move_note).map((r) => (
-            <li key={r.kind} className={r.kind}>
-              {readable(r.text)}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="glass p">
+      <div className="wsec">
         <h4>
-          <span>{lv?.bear != null ? 'Price, then the report’s 12-month range' : 'Price'}</span>
+          {lv?.bear != null ? 'Price, then the report’s 12-month range' : 'Price'}
           <span className="segc" role="group" aria-label="How far back">
             {SPANS.map(([d, label]) => (
               <button key={d} className={span === d ? 'on' : ''} aria-pressed={span === d} onClick={() => setSpan(d)}>
@@ -896,10 +1018,10 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
       </div>
 
       {lv ? (
-        <div className="wgrid">
-          <div className="glass p">
+        <>
+          <div className="wsec">
             <h4>
-              <span>Key numbers</span>
+              Key numbers
               {reportId && (
                 <span className="wlinks">
                   <button className="link" onClick={onDig}>
@@ -912,38 +1034,53 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
               )}
             </h4>
             <dl className="kv">
-              <dt>Base case</dt>
-              <dd>
-                {lv.base === null ? '—' : money.format(lv.base)} {row.to_base !== null && <small className={row.to_base >= 0 ? 'up' : 'down'}>{signedPct(row.to_base, 0)}</small>}
-              </dd>
-              <dt>Low – high</dt>
-              <dd>{lv.bear === null || lv.bull === null ? '—' : `${money.format(lv.bear)} – ${money.format(lv.bull)}`}</dd>
-              <dt>Since the report{lv.report_price !== null ? ` (${money.format(lv.report_price)})` : ''}</dt>
-              <dd className={row.since_report === null ? '' : row.since_report >= 0 ? 'up' : 'down'}>{signedPct(row.since_report, 1)}</dd>
-              <dt>Score · uncertainty</dt>
-              <dd>
-                {lv.score_percentile ?? '—'} · {lv.uncertainty ? UNCERTAINTY[lv.uncertainty] ?? lv.uncertainty : '—'}
-              </dd>
-              <dt>Rating changes at</dt>
-              <dd>{flip ? `${flip.above ? 'above' : 'below'} ${money.format(flip.price)} → ${flip.to}` : lv.rating ? 'not by price alone' : '—'}</dd>
-              <dt>Report</dt>
-              <dd>
-                {shortDate(lv.report_date)}
-                {lv.official ? ', official' : ''}
-              </dd>
-              <dt>Next official prediction</dt>
-              <dd>{row.slot_open ? 'now' : row.official_from ? `from ${shortDate(row.official_from)}` : '—'}</dd>
+              <div>
+                <dt>Base case</dt>
+                <dd>
+                  {lv.base === null ? '—' : money.format(lv.base)} {row.to_base !== null && <span className={moveTone(row.to_base, 0)}>{movePct(row.to_base, 0)}</span>}
+                </dd>
+              </div>
+              <div>
+                <dt>Low–high</dt>
+                <dd>{lv.bear === null || lv.bull === null ? '—' : `${money.format(lv.bear)}–${money.format(lv.bull)}`}</dd>
+              </div>
+              <div>
+                <dt>Since the report{lv.report_price !== null ? ` (${money.format(lv.report_price)})` : ''}</dt>
+                <dd className={moveTone(row.since_report)}>{movePct(row.since_report)}</dd>
+              </div>
+              <div>
+                <dt>Score · uncertainty</dt>
+                <dd>
+                  {lv.score_percentile ?? '—'} · {lv.uncertainty ? UNCERTAINTY[lv.uncertainty] ?? lv.uncertainty : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt>Rating changes at</dt>
+                <dd>{flip ? `${flip.above ? 'above' : 'below'} ${money.format(flip.price)} → ${flip.to}` : lv.rating ? 'not by price alone' : '—'}</dd>
+              </div>
+              <div>
+                <dt>Report</dt>
+                <dd>
+                  {shortDate(lv.report_date)}
+                  {lv.official ? ', official' : ''}
+                </dd>
+              </div>
+              <div>
+                <dt>Next official prediction</dt>
+                <dd>{row.slot_open ? 'now' : row.official_from ? `from ${shortDate(row.official_from)}` : '—'}</dd>
+              </div>
+              <div className="wqueue">
+                <button className="link" onClick={onQueue} disabled={row.queued !== null}>
+                  {row.slot_open ? 'Queue an update (official)' : 'Queue an update'}
+                </button>
+              </div>
             </dl>
-            <p className="fine">
-              <button className="link" onClick={onQueue} disabled={row.queued !== null}>
-                {row.slot_open ? 'Queue an update (official)' : 'Queue an update'}
-              </button>
-            </p>
+            {question}
           </div>
 
-          <div className="glass p">
+          <div className="wsec">
             <h4>
-              <span>Six factors</span>
+              Six factors
               <span className="mut">percentile among peers</span>
             </h4>
             {factors === null ? (
@@ -956,16 +1093,18 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
                     <i>
                       <s style={{ width: `${f.percentile}%` }} />
                     </i>
-                    <small>{f.percentile}</small>
+                    <b className="mono">{f.percentile}</b>
                   </div>
                 ))}
               </div>
             )}
           </div>
 
-          <div className="glass p">
+          <div className="wsec">
             <h4>
-              <span>Tell me when</span>
+              <span>
+                <Icon d={ICON.bell} /> Tell me when
+              </span>
               <span className="mut">for {row.ticker}, in every list</span>
             </h4>
             <div className="alerts">
@@ -1000,78 +1139,65 @@ function Detail({ row, lists, listsOpen, onListsOpen, newFor, onNewFor, newField
             </div>
             <p className="fine">Checked on each day’s close while Tearsheet is open; ⌘W keeps it open.</p>
           </div>
-
-          <div className="glass p">
-            <h4>
-              <span>My note</span>
-              <span className="mut">{noteSaved ?? 'kept on this Mac'}</span>
-            </h4>
-            <textarea
-              className="wnote"
-              aria-label={`Note on ${row.ticker}`}
-              placeholder={`Why am I watching ${row.ticker}?`}
-              maxLength={10000}
-              value={note}
-              onChange={(e) => {
-                const text = e.target.value
-                setNote(text)
-                setNoteSaved(null)
-                unsaved.current = text
-                window.clearTimeout(saveTimer.current)
-                saveTimer.current = window.setTimeout(() => saveNote(text), 800)
-              }}
-              onBlur={() => note !== row.note && saveNote(note)}
-            />
-            {events.length > 0 && (
-              <>
-                <h4 className="evh">
-                  <span>Recent alerts</span>
-                </h4>
-                <ul className="events">
-                  {events.map((e) => (
-                    <li key={e.event_id}>
-                      <span className="mut">{shortDate(e.close_date)}</span> {readable(e.text)}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </div>
-        </div>
+        </>
       ) : (
-        <div className="glass p">
+        <div className="wsec">
           <div className="empty">
             <b>{row.ticker} has no report yet.</b>
             <span>{row.queued ? 'It’s in the report line. Its first report will be an official prediction.' : 'Queue one to get a rating, a base case and a range. Its first report is an official prediction.'}</span>
           </div>
-          {!row.queued && (
-            <p>
-              <button className="btn2" onClick={onQueue}>
+          {question ??
+            (!row.queued && (
+              <button className="btn2 sm" onClick={onQueue}>
                 Queue a report
               </button>
-            </p>
-          )}
-          <h4>
-            <span>My note</span>
-          </h4>
-          <textarea
-            className="wnote"
-            aria-label={`Note on ${row.ticker}`}
-            placeholder={`Why am I watching ${row.ticker}?`}
-            value={note}
-            onChange={(e) => {
-              const text = e.target.value
-              setNote(text)
-              unsaved.current = text
-              window.clearTimeout(saveTimer.current)
-              saveTimer.current = window.setTimeout(() => saveNote(text), 800)
-            }}
-            onBlur={() => note !== row.note && saveNote(note)}
-          />
+            ))}
+        </div>
+      )}
+
+      <div className="wsec">
+        <h4>
+          My note
+          <span className="mut">{noteSaved ?? 'kept on this Mac'}</span>
+        </h4>
+        <textarea
+          className="wnote"
+          aria-label={`Note on ${row.ticker}`}
+          placeholder={`Why am I watching ${row.ticker}?`}
+          maxLength={10000}
+          value={note}
+          onChange={(e) => {
+            const text = e.target.value
+            setNote(text)
+            setNoteSaved(null)
+            unsaved.current = text
+            window.clearTimeout(saveTimer.current)
+            saveTimer.current = window.setTimeout(() => saveNote(text), 800)
+          }}
+          onBlur={() => note !== row.note && saveNote(note)}
+        />
+      </div>
+
+      {events.length > 0 && (
+        <div className="wsec">
+          <h4>Recent alerts</h4>
+          <ul className="events hair">
+            {events.map((e) => (
+              <li key={e.event_id}>
+                <span className="mono">{shortDate(e.close_date)}</span> {readable(e.text)}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </section>
   )
+}
+
+// A move in dollars a share: "+$65.14", "−$29.95", and "$0.00" with no sign.
+function perShare(v: number): string {
+  const size = money.format(Math.abs(v))
+  return `${size === '$0.00' ? '' : v < 0 ? '−' : '+'}${size}`
 }
 
 // ---------- 2 to 6 ticked: the Prediction log's compare chart ----------
@@ -1107,12 +1233,13 @@ function Compare({ rows, order, onClear, onRemove, menuOf }: { rows: WatchRow[];
   return (
     <section className="wdet" aria-label="Comparing">
       <div className="dhead">
-        <h3>Comparing {picks.length}</h3>
-        <span className="nm">{picks.map((p) => p.ticker).join(', ')}</span>
-        <span className="grow" />
-        <button className="btn2 sm quiet" onClick={onClear}>
-          Back to one company
-        </button>
+        <span className="wback">
+          <h3>Comparing {picks.length}</h3>
+          <button className="btn2 sm quiet" onClick={onClear}>
+            Back to one company
+          </button>
+        </span>
+        <p className="mut">{picks.map((p) => p.ticker).join(', ')}</p>
       </div>
       <div className="logv">
         {series ? (
@@ -1124,7 +1251,7 @@ function Compare({ rows, order, onClear, onRemove, menuOf }: { rows: WatchRow[];
           </p>
         )}
       </div>
-      <div className="glass p">
+      <div className="wtable">
         <table className="t compact">
           <thead>
             <tr>
@@ -1144,14 +1271,14 @@ function Compare({ rows, order, onClear, onRemove, menuOf }: { rows: WatchRow[];
                 <tr key={p.cik} {...menuOf?.(r)}>
                   <td className="tk">{r.ticker}</td>
                   <td>
-                    <Tag rating={r.levels?.rating} />
+                    <Rate rating={r.levels?.rating} />
                   </td>
-                  <td className={`r ${r.since_report === null ? '' : r.since_report >= 0 ? 'up' : 'down'}`}>{signedPct(r.since_report, 1)}</td>
-                  <td className={`r ${r.to_base === null ? '' : r.to_base >= 0 ? 'up' : 'down'}`}>{signedPct(r.to_base, 0)}</td>
+                  <td className={`r mono ${moveTone(r.since_report)}`}>{movePct(r.since_report)}</td>
+                  <td className={`r mono ${moveTone(r.to_base, 0)}`}>{movePct(r.to_base, 0)}</td>
                   <td>
                     <Bar row={r} />
                   </td>
-                  <td className="r">{flip ? `${money.format(flip.price)} → ${flip.to}` : '—'}</td>
+                  <td className="r mono">{flip ? `${money.format(flip.price)} → ${flip.to}` : '—'}</td>
                 </tr>
               )
             })}

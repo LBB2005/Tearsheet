@@ -1,22 +1,28 @@
-// The Watchlist's price chart for one company: its closes over the chosen span, then, in a band
-// of its own to the right, the report's 12-month range fanned out from the report's close to the
-// low, base and high, with the price where the rating would change as a dotted line. Every price
-// is in the last close's shares (the engine divides by any split since the report).
+// The Watchlist's price chart for one company: its closes over the chosen span, then, to the
+// right, the report's 12-month range fanned out from the report's close to the low, base and high,
+// with the price where the rating would change as a dashed line. It lies flat on the page. Every
+// price label sits in a gutter at the right, so none covers a line: the high, base and low at the
+// ends of their lines, the last close on a tag, and the scale's own prices where there is room.
+// Every price is in the last close's shares (the engine divides by any split since the report).
 
-import { useMemo, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 
 import type { WatchLevels, WatchRow } from '../../shared/protocol'
 import { niceTicks } from '../chart/series'
 import { shortDate } from '../nav'
 import { money } from '../shell/Sidebar'
-import { flipOf } from './watch'
+import { flipOf, movePct } from './watch'
 
-const W = 760
-const H = 260
-const L = 54
-const R = 16
-const T = 14
+// Drawn at the width it is given, so its words stay one size; this wide until it is measured.
+const FIRST_W = 760
+const H = 240
+const R = 86
+// The plot starts under a strip for the report's day, which no line reaches.
+const T = 24
 const B = 26
+// The least room between two labels in the gutter.
+const APART = 16
 
 export interface PriceChartProps {
   row: WatchRow
@@ -38,14 +44,44 @@ function fan(start: number, lv: WatchLevels): { bear: number[]; base: number[]; 
   return { bear: path(lv.bear, true), base: path(lv.base, false), bull: path(lv.bull, true) }
 }
 
+export interface GutterLabel {
+  kind: 'hi' | 'mid' | 'lo' | 'last'
+  text: string
+  // Where it points, and where it is written once the labels are kept apart.
+  y: number
+  at: number
+}
+
+// The gutter's labels from the top down, each at its price, moved only as far as it takes to keep
+// `gap` between them and to stay inside the plot.
+export function apart(labels: Omit<GutterLabel, 'at'>[], gap: number, top: number, bottom: number): GutterLabel[] {
+  const out = [...labels].sort((a, b) => a.y - b.y).map((l) => ({ ...l, at: l.y }))
+  out.forEach((l, i) => (l.at = Math.max(l.at, i ? out[i - 1].at + gap : top)))
+  for (let i = out.length - 1; i >= 0; i--) out[i].at = Math.min(out[i].at, i === out.length - 1 ? bottom : out[i + 1].at - gap)
+  return out
+}
+
 export function PriceChart({ row, dates, close, span }: PriceChartProps) {
   const [hover, setHover] = useState<number | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const [W, setW] = useState(FIRST_W)
+  const fill = useId()
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    const size = () => el.clientWidth > 0 && setW(el.clientWidth)
+    size()
+    const watch = new ResizeObserver(() => flushSync(size))
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
   const lv = row.levels
   const drawn = useMemo(() => {
     const from = Math.max(0, close.length - span)
     const ds = dates.slice(from)
     const cs = close.slice(from)
     const n = cs.length
+    if (n < 2) return null
     const future = lv && lv.bear !== null ? Math.round(n * 0.55) : 0
     const slots = Math.max(2, n + future)
     // The close the report was priced at: its date, else the newest close before it.
@@ -60,9 +96,10 @@ export function PriceChart({ row, dates, close, span }: PriceChartProps) {
     const pad = (hi - lo) * 0.06 || 1
     lo -= pad
     hi += pad
-    const x = (i: number) => L + (i / (slots - 1)) * (W - L - R)
+    const x = (i: number) => 1 + (i / (slots - 1)) * (W - R - 1)
     const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B)
     const line = cs.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('')
+    const area = `${line}L${x(n - 1).toFixed(1)} ${H - B}L${x(0).toFixed(1)} ${H - B}Z`
     const fanStart = ri >= 0 ? ri : n - 1
     const fanX = (k: number) => x(fanStart + ((slots - 1 - fanStart) * k) / 24)
     const fanPath = (vals: number[]) => vals.map((v, k) => `${k ? 'L' : 'M'}${fanX(k).toFixed(1)} ${y(v).toFixed(1)}`).join('')
@@ -76,100 +113,133 @@ export function PriceChart({ row, dates, close, span }: PriceChartProps) {
       if (m !== last && i > 2) months.push({ i, label: MONTHS[Number(m.slice(5, 7)) - 1] + (m.endsWith('-01') ? ` ${m.slice(0, 4)}` : '') })
       last = m
     })
-    const every = Math.ceil(months.length / 7)
-    return { ds, cs, n, slots, ri, f, flip, lo, hi, x, y, line, fanPath, bandPath, fanStart, months: months.filter((_, k) => k % every === 0), ticks: niceTicks(lo, hi, 4) }
-  }, [dates, close, span, lv, row])
-
-  if (drawn.n < 2) return <p className="wempty">Not enough closes stored to draw a chart yet.</p>
-  const { ds, cs, n, slots, ri, f, flip, x, y, line, fanPath, bandPath, months, ticks } = drawn
-  const futureX = x(n - 1)
+    const every = Math.ceil(months.length / Math.max(3, Math.floor(x(n - 1) / 62)))
+    const labels = apart(
+      [
+        ...(f && lv
+          ? [
+              { kind: 'hi' as const, text: `High ${short(lv.bull!)}`, y: y(lv.bull!) },
+              { kind: 'mid' as const, text: `Base ${short(lv.base!)}`, y: y(lv.base!) },
+              { kind: 'lo' as const, text: `Low ${short(lv.bear!)}`, y: y(lv.bear!) }
+            ]
+          : []),
+        { kind: 'last', text: money.format(cs[n - 1]), y: y(cs[n - 1]) }
+      ],
+      APART,
+      T,
+      H - B
+    )
+    const ticks = niceTicks(lo, hi, 4).map((v) => ({ v, y: y(v), named: labels.every((l) => Math.abs(l.at - y(v)) >= APART + 6) }))
+    return { ds, cs, n, slots, ri, f, flip, x, y, line, area, fanPath, bandPath, months: months.filter((m, k) => k % every === 0 && x(m.i) > 28), ticks, labels }
+  }, [dates, close, span, lv, row, W])
 
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    const box = e.currentTarget.getBoundingClientRect()
-    const px = ((e.clientX - box.left) / box.width) * W
-    const i = Math.round(((px - L) / (W - L - R)) * (slots - 1))
-    setHover(i >= 0 && i < n ? i : null)
+    if (!drawn) return
+    const at = e.currentTarget.getBoundingClientRect()
+    const px = ((e.clientX - at.left) / at.width) * W
+    const i = Math.round(((px - 1) / (W - R - 1)) * (drawn.slots - 1))
+    setHover(i >= 0 && i < drawn.n ? i : null)
+  }
+
+  const chart = () => {
+    if (!drawn) return <p className="wempty">Not enough closes stored to draw a chart yet.</p>
+    const { ds, cs, n, ri, f, flip, x, y, line, area, fanPath, bandPath, months, ticks, labels } = drawn
+    const end = W - R
+    const now = x(n - 1)
+    const reportX = ri >= 0 ? x(ri) : 0
+    const at = hover !== null && hover < n ? hover : null
+    return (
+      <>
+        <svg viewBox={`0 0 ${W} ${H}`} height={H} role="img" aria-label={`${row.ticker} closes${f ? ' and the report’s 12-month range' : ''}`} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+          <defs>
+            <linearGradient id={fill} x1="0" y1="0" x2="0" y2="1">
+              <stop className="from" offset="0" />
+              <stop className="to" offset="1" />
+            </linearGradient>
+          </defs>
+          {ticks.map((t) => (
+            <g key={t.v}>
+              <line className="gy" x1={0} x2={end} y1={t.y} y2={t.y} />
+              {t.named && (
+                <text className="gl" x={end + 8} y={t.y + 4}>
+                  {short(t.v)}
+                </text>
+              )}
+            </g>
+          ))}
+          {months.map((m) => (
+            <text key={m.i} className="gl" x={x(m.i)} y={H - 7} textAnchor="middle">
+              {m.label}
+            </text>
+          ))}
+          <path className="area" d={area} fill={`url(#${fill})`} />
+          {f && lv && (
+            <g>
+              <path className="band" d={bandPath(f.bull, f.bear)} />
+              <path className="hi" d={fanPath(f.bull)} />
+              <path className="lo" d={fanPath(f.bear)} />
+              <path className="mid" d={fanPath(f.base)} />
+              <text className="gl" x={(now + end) / 2} y={H - 7} textAnchor="middle">
+                Next 12 months
+              </text>
+              {ri >= 0 && (
+                <>
+                  <line className="when" x1={reportX} x2={reportX} y1={4} y2={H - B} />
+                  <text className="gl" x={reportX + (reportX > 110 ? -7 : 7)} y={12} textAnchor={reportX > 110 ? 'end' : 'start'}>
+                    Report {shortDate(lv.report_date)}
+                  </text>
+                </>
+              )}
+            </g>
+          )}
+          {flip && (
+            <g>
+              <line className="flip" x1={0} x2={end} y1={y(flip.price)} y2={y(flip.price)} />
+              <text className={`gl ${flip.to.toLowerCase()}`} x={4} y={y(flip.price) - 6}>
+                {flip.to} {flip.above ? 'above' : 'below'} {short(flip.price)}
+              </text>
+            </g>
+          )}
+          <path className="price" d={line} />
+          <circle className="dot" cx={now} cy={y(cs[n - 1])} r={3} />
+          {labels.map((l) =>
+            l.kind === 'last' ? (
+              <g key={l.kind} className="last">
+                <rect x={end + 3} y={l.at - 9} width={l.text.length * 6.6 + 10} height={18} />
+                <text className="gl" x={end + 8} y={l.at + 4}>
+                  {l.text}
+                </text>
+              </g>
+            ) : (
+              <text key={l.kind} className={`gl ${l.kind}`} x={end + 8} y={l.at + 4}>
+                {l.text}
+              </text>
+            )
+          )}
+          {at !== null && (
+            <g>
+              <line className="guide" x1={x(at)} x2={x(at)} y1={T} y2={H - B} />
+              <circle className="dot" cx={x(at)} cy={y(cs[at])} r={4} />
+            </g>
+          )}
+        </svg>
+        <p className="wread" aria-live="polite">
+          {at !== null ? (
+            <>
+              {shortDate(ds[at])}: <b className="mono">{money.format(cs[at])}</b>
+              {lv?.base != null && <> · to base {movePct(lv.base / cs[at] - 1)}</>}
+            </>
+          ) : (
+            <>Point at the chart to read a close.</>
+          )}
+        </p>
+      </>
+    )
   }
 
   return (
-    <div className="wchart">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${row.ticker} closes${f ? ' and the report’s 12-month range' : ''}`} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
-        {ticks.map((v) => (
-          <g key={v}>
-            <line className="gy" x1={L} x2={W - R} y1={y(v)} y2={y(v)} />
-            <text className="gl" x={L - 6} y={y(v) + 4} textAnchor="end">
-              {short(v)}
-            </text>
-          </g>
-        ))}
-        {months.map((m) => (
-          <text key={m.i} className="gl" x={x(m.i)} y={H - 7} textAnchor="middle">
-            {m.label}
-          </text>
-        ))}
-        {f && lv && (
-          <g>
-            <rect className="future" x={futureX} y={T} width={W - R - futureX} height={H - T - B} />
-            <line className="gz" x1={futureX} x2={futureX} y1={T} y2={H - B} />
-            <text className="gl" x={futureX + 6} y={T + 12}>
-              Next 12 months
-            </text>
-            <path className="band" d={bandPath(f.bull, f.bear)} />
-            <path className="hi" d={fanPath(f.bull)} />
-            <path className="lo" d={fanPath(f.bear)} />
-            <path className="mid" d={fanPath(f.base)} />
-            <text className="gl hi" x={W - R - 4} y={y(lv.bull!) - 6} textAnchor="end">
-              High {short(lv.bull!)}
-            </text>
-            <text className="gl mid" x={W - R - 4} y={y(lv.base!) - 6} textAnchor="end">
-              Base {short(lv.base!)}
-            </text>
-            <text className="gl lo" x={W - R - 4} y={y(lv.bear!) + 14} textAnchor="end">
-              Low {short(lv.bear!)}
-            </text>
-            {ri >= 0 && (
-              <>
-                <line className="when" x1={x(ri)} x2={x(ri)} y1={T} y2={H - B} />
-                <text className="gl" x={x(ri) - 4} y={T + 26} textAnchor="end">
-                  Report {shortDate(lv.report_date)}
-                </text>
-              </>
-            )}
-          </g>
-        )}
-        {flip && (
-          <g>
-            <line className="flip" x1={L} x2={W - R} y1={y(flip.price)} y2={y(flip.price)} />
-            <text className="gl flip" x={L + 4} y={y(flip.price) - 5}>
-              {flip.to} {flip.above ? 'above' : 'below'} {short(flip.price)}
-            </text>
-          </g>
-        )}
-        <path className="price" d={line} />
-        <circle className="dot" cx={x(n - 1)} cy={y(cs[n - 1])} r={3} />
-        {hover !== null && (
-          <g>
-            <line className="guide" x1={x(hover)} x2={x(hover)} y1={T} y2={H - B} />
-            <circle className="dot" cx={x(hover)} cy={y(cs[hover])} r={4} />
-          </g>
-        )}
-      </svg>
-      <p className="wread" aria-live="polite">
-        {hover !== null ? (
-          <>
-            {shortDate(ds[hover])}: <b>{money.format(cs[hover])}</b>
-            {lv?.base != null && (
-              <>
-                {' '}
-                · to base {lv.base >= cs[hover] ? '+' : '−'}
-                {Math.abs((lv.base / cs[hover] - 1) * 100).toFixed(1)}%
-              </>
-            )}
-          </>
-        ) : (
-          <>Point at the chart to read a close.</>
-        )}
-      </p>
+    <div className="wchart" ref={box}>
+      {chart()}
     </div>
   )
 }
