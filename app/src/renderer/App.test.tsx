@@ -24,7 +24,7 @@ describe('starting', () => {
   test('opens on the home page once setup is done, and grades what has come due', async () => {
     await renderApp()
     expect(win()).toHaveClass('on-home')
-    expect(screen.getByRole('heading', { name: 'Which company today?' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'New report' })).toBeInTheDocument()
     expect(bridge.gradeDue).toHaveBeenCalledTimes(1)
     expect(sidebar().getByRole('button', { name: /New report/ })).toHaveAttribute('aria-current', 'page')
   })

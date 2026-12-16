@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { ToolStatus } from '../../preload/api'
 import type { SettingsResult } from '../../shared/protocol'
 import type { ToolKind } from '../../shared/tools'
-import { renderApp, win } from '../test/app'
+import { renderApp, win, writeReport } from '../test/app'
 import { BOTH, bridge, CLAUDE, CODEX, emit, endInstall, fail, freshSettings, line, lineItem, NEITHER, ok, progress, tools } from '../test/bridge'
 
 beforeEach(() => {
@@ -78,7 +78,7 @@ function shownBeforeStart(o: { writer: ToolKind; account: RegExp; email: string;
 // Start: the tool and the email, then setup_done last; Home opens with its field focused.
 async function startTearsheet(user: User, writer: ToolKind, email: string) {
   await user.click(button('Start Tearsheet'))
-  await screen.findByRole('heading', { name: 'Which company today?' })
+  await screen.findByRole('heading', { level: 2, name: 'New report' })
   const saved = bridge.setSetting.mock.calls
   expect(saved).toEqual([
     ['primary_tool', writer],
@@ -600,7 +600,7 @@ describe('the email', () => {
     expect(row('SEC email').getByText('me@mine.com')).toBeInTheDocument()
     // Return presses Start.
     await user.keyboard('{Enter}')
-    await screen.findByRole('heading', { name: 'Which company today?' })
+    await screen.findByRole('heading', { level: 2, name: 'New report' })
     expect(bridge.setSetting).toHaveBeenCalledWith('sec_contact_email', 'me@mine.com')
   })
 
@@ -725,21 +725,20 @@ describe('the safety check', () => {
     await addKey(user)
     emit('safety_progress', { tool: 'claude', n: 8, total: 25 })
     await startTearsheet(user, 'claude', 'you@example.com')
-    await user.type(screen.getByRole('combobox', { name: 'Look up a company' }), 'nv')
-    await user.click(await screen.findByRole('option', { name: /NVDA/ }))
+    await writeReport(user)
     expect(bridge.runReport).not.toHaveBeenCalled()
     expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA'])
     emit('line_changed', line({ waiting: [lineItem('NVDA')] }))
-    expect(await screen.findByText('Starts when the safety check finishes (8 of 25).')).toBeInTheDocument()
+    expect(await screen.findByText('1 report starts when the safety check finishes (8 of 25)')).toBeInTheDocument()
     const paused = (code: string, message: string) => line({ waiting: [lineItem('NVDA')], paused: { code, message, reset_at: null, fix_command: null, run_id: null } })
     emit('safety_done', { tool: 'claude', passed: false, finished: false, reason: 'You stopped the safety check.' })
     emit('line_changed', paused('SAFETY_CHECK_STOPPED', 'You stopped the safety check.'))
-    expect(await screen.findByText('You stopped the safety check. Reports wait until it passes. NVDA is waiting.')).toBeInTheDocument()
+    expect(await screen.findByText('You stopped the safety check. Reports wait until it passes. 1 report is waiting.')).toBeInTheDocument()
     emit('line_changed', paused('SAFETY_CHECK_UNFINISHED', 'The check couldn’t finish: you hit your usage limit'))
-    expect(await screen.findByText('The safety check couldn’t finish: you hit your usage limit. NVDA is waiting.')).toBeInTheDocument()
+    expect(await screen.findByText('The safety check couldn’t finish: you hit your usage limit. 1 report is waiting.')).toBeInTheDocument()
     emit('safety_done', { tool: 'claude', passed: false, finished: true, reason: 'It read a file.' })
     emit('line_changed', paused('LOCKDOWN_FAILED', 'It read a file.'))
-    expect(await screen.findByText('It read a file. NVDA is waiting.')).toBeInTheDocument()
+    expect(await screen.findByText('It read a file. 1 report is waiting.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Run it again' })).toBeInTheDocument()
   })
 })

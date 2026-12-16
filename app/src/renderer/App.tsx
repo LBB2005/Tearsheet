@@ -16,9 +16,11 @@ import type { ToolKind } from '../shared/tools'
 import type { CompanyRow, GradeResult, SearchHit, SettingsResult } from '../shared/protocol'
 import { bootView, GIVE_UP_AFTER_MS, STARTING_AFTER_MS } from './boot'
 import { forgetOldChartPrefs, setSidebarHidden, sidebarHidden } from './chart/prefs'
-import { pausedText, perReportOf, usualReport, waitsForCheck, waitText, writesAgain } from './home/line'
+import { HOME_ICONS } from './home/icons'
+import { callsPerReportOf, clockTime, isUpdate, linePlace, pausedText, perReportOf, usualReport, waitsForCheck, waitText, writesAgain } from './home/line'
 import { ConfirmButton } from './home/Confirm'
-import { LineAdder, LinePaused, LineStrip, LineWaiting } from './home/LineParts'
+import { AddMore } from './home/Composer'
+import { LinePaused, LineStrip, LineWaiting } from './home/LineParts'
 import { runTitle } from './home/run'
 import { RunView } from './home/RunView'
 import { useRun } from './home/useRun'
@@ -645,7 +647,7 @@ export function App() {
         : page === 'settings'
           ? { title: 'Settings', subtitle: topicName(settingsTopic) }
           : runView
-            ? runTitle(runView, report.readyHold, leftText(paced?.left ?? 0))
+            ? runTitle(runView, report.readyHold)
             : { title: 'New report' }
 
   // Start again, for a run that failed and can't resume: the company written again after the
@@ -655,6 +657,12 @@ export function App() {
     if (writesAgain(report.line, runId)) return void report.carryOn()
     setRefreshing([{ ticker, created_at: companies.find((c) => c.ticker === ticker)?.created_at ?? null }])
   }
+
+  // For the run view: its place in the line, one report's usual time, and when a line paused on
+  // this run by the plan's usage limit resumes it by itself.
+  const place = report.line ? linePlace(report.line) : null
+  const perReport = perReportOf(report.line, usualReport(usualTimes(runView?.tally ?? null)))
+  const resumesAt = runView && report.line?.paused?.run_id === runView.runId ? report.line.paused.wait_until : null
 
   let content = null
   if (page === 'home')
@@ -670,14 +678,28 @@ export function App() {
         onStartAgain={runView.ticker ? () => startAgain(runView.runId, runView.ticker as string) : undefined}
         onRecheck={recheckOrSay}
         onOpen={report.openReady}
-        waiting={report.line?.paused?.wait_until && report.line.paused.run_id === runView.runId ? waitText(report.line.paused) : undefined}
+        more={report.line?.waiting.length ?? 0}
+        place={runView.runId === report.line?.writing?.run_id && place && place.total > 1 ? `${place.at.toLocaleString('en-US')} of ${place.total.toLocaleString('en-US')}` : undefined}
+        typicalCalls={runView.runId === report.line?.writing?.run_id && isUpdate(report.line.writing) ? (report.line.writing.calls ?? 0) : callsPerReportOf(report.line)}
+        official={companies.find((c) => c.report_id === runView.reportId)?.official ?? null}
+        waiting={resumesAt ? waitText(report.line!.paused!) : undefined}
+        until={resumesAt ? clockTime(resumesAt) : null}
+        adder={
+          report.readyHold ? (
+            <button className="moreline mv" onClick={report.putAway}>
+              {HOME_ICONS.plus}
+              Write more reports
+            </button>
+          ) : runView.failure && !report.line?.paused ? undefined : (
+            <AddMore line={report.line} busy={report.busy} perReport={perReport} onStartLine={report.startLine} />
+          )
+        }
         strip={
           report.line && (
             <LineStrip
               line={report.line}
               runId={runView.runId}
-              perReport={perReportOf(report.line, usualReport(usualTimes(runView.tally)))}
-              adder={<LineAdder perReport={perReportOf(report.line, usualReport(usualTimes(runView.tally)))} onAdd={report.startLine} />}
+              perReport={perReport}
               onRemove={(ticker) => void report.removeFromLine(ticker)}
               onAdd={() => {
                 lookUpAdds.current = true
@@ -701,16 +723,19 @@ export function App() {
         fieldRef={homeField}
         buttonOn={buttonOn === true}
         refresh={graded}
+        line={report.line}
+        busy={report.busy}
         onStart={report.start}
         onStartLine={report.startLine}
         notice={
           report.line && safety && waitsForCheck(report.line, checking) ? (
-            <LineWaiting line={report.line} n={safety.n} total={safety.total} />
+            <LineWaiting line={report.line} n={safety.n} total={safety.total} onRemove={(ticker) => void report.removeFromLine(ticker)} />
           ) : report.line?.paused && report.line.waiting.length > 0 ? (
             <LinePaused
               line={report.line}
               onCarryOn={() => void report.carryOn()}
               onClear={() => void report.clearLine()}
+              onRemove={(ticker) => void report.removeFromLine(ticker)}
               onRecheck={recheckOrSay}
               onCancelAll={() => void report.cancelAll()}
               checking={checking}
@@ -939,7 +964,7 @@ export function App() {
                   </div>
                 )}
                 {runView && report.running && (
-                  <ConfirmButton label="Cancel run" question="Stop this report?" yes="Cancel run" no="Keep going" onConfirm={() => void report.cancel()} />
+                  <ConfirmButton quiet label="Cancel run" question="Stop this report?" yes="Cancel run" no="Keep going" onConfirm={() => void report.cancel()} />
                 )}
                 {page === 'report' && (
                   <ReportTools

@@ -271,12 +271,15 @@ export function numbers(reportId: string): ReportNumbers {
 
 // The line (several reports one after another): empty until a test adds to it. The engine says
 // how the line changes in line_changed notes, which a test sends with emit.
-export const EMPTY_LINE: LineState = { waiting: [], writing: null, finished: [], paused: null, typical: null }
+export const EMPTY_LINE: LineState = { waiting: [], writing: null, finished: [], paused: null, typical: null, usage_resets_at: null }
 
-// The quick adds: the bundled list's size, its sectors, and the companies without a report yet.
+// The groups to start from: the bundled list's size, its sectors, the companies without a report
+// yet, the watchlist's, and the peers of the reports written.
 export const LINE_GROUPS: LineGroups = {
   all: 503,
   rest: 461,
+  watchlist: 4,
+  peers: 57,
   sectors: [
     { name: 'Energy', count: 22 },
     { name: 'Financials', count: 72 },

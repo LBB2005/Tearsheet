@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { Tally } from '../../shared/protocol'
 import { REPORT_STEPS } from '../../shared/steps'
-import { CHECK_FIRST, doneFacts, freshNotes, GRADING_FIRST, HISTORY_FIRST, liveRows, NOT_RESUMABLE, refusal, runStep, runTitle, stageLine, stageMark, stageOf, stageTime, STAGES, withNote, type RunState } from './run'
+import { aiCalls, CHECK_FIRST, doneFacts, freshNotes, GRADING_FIRST, HISTORY_FIRST, lastNote, liveRows, NOT_RESUMABLE, refusal, runStep, runSub, runTitle, stageLine, stageMark, stageOf, stageTime, STAGES, withNote, type RunState } from './run'
 
 // The first `n` steps done, and the next one started.
 function stepsDone(n: number): Record<string, string> {
@@ -106,29 +106,69 @@ describe('runStep', () => {
 })
 
 describe('runTitle', () => {
-  it('names the company the engine resolved, with the time left', () => {
-    expect(runTitle(run({ steps: stepsDone(8) }), false, 'about 3 min left')).toEqual({ title: 'JPMorgan Chase', subtitle: 'Writing the report, about 3 min left' })
+  it('keeps the page’s name, and says the line is running', () => {
+    expect(runTitle(run({ steps: stepsDone(8) }), false)).toEqual({ title: 'New report', subtitle: 'The report line is running' })
   })
 
   it('says, in plain words, where a stopped run stopped', () => {
-    expect(runTitle(usageLimit(), true, 'x').subtitle).toBe('Stopped while writing')
+    expect(runTitle(usageLimit(), true).subtitle).toBe('Stopped while writing')
     const atFetch = run({ steps: stepsDone(1), failure: { message: 'Network down.', code: 'ENGINE_ERROR', step: 'fetch' } })
-    expect(runTitle(atFetch, false, 'x').subtitle).toBe('Stopped while downloading the data')
+    expect(runTitle(atFetch, false).subtitle).toBe('Stopped while downloading the data')
   })
 
   it('says when the report is ready', () => {
-    expect(runTitle(run({ steps: stepsDone(14), reportId: 'rep-1' }), true, 'x').subtitle).toBe('The report is ready')
+    expect(runTitle(run({ steps: stepsDone(14), reportId: 'rep-1' }), true).subtitle).toBe('The report is ready')
+  })
+})
+
+describe('runSub', () => {
+  it('says what is going on, and how many more are on the line', () => {
+    const writing = run({ steps: stepsDone(8) })
+    expect(runSub(writing, false, 0, null)).toBe('One report at a time. You can add more while it runs.')
+    expect(runSub(writing, false, 1, null)).toBe('One report at a time. 1 more is on the line after this one.')
+    expect(runSub(writing, false, 1211, null)).toBe('One report at a time. 1,211 more are on the line after this one.')
+    const ready = run({ steps: stepsDone(14), reportId: 'rep-1' })
+    expect(runSub(ready, true, 0, null)).toBe('Report written. Add more companies whenever you like.')
+    expect(runSub(ready, true, 2, null)).toBe('Report written. 2 more are on the line.')
   })
 
-  it('falls back to the ticker, then to New report', () => {
-    expect(runTitle(run({ name: null }), false, 'x').title).toBe('JPM')
-    expect(runTitle(run({ name: null, ticker: null }), false, 'x').title).toBe('New report')
+  it('says why a stopped run stopped, and when it picks up', () => {
+    expect(runSub(usageLimit(), false, 3, '2:00 am')).toBe('Paused at the usage limit. The line picks up at 2:00 am.')
+    expect(runSub(usageLimit(), false, 0, null)).toBe('Paused at the usage limit.')
+    const stopped = (resumable: boolean) => run({ failure: { message: 'x', code: 'ENGINE_ERROR', resumable } })
+    expect(runSub(stopped(true), false, 0, null)).toBe('The report stopped. Nothing gathered so far is lost.')
+    // One that can't carry on starts again, so it promises nothing.
+    expect(runSub(stopped(false), false, 0, null)).toBe('The report stopped.')
+  })
+})
+
+describe('aiCalls', () => {
+  it('adds up the reads, the sections and the checks, about the usual number until all are known', () => {
+    expect(aiCalls(notesAt(50), false, 28)).toEqual({ done: 0, total: 28, exact: false })
+    expect(aiCalls(notesAt(150, { reads_total: 23, reads_done: 11 }), false, 28)).toEqual({ done: 11, total: 28, exact: false })
+    // More reads than a usual report makes in all.
+    expect(aiCalls(notesAt(150, { reads_total: 40, reads_done: 11 }), false, 28).total).toBe(40)
+    expect(aiCalls(notesAt(260, { reads_total: 23, reads_done: 23, sections_total: 6, sections_done: 6, checks_total: 6, checks_done: 2 }), false, 28)).toEqual({ done: 31, total: 35, exact: true })
+  })
+
+  it('counts a kind its step passed without as none, as in an update', () => {
+    const update = { ...notesAt(292, { sections_total: 2, sections_done: 2, checks_total: 2, checks_done: 2 }), reportId: 'rep-1' }
+    expect(aiCalls(update, true, 4)).toEqual({ done: 4, total: 4, exact: true })
+    // The numbers only: no AI calls at all.
+    expect(aiCalls({ ...notesAt(292), reportId: 'rep-1' }, true, 0)).toEqual({ done: 0, total: 0, exact: true })
+  })
+})
+
+describe('lastNote', () => {
+  it('is when the engine last said something, where a stopped run’s clock stands', () => {
+    expect(lastNote(run())).toBe(T0)
+    expect(lastNote(notesAt(150))).toBe(sec(112))
   })
 })
 
 describe('the five stages', () => {
   it('cover the 14 steps in order', () => {
-    expect(STAGES.map((s) => s.name)).toEqual(['Data', 'Numbers', 'Evidence', 'Writing', 'Checks'])
+    expect(STAGES.map((s) => s.name)).toEqual(['Gather the data', 'Score and range', 'Read the filings', 'Write the sections', 'Check every claim'])
     expect(STAGES[0].from).toBe(0)
     STAGES.forEach((s, k) => k > 0 && expect(s.from).toBe(STAGES[k - 1].to))
     expect(STAGES[4].to).toBe(14)
@@ -153,18 +193,28 @@ describe('the five stages', () => {
     expect(stageTime(r, false, 0, sec(150))).toBe('1:41')
     expect(stageTime(r, false, 1, sec(150))).toBe('1 s')
     expect(stageTime(r, false, 2, sec(150))).toBe('0:47')
-    expect(stageTime(r, false, 3, sec(150))).toBe('')
     const ready = { ...notesAt(292), reportId: 'rep-1', readyAt: sec(292) }
     expect(stageTime(ready, true, 4, sec(300))).toBe('43 s')
   })
 
   it('say how long a stage not reached usually takes', () => {
     const r = notesAt(50)
-    expect(stageLine(r, false, 1)).toBe('Usually about a second')
-    expect(stageLine(r, false, 2)).toBe('Usually about 2 min')
-    expect(stageLine(r, false, 4)).toBe('Usually about 45 s')
+    expect(stageTime(r, false, 1, sec(50))).toBe('about a second')
+    expect(stageTime(r, false, 2, sec(50))).toBe('about 2 min')
+    expect(stageTime(r, false, 4, sec(50))).toBe('about 45 s')
     // From the engine's usual times once it has some.
-    expect(stageLine(notesAt(50, { typical: { verify: 70 } }), false, 4)).toBe('Usually about a minute')
+    expect(stageTime(notesAt(50, { typical: { verify: 70 } }), false, 4, sec(50))).toBe('about a minute')
+  })
+
+  it('say what a stage not reached will do', () => {
+    const r = notesAt(50)
+    expect([1, 2, 3, 4].map((k) => stageLine(r, false, k))).toEqual([
+      'Scored against its peers, then the price range',
+      '10-K, 10-Q, press releases and recent news',
+      'Six sections, every claim cited',
+      'Code and a second AI pass'
+    ])
+    expect(stageLine(notesAt(50, { companies: 41 }), false, 1)).toBe('Scored against 40 peers, then the price range')
   })
 
   it('write down what the data stage has downloaded', () => {
@@ -226,12 +276,21 @@ describe('liveRows', () => {
 describe('doneFacts', () => {
   it('says how long it took, the claims kept and the rating', () => {
     const r = { ...notesAt(292, { claims_kept: 41, claims_removed: 3, rating: 'Hold', score: 58 }), reportId: 'rep-1', readyAt: sec(291.5) }
-    expect(doneFacts(r)).toEqual({ took: '4:51', claims: '41 claims kept · 3 removed by Codex', rating: 'Rated Hold' })
+    expect(doneFacts(r)).toEqual({ title: 'JPM report written', took: '4:51', claims: '41 claims kept, 3 removed by Codex', rating: 'Hold', result: 'Score 58.' })
+  })
+
+  it('adds the base price and whether it is an official prediction, once they are known', () => {
+    const r = { ...notesAt(292, { rating: 'Buy', score: 88.2 }), reportId: 'rep-1', readyAt: sec(291.5) }
+    expect(doneFacts(r, '$684.03', true).result).toBe('Score 88, base $684.03. It’s an official prediction, graded at 3, 6 and 12 months.')
+    expect(doneFacts(r, '$684.03', false).result).toBe('Score 88, base $684.03. It isn’t an official prediction: only a company’s first rated report in 30 days is.')
+    expect(doneFacts(r, '$684.03', null).result).toBe('Score 88, base $684.03.')
   })
 
   it('says when the rating was withheld, and leaves out what it doesn’t know', () => {
     expect(doneFacts({ ...notesAt(292, { score: 40, rating: null }), readyAt: sec(60) }).rating).toBe('Rating withheld')
-    expect(doneFacts(run())).toEqual({ took: '0:00', claims: null, rating: null })
+    // Nothing about official predictions for a report without a rating.
+    expect(doneFacts({ ...notesAt(292, { score: 40, rating: null }), readyAt: sec(60) }, null, false).result).toBe('Score 40.')
+    expect(doneFacts(run())).toEqual({ title: 'JPM report written', took: '0:00', claims: null, rating: null, result: null })
   })
 })
 

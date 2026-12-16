@@ -1,7 +1,7 @@
-// Pure logic for the run view (RunView.tsx, "Receipt", Liam's pick of 7 Nov 2026): which step a
-// run is on, the toolbar's title, the five stages with what each has done in plain words, their
-// times, the calls under way, and the Done card. The live counts come from the engine's tally
-// (protocol Tally), the steps from its progress notes; the times are the app's own clock.
+// Pure logic for the run view (RunView.tsx): which step a run is on, the toolbar's title and the
+// page's line under its heading, the five stages with what each has done in plain words, their
+// times, the AI calls made and under way, and the Done box. The live counts come from the engine's
+// tally (protocol Tally), the steps from its progress notes; the times are the app's own clock.
 
 import { about, calls, clock, noteStep, parallelOf, usualTimes, type StepTimes } from '../../shared/pace'
 import type { Tally } from '../../shared/protocol'
@@ -75,12 +75,13 @@ export function runStep(run: RunState, ready: boolean): number {
 
 // ---------- the five stages ----------
 
+// The New report page lists the same names before anything runs, as what a report goes through.
 export const STAGES = [
-  { name: 'Data', from: 0, to: 4, stopped: 'Stopped while downloading the data' },
-  { name: 'Numbers', from: 4, to: 8, stopped: 'Stopped while working out the numbers' },
-  { name: 'Evidence', from: 8, to: 10, stopped: 'Stopped while reading the sources' },
-  { name: 'Writing', from: 10, to: 12, stopped: 'Stopped while writing' },
-  { name: 'Checks', from: 12, to: 14, stopped: 'Stopped while checking' }
+  { name: 'Gather the data', from: 0, to: 4, stopped: 'Stopped while downloading the data' },
+  { name: 'Score and range', from: 4, to: 8, stopped: 'Stopped while working out the numbers' },
+  { name: 'Read the filings', from: 8, to: 10, stopped: 'Stopped while reading the sources' },
+  { name: 'Write the sections', from: 10, to: 12, stopped: 'Stopped while writing' },
+  { name: 'Check every claim', from: 12, to: 14, stopped: 'Stopped while checking' }
 ] as const
 
 // Done (d), under way (now), where a stopped run stopped (x), or not reached (w).
@@ -119,9 +120,14 @@ function stageEnd(run: RunState, k: number): number | undefined {
   return end
 }
 
-// A stage's time: how long it took, or how long it has taken so far.
+// A stage's time: how long it took, how long it has taken so far, or for one not reached yet, how
+// long it usually takes.
 export function stageTime(run: RunState, ready: boolean, k: number, now: number): string {
   const mark = stageMark(run, ready, k)
+  if (mark === 'w') {
+    const usual = usualTimes(run.tally)
+    return about(REPORT_STEPS.slice(STAGES[k].from, STAGES[k].to).reduce((sum, s) => sum + usual[s], 0))
+  }
   const start = stageStart(run, k)
   if (start === undefined) return ''
   if (mark === 'now') return clock(now - start)
@@ -140,14 +146,15 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const writerOf = (t: Tally | null) => t?.writer ?? 'the AI tool'
 const checkerOf = (t: Tally | null) => t?.checker ?? `a fresh ${writerOf(t)} session`
 
-// What a stage has done, in plain words, or for one not reached yet, how long it usually takes.
+// What a stage has done, in plain words, or for one not reached yet, what it will do.
 export function stageLine(run: RunState, ready: boolean, k: number): string {
   const mark = stageMark(run, ready, k)
   const t = run.tally
   if (mark === 'w') {
-    const usual = usualTimes(t)
-    const secs = REPORT_STEPS.slice(STAGES[k].from, STAGES[k].to).reduce((sum, s) => sum + usual[s], 0)
-    return `Usually ${about(secs)}`
+    if (k === 1) return t?.companies ? `Scored against ${plural(t.companies - 1, 'peer')}, then the price range` : 'Scored against its peers, then the price range'
+    if (k === 2) return '10-K, 10-Q, press releases and recent news'
+    if (k === 3) return 'Six sections, every claim cited'
+    if (k === 4) return 'Code and a second AI pass'
   }
   if (k === 0) {
     const parts: string[] = []
@@ -222,22 +229,61 @@ export function liveRows(run: RunState, ready: boolean, now: number): LiveRow[] 
   })
 }
 
-// The Done card: how long the run took, the claims kept, and the rating.
-export function doneFacts(run: RunState): { took: string; claims: string | null; rating: string | null } {
-  const t = run.tally
-  const took = clock((run.readyAt ?? run.startedAt) - run.startedAt)
-  const claims = t?.claims_kept != null ? `${plural(t.claims_kept, 'claim')} kept · ${t.claims_removed ?? 0} removed by ${checkerOf(t)}` : null
-  const rating = t?.rating ? `Rated ${t.rating}` : t?.score != null ? 'Rating withheld' : null
-  return { took, claims, rating }
+// When the engine last said a step started or was done: a stopped run's clock stands there.
+export function lastNote(run: RunState): number {
+  return Object.values(run.times).reduce((last, t) => Math.max(last, t.started ?? 0, t.done ?? 0), run.startedAt)
 }
 
-// The toolbar's title and subtitle while the run view shows; `left` is "about 3 min left".
-export function runTitle(run: RunState, ready: boolean, left: string): { title: string; subtitle: string } {
-  const title = run.name ?? run.ticker ?? 'New report'
+// The report's AI calls, made and in all: reading sources, writing sections, checking them. Each
+// kind's number is known once its step starts (and a step that passed without one made none, as in
+// an update), so until the last one is, the total is the usual number (`typical`, or what is known
+// already when that is more) and `exact` is false.
+export function aiCalls(run: RunState, ready: boolean, typical: number): { done: number; total: number; exact: boolean } {
+  const at = runStep(run, ready)
+  const kinds = (['extract', 'narrate', 'verify'] as const).map((step) => ({ counted: calls(run.tally, step), past: at > REPORT_STEPS.indexOf(step) }))
+  const done = kinds.reduce((sum, k) => sum + (k.counted?.done ?? 0), 0)
+  const known = kinds.reduce((sum, k) => sum + (k.counted?.total ?? 0), 0)
+  const exact = kinds.every((k) => k.counted !== null || k.past)
+  return { done, total: exact ? known : Math.max(typical, known), exact }
+}
+
+// The Done box: how long the run took, the claims kept, the rating, and where the score and the
+// base price came out. `base` (the report's own base price) and
+// `official` come from outside the run; what isn't known is left out.
+export function doneFacts(run: RunState, base: string | null = null, official: boolean | null = null): { title: string; took: string; claims: string | null; rating: string | null; result: string | null } {
+  const t = run.tally
+  const claims = t?.claims_kept != null ? `${plural(t.claims_kept, 'claim')} kept, ${t.claims_removed ?? 0} removed by ${checkerOf(t)}` : null
+  const numbers = [t?.score != null ? `score ${Math.round(t.score)}` : null, base ? `base ${base}` : null].filter(Boolean).join(', ')
+  const says = official === null || !t?.rating ? null : official ? 'It’s an official prediction, graded at 3, 6 and 12 months.' : 'It isn’t an official prediction: only a company’s first rated report in 30 days is.'
+  return {
+    title: `${run.ticker ?? run.name ?? 'The'} report written`,
+    took: clock((run.readyAt ?? run.startedAt) - run.startedAt),
+    claims,
+    rating: t?.rating ?? (t?.score != null ? 'Rating withheld' : null),
+    result: [numbers ? `${capital(numbers)}.` : null, says].filter(Boolean).join(' ') || null
+  }
+}
+
+// The toolbar's title and subtitle while the run view shows. The company, its stage and the time
+// left are on the page and in the sidebar.
+export function runTitle(run: RunState, ready: boolean): { title: string; subtitle: string } {
+  const title = 'New report'
   const k = runStep(run, ready)
   if (k === TOTAL) return { title, subtitle: 'The report is ready' }
   if (run.failure) return { title, subtitle: STAGES[stageOf(k)].stopped }
-  return { title, subtitle: `Writing the report, ${left}` }
+  return { title, subtitle: 'The report line is running' }
+}
+
+// The line under the page's heading: what is going on, and how many more wait in the line
+// (`more`). `until` is when a line paused by the usage limit carries on by itself ("2:00 am").
+export function runSub(run: RunState, ready: boolean, more: number, until: string | null): string {
+  const others = `${more.toLocaleString('en-US')} more ${more === 1 ? 'is' : 'are'} on the line`
+  if (runStep(run, ready) === TOTAL) return more > 0 ? `Report written. ${others}.` : 'Report written. Add more companies whenever you like.'
+  if (run.failure) {
+    if (run.failure.code === 'USAGE_LIMIT') return until ? `Paused at the usage limit. The line picks up at ${until}.` : 'Paused at the usage limit.'
+    return run.failure.resumable === false ? 'The report stopped.' : 'The report stopped. Nothing gathered so far is lost.'
+  }
+  return more > 0 ? `One report at a time. ${others} after this one.` : 'One report at a time. You can add more while it runs.'
 }
 
 // What a start or a resume refused while past predictions are graded says.
