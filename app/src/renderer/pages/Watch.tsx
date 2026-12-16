@@ -759,6 +759,7 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
           {looks.length > 6 && <button onClick={() => setKey('look')}>and {looks.length - 6} more</button>}
         </div>
       )}
+      {looks.length === 0 && rows.length > 0 && <p className="wline calm">Nothing here needs a look today.</p>}
 
       <div className={`wsplit${right ? '' : ' solo'}`}>
         <div className="wleft">

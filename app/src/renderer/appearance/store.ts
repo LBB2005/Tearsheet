@@ -83,7 +83,8 @@ function loadSaved(): SavedLook[] {
   }
   if (!Array.isArray(list)) return []
   const out: SavedLook[] = []
-  for (const item of list.slice(0, SAVED_MAX)) {
+  // One past the most: the look toNewDesign kept may have joined a full list.
+  for (const item of list.slice(0, SAVED_MAX + 1)) {
     if (typeof item !== 'object' || item === null) continue
     const { id, name, theme } = item as Record<string, unknown>
     if (typeof id !== 'string' || !ID.test(id) || out.some((s) => s.id === id)) continue
@@ -115,9 +116,9 @@ function load(): AppearanceNow {
 // A look kept from before the new design (15 Dec 2026) moves to Floating, once. Light, dark or
 // Match the Mac, text size, boldness, glass, ratings and Sidebar contrast stay, as does a font,
 // corners or glow the person had changed. Colours set by hand go with the look they were set on,
-// so a customised look is first added to the saved looks, and nothing is lost.
+// so a customised look is first added to the saved looks, even a full list, and nothing is lost.
 function toNewDesign(old: Omit<AppearanceNow, 'resolved'>): Omit<AppearanceNow, 'resolved'> {
-  const keep = canSave({ ...old, resolved: resolve(old.look, systemDark()) }) && old.saved.length < SAVED_MAX
+  const keep = canSave({ ...old, resolved: resolve(old.look, systemDark()) })
   const saved = keep ? [...old.saved, { id: newId(), name: freeName('My earlier look', old.saved), look: old.look }] : old.saved
   const next = { saved, picked: FIRST, look: moved(old.look, LOOKS[0]) }
   keepAll(next)

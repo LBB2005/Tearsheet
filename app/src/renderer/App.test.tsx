@@ -186,6 +186,17 @@ describe('the report page', () => {
     expect(await screen.findByRole('button', { name: 'Oct 1' })).toBeInTheDocument()
   })
 
+  test('the date’s menu stays inside the window', async () => {
+    const { user } = await renderApp()
+    await openReport(user)
+    const date = await screen.findByRole('button', { name: 'Nov 5' })
+    vi.spyOn(date, 'getBoundingClientRect').mockReturnValue({ left: window.innerWidth - 120, bottom: 40 } as DOMRect)
+    const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(300)
+    await user.click(date)
+    expect(screen.getByRole('menu', { name: 'Other reports' })).toHaveStyle({ left: `${window.innerWidth - 308}px` })
+    width.mockRestore()
+  })
+
   test('⌘1, ⌘2 and the toolbar’s switch show the Summary or the Full report in the same page, without loading it again', async () => {
     const { user } = await renderApp()
     await openReport(user)

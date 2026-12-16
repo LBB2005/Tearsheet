@@ -817,7 +817,7 @@ def _parts(html: str, label: str) -> list[tuple[str, str, str, str]]:
     start = html.index(f'<div class="split" role="group" aria-label="{label}')
     bar = html[start : html.index("</div></div>", start)]
     found = re.findall(
-        r'<div class="s-([a-z]+)" style="flex:(\d+) 1 0[^"]*">\s*<a [^>]*>'
+        r'<div class="s-([a-z]+)" style="flex:(\d+) 1 [^"]*">\s*<a [^>]*>'
         r'\s*<span class="ro[^"]*"[^>]*>(.*?)</span>(.*?)</a>',
         bar,
         flags=re.S,
@@ -840,11 +840,16 @@ def test_the_peer_ratings_and_the_claims_are_bars_split_by_their_counts():
             assert f"{share} of" in readout, readout
 
 
-def test_a_split_bar_leaves_out_a_part_with_a_count_of_zero():
+def test_a_split_bar_says_a_count_of_zero_without_a_segment():
     n = numbers()
     n["peer_ratings"] = {"Buy": 5, "Hold": 0, "Sell": 0}
     html = render_html(report("Plain sentence."), mode="app", numbers=n)
-    assert [(key, share) for key, share, _, _ in _parts(html, "Peer ratings")] == [("buy", "5")]
+    parts = _parts(html, "Peer ratings")
+    assert [(key, share, words) for key, share, _, words in parts] == [
+        ("buy", "5", "5 Buy"),
+        ("none", "0", "0 Hold"),
+        ("none", "0", "0 Sell"),
+    ]
 
 
 def test_the_key_strip_can_narrow_with_the_frame():

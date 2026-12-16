@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { SectionName } from '../../preload/api'
-import type { LineItem, LinePlan, LineTypical, SectionStatus } from '../../shared/protocol'
+import type { LineItem, LinePause, LinePlan, LineTypical, SectionStatus } from '../../shared/protocol'
 import { ALWAYS_REDONE, allUpToDate, EACH_AT_ITS_TURN } from '../../shared/wording'
 import { CALLS_PER_REPORT } from '../home/line'
 import { ageText, refreshNote, refreshText, sectionRows, updateCost } from './refresh'
@@ -268,7 +268,7 @@ describe('refreshText for a company with no report yet (a stock menu’s Write a
   })
 
   it('once in the line, has no old report to keep', () => {
-    expect(refreshNote([item('LULU')], { busy: false, paused: false, fresh: true })).toEqual({ title: 'Writing LULU', text: 'It’s under “writing…” in the sidebar.' })
+    expect(refreshNote([item('LULU')], { busy: false, paused: null, fresh: true })).toEqual({ title: 'Writing LULU', text: 'It’s under “writing…” in the sidebar.' })
   })
 })
 
@@ -417,13 +417,23 @@ describe('updateCost', () => {
 
 describe('refreshNote, once they are in the line', () => {
   it('says it has started, or that it is waiting its turn', () => {
-    expect(refreshNote([item('AAPL')], { busy: false, paused: false })).toEqual({ title: 'Refreshing AAPL', text: 'It’s under “writing…” in the sidebar. Your old report stays.' })
-    expect(refreshNote([item('AAPL')], { busy: true, paused: false })).toEqual({ title: 'AAPL is in the line', text: 'It starts once the reports before it are done.' })
-    expect(refreshNote([item('AAPL'), item('JPM')], { busy: false, paused: false })).toEqual({ title: 'Refreshing 2 reports', text: 'AAPL first, then JPM. They’re under “writing…” in the sidebar.' })
-    expect(refreshNote([item('AAPL'), item('JPM')], { busy: true, paused: false })).toEqual({ title: 'AAPL and JPM are in the line', text: 'They start once the reports before them are done.' })
+    expect(refreshNote([item('AAPL')], { busy: false, paused: null })).toEqual({ title: 'Refreshing AAPL', text: 'It’s under “writing…” in the sidebar. Your old report stays.' })
+    expect(refreshNote([item('AAPL')], { busy: true, paused: null })).toEqual({ title: 'AAPL is in the line', text: 'It starts once the reports before it are done.' })
+    expect(refreshNote([item('AAPL'), item('JPM')], { busy: false, paused: null })).toEqual({ title: 'Refreshing 2 reports', text: 'AAPL first, then JPM. They’re under “writing…” in the sidebar.' })
+    expect(refreshNote([item('AAPL'), item('JPM')], { busy: true, paused: null })).toEqual({ title: 'AAPL and JPM are in the line', text: 'They start once the reports before them are done.' })
   })
 
   it('behind a paused line, says how to go on', () => {
-    expect(refreshNote([item('AAPL')], { busy: false, paused: true })).toEqual({ title: 'AAPL is in the line', text: 'The line is paused. Carry on from the home page.' })
+    const pause = { code: 'AI_SIGNED_OUT', message: 'Sign in again.', fix_command: null, run_id: null, wait_until: null, used: null, reset_at: null } as unknown as LinePause
+    expect(refreshNote([item('AAPL')], { busy: false, paused: pause })).toEqual({ title: 'AAPL is in the line', text: 'The line is paused. Carry on from the home page.' })
+  })
+
+  it('in a line set to start later, says it starts by itself, and so does the confirm', () => {
+    const tonight = { code: 'SCHEDULED', message: 'The line starts at the time you chose.', wait_until: new Date(2026, 10, 8, 23).toISOString() } as unknown as LinePause
+    const now = new Date(2026, 10, 8, 15)
+    expect(refreshNote([item('AAPL')], { busy: false, paused: tonight, now })).toEqual({ title: 'AAPL is in the line', text: 'The line starts by itself at 11:00 pm.' })
+    const held = plan([item('AAPL')])
+    held.line.paused = tonight
+    expect(refreshText([{ ticker: 'AAPL', created_at: WRITTEN }], held, { busy: false, now }).lines).toContain('The line starts by itself at 11:00 pm.')
   })
 })

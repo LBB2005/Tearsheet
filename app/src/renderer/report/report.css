@@ -99,7 +99,7 @@ iframe.report-frame.fadein { animation: fade var(--dur-1) var(--ease-out) both; 
 .top .ttl .subbtn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; }
 .rmenu-scrim { position: fixed; inset: 0; z-index: 30; -webkit-app-region: no-drag; }
 /* Drawn like the sidebar's menus (styles.css .menu4): ground, corners, rows, heading and hover. */
-.rmenu { position: fixed; z-index: 31; min-width: 220px; padding: 5px; display: flex; flex-direction: column; border-radius: var(--r-md); background: var(--float-bg); border: 1px solid var(--float-line); backdrop-filter: var(--float-blur); -webkit-backdrop-filter: var(--float-blur);
+.rmenu { position: fixed; z-index: 31; min-width: 220px; max-height: calc(100vh - 64px); overflow-y: auto; padding: 5px; display: flex; flex-direction: column; border-radius: var(--r-md); background: var(--float-bg); border: 1px solid var(--float-line); backdrop-filter: var(--float-blur); -webkit-backdrop-filter: var(--float-blur);
   box-shadow: var(--shadow-1); font: var(--fs-md) var(--ui); font-weight: calc(400 + var(--wt)); color: var(--text3); white-space: nowrap; -webkit-app-region: no-drag; animation: pop-in var(--dur-1) var(--ease-out) both; }
 .rmenu-h { display: block; padding: 6px 10px 2px; font-size: var(--fs-xs); font-weight: calc(600 + var(--wt)); color: var(--faint); }
 .rmenu button { all: unset; display: flex; align-items: center; gap: 16px; padding: 5px 10px; border-radius: var(--r-sm); cursor: pointer; }

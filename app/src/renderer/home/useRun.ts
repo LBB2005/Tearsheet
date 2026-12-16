@@ -293,7 +293,7 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
     const added = reply.result.items
     if (added.length === 0) return reply.result.skipped[0]?.reason ?? 'None of these could be added.'
     const paused = reply.result.line.paused
-    const note = refreshNote(added, { busy, paused: paused !== null && paused.code !== REOPENED, fresh })
+    const note = refreshNote(added, { busy, paused: paused?.code === REOPENED ? null : paused, fresh })
     notify(note.title, note.text)
     return null
   }

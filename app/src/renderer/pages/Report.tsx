@@ -10,7 +10,7 @@
 // and close button. The state lives in report/useReport.ts.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
-import { flushSync } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 
 import type { ViewId } from '../../main/navigation'
 import type { ReportSummary } from '../../shared/protocol'
@@ -33,6 +33,9 @@ import { oneColumn, reportChoice, shownSide, type View } from '../report/view'
 import { Menu, type MenuPlace } from '../shell/Menu'
 
 import '../report/report.css'
+
+// The date menu keeps this far from the window's sides.
+const EDGE = 8
 
 const CHART_ICON = (
   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -489,8 +492,14 @@ export function ReportSubtitle({
   const [open, setOpen] = useState(false)
   const [at, setAt] = useState<{ left: number; top: number }>({ left: 0, top: 0 })
   const button = useRef<HTMLButtonElement>(null)
+  const box = useRef<HTMLSpanElement>(null)
   const items = useRef<(HTMLButtonElement | null)[]>([])
 
+  // Kept inside the window: the date sits near its right edge.
+  useLayoutEffect(() => {
+    const el = box.current
+    if (open && el) setAt((a) => ({ ...a, left: Math.max(EDGE, Math.min(a.left, window.innerWidth - el.offsetWidth - EDGE)) }))
+  }, [open])
   useEffect(() => {
     if (open) items.current[0]?.focus()
   }, [open])
@@ -541,51 +550,54 @@ export function ReportSubtitle({
         {label ?? text}
         {CHEVRON}
       </button>
-      {open && (
-        <>
-          <span className="rmenu-scrim" onMouseDown={() => setOpen(false)} />
-          <span className="rmenu" role="menu" aria-label="Other reports" style={{ left: at.left, top: at.top }} onKeyDown={onKey}>
-            <span className="rmenu-h">Other reports</span>
-            {others.map((r, i) => {
-              const choice = reportChoice(r)
-              return (
-                <button
-                  key={r.report_id}
-                  ref={(b) => {
-                    items.current[i] = b
-                  }}
-                  role="menuitem"
-                  onClick={() => {
-                    setOpen(false)
-                    onOpen(r.report_id)
-                  }}
-                >
-                  <span>{choice.label}</span>
-                  <small>{choice.note}</small>
-                </button>
-              )
-            })}
-            {onDelete && (
-              <>
-                <span className="rmenu-sep" role="separator" />
-                <button
-                  ref={(b) => {
-                    items.current[others.length] = b
-                  }}
-                  role="menuitem"
-                  className="danger"
-                  onClick={() => {
-                    setOpen(false)
-                    onDelete()
-                  }}
-                >
-                  <span>Delete this report</span>
-                </button>
-              </>
-            )}
-          </span>
-        </>
-      )}
+      {open &&
+        // On the body, so a click anywhere closes it first, the sidebar too.
+        createPortal(
+          <>
+            <span className="rmenu-scrim" onMouseDown={() => setOpen(false)} />
+            <span ref={box} className="rmenu" role="menu" aria-label="Other reports" style={{ left: at.left, top: at.top }} onKeyDown={onKey}>
+              <span className="rmenu-h">Other reports</span>
+              {others.map((r, i) => {
+                const choice = reportChoice(r)
+                return (
+                  <button
+                    key={r.report_id}
+                    ref={(b) => {
+                      items.current[i] = b
+                    }}
+                    role="menuitem"
+                    onClick={() => {
+                      setOpen(false)
+                      onOpen(r.report_id)
+                    }}
+                  >
+                    <span>{choice.label}</span>
+                    <small>{choice.note}</small>
+                  </button>
+                )
+              })}
+              {onDelete && (
+                <>
+                  <span className="rmenu-sep" role="separator" />
+                  <button
+                    ref={(b) => {
+                      items.current[others.length] = b
+                    }}
+                    role="menuitem"
+                    className="danger"
+                    onClick={() => {
+                      setOpen(false)
+                      onDelete()
+                    }}
+                  >
+                    <span>Delete this report</span>
+                  </button>
+                </>
+              )}
+            </span>
+          </>,
+          document.body
+        )}
     </>
   )
 }

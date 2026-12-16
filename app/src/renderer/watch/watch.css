@@ -30,6 +30,7 @@
 
 /* A line with something to say: a rule on its left in the colour of what it is, and no box. */
 .watchv .wline { margin: 0; padding: 4px 0 4px 12px; border: 0; border-left: 2px solid var(--accent); border-radius: 0; background: none; font-size: var(--fs-sm); color: var(--muted); }
+.watchv .wline.calm { border-left-color: var(--line); }
 .watchv .wline.error { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; border-left-color: var(--down); color: var(--bad-text); }
 .watchv .wask { display: flex; gap: 6px 10px; }
 .watchv .wask > span { font-size: var(--fs-sm); }

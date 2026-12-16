@@ -51,6 +51,14 @@ describe('opening it', () => {
     // The line is short; the whole sentence is on hover.
     expect(said[0]).toHaveAttribute('title', "Up 23.1% in the 4 days since the Nov 7 report, 19.8 points ahead of the S&P 500. It's rated Hold.")
   })
+
+  test('a list with nothing to look at says so', async () => {
+    const page = (await bridge.getWatchlist()).result!
+    bridge.getWatchlist.mockResolvedValue({ ok: true, result: { ...page, rows: page.rows.map((r) => ({ ...r, unseen: 0, reasons: [] })) } })
+    await openWatch_()
+    expect(screen.getByText('Nothing here needs a look today.')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Needs a look' })).toBeNull()
+  })
 })
 
 // The sample companies with these moves since their reports, all four in Core.

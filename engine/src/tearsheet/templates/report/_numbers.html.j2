@@ -39,10 +39,10 @@
 
 {#- A count split into parts, one segment each as long as its share: `parts` is a list of
     (key, label, count, readout). Each segment opens `view` on its own part. A part with nothing
-    in it has no segment; with `zeros` it keeps its words, quiet and with no line above. -#}
-{%- macro split(view, parts, label, zeros=false) -%}
+    in it keeps its words, quiet and with no line above. -#}
+{%- macro split(view, parts, label) -%}
 <div class="split" role="group" aria-label="{{ label }}">
-{%- for key, name, count, text in parts if count > 0 or zeros %}<div class="{{ "s-" ~ key if count > 0 else "s-none" }}" style="flex:{{ count }} 1 {{ "0" if count > 0 else "auto" }};min-width:max-content;display:flex">{% call hot(view, key, text) %}{{ count }} {{ name }}{% endcall %}</div>{% endfor -%}
+{%- for key, name, count, text in parts %}<div class="{{ "s-" ~ key if count > 0 else "s-none" }}" style="flex:{{ count }} 1 {{ "0" if count > 0 else "auto" }};min-width:max-content;display:flex">{% call hot(view, key, text) %}{{ count }} {{ name }}{% endcall %}</div>{% endfor -%}
 </div>
 {%- endmacro -%}
 
@@ -228,7 +228,7 @@
 <div class="note">Some of this may be out of date: {% if a.stale|length > 1 %}{{ a.stale[:-1]|join(", ") }} and {{ a.stale[-1] }}{% else %}{{ a.stale[0] }}{% endif %} missed analystdb’s last evening run.</div>
 {%- endif %}
 {%- set sd = a.sides %}
-{{ split("analysts", [("buy", "Buy", sd.buy, ro.analyst_side("Buy", sd.buy, a.n_firms, a.asof_text)), ("hold", "Hold", sd.hold, ro.analyst_side("Hold", sd.hold, a.n_firms, a.asof_text)), ("sell", "Sell", sd.sell, ro.analyst_side("Sell", sd.sell, a.n_firms, a.asof_text))], "Analyst ratings: " ~ sd.buy ~ " Buy, " ~ sd.hold ~ " Hold, " ~ sd.sell ~ " Sell", zeros=true) }}
+{{ split("analysts", [("buy", "Buy", sd.buy, ro.analyst_side("Buy", sd.buy, a.n_firms, a.asof_text)), ("hold", "Hold", sd.hold, ro.analyst_side("Hold", sd.hold, a.n_firms, a.asof_text)), ("sell", "Sell", sd.sell, ro.analyst_side("Sell", sd.sell, a.n_firms, a.asof_text))], "Analyst ratings: " ~ sd.buy ~ " Buy, " ~ sd.hold ~ " Hold, " ~ sd.sell ~ " Sell") }}
 {%- for key, label in (("mean", "Average target"), ("median", "Median"), ("high", "High"), ("low", "Low")) %}
 {%- set v = a.target[key] %}
 {% call hot("analysts", "firms", ro.analyst_target(key, v, a.target.n), "kv") %}<span>{{ label }}</span>{% if v is number %}<b>{{ fmt("price", v) }}</b>{% else %}<b class="clear">not available</b>{% endif %}{% endcall %}

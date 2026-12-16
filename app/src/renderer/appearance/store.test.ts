@@ -92,6 +92,15 @@ describe('the first start with the new design', () => {
     expect(saved[0]).toMatchObject({ name: 'My earlier look', look: { basedOn: 'graphite', accent: 'pink', colours: { text: '#FFFFFF' } } })
   })
 
+  test('it is kept even when the saved looks are full', async () => {
+    old({ basedOn: 'graphite', accent: 'pink' }, 'graphite')
+    const full = Array.from({ length: 24 }, (_, i) => ({ id: `s${i}`, name: `Look ${i}`, theme: JSON.parse(themeText({ ...DEFAULT_APPEARANCE, glow: 10 }, `Look ${i}`)) }))
+    localStorage.setItem('appearance.saved', JSON.stringify(full))
+    expect((await fresh()).appearanceNow().saved.at(-1)?.name).toBe('My earlier look')
+    const again = (await fresh()).appearanceNow().saved
+    expect([again.length, again.at(-1)?.name]).toEqual([25, 'My earlier look'])
+  })
+
   test('it happens once: an older look picked afterwards stays', async () => {
     old({})
     const store = await fresh()
