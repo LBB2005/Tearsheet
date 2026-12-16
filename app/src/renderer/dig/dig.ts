@@ -2,7 +2,7 @@
 // state line says, and how its numbers read. The engine works out every number (engine dig/);
 // this only words and places them.
 
-import type { DigPage, DigSector, DigSnapshot, DigTone, DigTradeSide, WatchLevels } from '../../shared/protocol'
+import type { DigPage, DigPeerRow, DigSector, DigSnapshot, DigTone, DigTradeSide, WatchLevels } from '../../shared/protocol'
 
 // A part's state: fresh, carried from an earlier snapshot, not available, or failed.
 export type PartState = DigSector['state']
@@ -36,12 +36,35 @@ export function dayOf(iso: string, now: Date = new Date()): string {
   return shortDate(`${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`, now)
 }
 
-export function asOfLine(s: DigSnapshot, now: Date = new Date()): string {
-  const close = s.close_date ? `Prices to the close of ${shortDate(s.close_date, now)}. ` : ''
-  return `${close}Gathered ${dayOf(s.created_at, now)}.`
+// Beside "Today's numbers": the close they are from.
+export const closeNote = (s: DigSnapshot, now: Date = new Date()): string | null => (s.close_date ? `${shortDate(s.close_date, now)} close` : null)
+
+// Under them: when they were gathered, and how many earlier looks are kept.
+export function gatheredLine(s: DigSnapshot, older: number, now: Date = new Date()): string {
+  const kept = older > 0 ? ` ${older} earlier ${older === 1 ? 'look is' : 'looks are'} saved.` : ''
+  return `Gathered ${dayOf(s.created_at, now)}.${kept}`
 }
 
-export const subtitle = (page: DigPage): string => page.name
+// The past year's total return as bars from a middle line: the company and its highest-scored
+// peers (the engine lists peers by score), best year first. Each bar's width is a percent of the
+// track, half of it for the biggest move. Empty without the company's own year or a peer's.
+export const YEAR_PEERS = 7
+export interface YearBar {
+  cik: number
+  ticker: string
+  me: boolean
+  value: number
+  width: number
+}
+export function yearBars(rows: DigPeerRow[]): YearBar[] {
+  const known = rows.filter((r): r is DigPeerRow & { return_12m: number } => r.return_12m !== null && Number.isFinite(r.return_12m))
+  const own = known.filter((r) => r.is_company)
+  const peers = known.filter((r) => !r.is_company).slice(0, YEAR_PEERS)
+  if (!own.length || !peers.length) return []
+  const all = [...own, ...peers].sort((a, b) => b.return_12m - a.return_12m)
+  const most = Math.max(...all.map((r) => Math.abs(r.return_12m)), 0.01)
+  return all.map((r) => ({ cik: r.cik, ticker: r.ticker, me: r.is_company, value: r.return_12m, width: (Math.abs(r.return_12m) / most) * 50 }))
+}
 
 export interface RangeSpots {
   // Percent across the bar, 0 to 100, on a log scale a little past the low, the high and the close.

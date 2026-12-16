@@ -33,6 +33,7 @@ import { downloadToast } from './report/downloads'
 import { Home } from './pages/Home'
 import { Log } from './pages/Log'
 import { Watch } from './pages/Watch'
+import { DigLead, TakeButton, type DigTop, type TakeTool } from './dig/DigBar'
 import { Dig } from './pages/Dig'
 import { Report, ReportSubtitle, ReportTools } from './pages/Report'
 import { Settings } from './pages/Settings'
@@ -116,9 +117,10 @@ export function App() {
   const [watchRefresh, setWatchRefresh] = useState(0)
   const [watchFocus, setWatchFocus] = useState<{ cik: number; n: number } | null>(null)
   const [watchCount, setWatchCount] = useState(0)
-  // Dig deeper (pages/Dig.tsx): the company on show, and its toolbar line.
+  // Dig deeper (pages/Dig.tsx): the company on show, and what its toolbar needs from the page.
   const [digOf, setDigOf] = useState<{ cik: number; ticker: string } | null>(null)
-  const [digLine, setDigLine] = useState<string | undefined>(undefined)
+  const [digTop, setDigTop] = useState<DigTop | null>(null)
+  const [digTake, setDigTake] = useState<TakeTool | null>(null)
   // The Settings topic shown. It stays put between visits, and the toolbar names it.
   const [settingsTopic, setSettingsTopic] = useState<Topic>('general')
   // The safety chip's popover in the toolbar, after setup.
@@ -160,7 +162,7 @@ export function App() {
   const openDig = useCallback(
     (stock: { cik: number; ticker: string }) => {
       setDigOf(stock)
-      setDigLine(undefined)
+      setDigTop(null)
       setSideOver(false)
       go('dig')
     },
@@ -608,6 +610,14 @@ export function App() {
   // report whose numbers can't be read, the sidebar's last close and the list's rating.
   const barTicker = shown?.ticker || entry?.ticker || openRow?.ticker || null
   const barDate = shown?.created_at ?? entry?.created_at ?? (openRow?.report_id === openReport ? openRow.report_date : null)
+  // Dig deeper's way back: the report it was dug from, or until that is known the company's newest.
+  const digRow = digOf ? companies.find((c) => c.cik === digOf.cik) : undefined
+  const digReport = digTop?.reportId ?? digRow?.report_id ?? null
+  const openReportPage = (reportId: string) => {
+    setOpenReport(reportId)
+    setSideOver(false)
+    go('report')
+  }
   const lead =
     page === 'report' && barTicker ? (
       <>
@@ -623,6 +633,8 @@ export function App() {
           />
         )}
       </>
+    ) : page === 'dig' && digOf ? (
+      <DigLead ticker={digTop?.ticker ?? digOf.ticker} name={digTop?.name ?? digRow?.name ?? null} onReport={digReport ? () => openReportPage(digReport) : undefined} />
     ) : undefined
   const bar =
     page === 'report'
@@ -640,8 +652,6 @@ export function App() {
         ? { title: 'Prediction log', subtitle: logLine }
         : page === 'watch'
           ? { title: 'Watchlist', subtitle: watchLine }
-        : page === 'dig'
-          ? { title: 'Dig deeper', subtitle: digLine }
         : page === 'settings'
           ? { title: 'Settings', subtitle: topicName(settingsTopic) }
           : runView
@@ -760,11 +770,8 @@ export function App() {
         key={digOf.cik}
         cik={digOf.cik}
         ticker={digOf.ticker}
-        onSubtitle={setDigLine}
-        onOpenReport={(reportId) => {
-          setOpenReport(reportId)
-          go('report')
-        }}
+        onTop={setDigTop}
+        onTake={setDigTake}
       />
     )
   else if (page === 'settings')
@@ -841,12 +848,6 @@ export function App() {
   )
 
   // Any company's right-click menu (stock/StockMenu.tsx), on every page.
-  const openReportPage = (reportId: string) => {
-    setOpenReport(reportId)
-    setSideOver(false)
-    go('report')
-  }
-
   return (
     <StockMenuProvider
       companies={companies}
@@ -941,6 +942,7 @@ export function App() {
                 {runView && report.running && (
                   <ConfirmButton label="Cancel run" question="Stop this report?" yes="Cancel run" no="Keep going" onConfirm={() => void report.cancel()} />
                 )}
+                {page === 'dig' && digTake && <TakeButton take={digTake} />}
                 {page === 'report' && (
                   <ReportTools
                     page={reportPage}
