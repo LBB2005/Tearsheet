@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from tearsheet import PROTOCOL_VERSION
 
@@ -191,10 +191,12 @@ class QueriesParams(Strict):
     # Tickers or names, one company each (the line: batch.py); spaces may separate tickers.
     queries: list[str] = Field(default_factory=list)
     # A quick add, before the queries: the whole S&P 500, one sector (`sector`), the rest
-    # (every company without a finished report yet), or what is out of date (every company
-    # with a finished report, planned as updates: those SEC's filing list finds something out
-    # of date in, or whose official slot is open, oldest first; the others are up to date).
-    group: Literal["all", "sector", "rest", "out_of_date"] | None = None
+    # (every company without a finished report yet), the watchlist's companies, the peers of
+    # the companies with a report that have none themselves, or what is out of date (every
+    # company with a finished report, planned as updates: those SEC's filing list finds
+    # something out of date in, or whose official slot is open, oldest first; the others are
+    # up to date).
+    group: Literal["all", "sector", "rest", "watchlist", "peers", "out_of_date"] | None = None
     # Its own title, so the generated TypeScript names of the other `sector` fields stay put.
     sector: str | None = Field(default=None, title="LineSector")
     # A company that already has a finished report: a full report again ("full"), an updated
@@ -206,6 +208,11 @@ class QueriesParams(Strict):
     # With one query and existing "update": exactly these sections are rewritten ([] = the
     # numbers only). None, or more than one company: whatever is out of date at its turn.
     sections: list[SectionName] | None = None
+    # add_to_line: when the line starts (ISO with its zone), for a line that isn't going yet. It
+    # waits as a SCHEDULED pause until then, also after Tearsheet closes and opens again; a time
+    # already past starts it now. None on a line already set to start later keeps its time; a
+    # line being written takes the companies at once, and a pause for a problem stays.
+    start_at: AwareDatetime | None = Field(default=None, title="LineStartAt")
 
 
 class TickerParams(Strict):
@@ -1353,8 +1360,8 @@ class LineSkip(Strict):
 
 
 class LinePause(Strict):
-    """Why the line waits: a problem that would stop every report after it, or REOPENED when
-    Tearsheet opened again with reports waiting."""
+    """Why the line waits: a problem that would stop every report after it, REOPENED when
+    Tearsheet opened again with reports waiting, or SCHEDULED until the time Liam chose."""
 
     code: str
     message: str
@@ -1363,9 +1370,10 @@ class LinePause(Strict):
     # The stopped report that Resume carries on with, if there is one. A report that failed
     # and can't resume has none: Carry on writes it again first, then the rest.
     run_id: str | None = None
-    # When the line carries on by itself (ISO, UTC): a usage limit's reset (USAGE_LIMIT), or
-    # the plan's 5-hour window past 80% (USAGE_HIGH). None: it waits for Liam, as after the
-    # weekly window passes 80% (USAGE_WEEK) or Tearsheet opening again.
+    # When the line carries on by itself (ISO, UTC): a usage limit's reset (USAGE_LIMIT), the
+    # plan's 5-hour window past 80% (USAGE_HIGH), or the time Liam chose (SCHEDULED). None: it
+    # waits for Liam, as after the weekly window passes 80% (USAGE_WEEK) or Tearsheet opening
+    # again.
     wait_until: str | None = None
     # The plan's usage behind a USAGE_HIGH or USAGE_WEEK pause, 0 to 1; None when the AI tool
     # only warned.
@@ -1393,6 +1401,10 @@ class LineState(Strict):
     paused: LinePause | None
     # How long a report usually takes, for the time left; None until a few have finished.
     typical: LineTypical | None = None
+    # When the plan's usage has surely reset (ISO, UTC: a little past the reset the AI tool last
+    # gave), for starting a line then. None when the tool hasn't said, or that time has passed.
+    # The take line leaves it out.
+    usage_resets_at: str | None = Field(default=None, title="LineUsageResetsAt")
 
 
 class LineGroup(Strict):
@@ -1413,6 +1425,10 @@ class LineGroups(Strict):
     # official slot open. A newer filing needs SEC's list: the plan's check gives the exact
     # count. Its own title, so the generated TypeScript names of other fields stay put.
     out_of_date: int = Field(default=0, title="LineOutOfDate")
+    # The watchlist's companies, over all its lists.
+    watchlist: int = Field(default=0, title="LineWatchlist")
+    # Peers (peers.py) of the companies with a finished report that have none themselves.
+    peers: int = Field(default=0, title="LinePeers")
 
 
 class SlotDay(Strict):
