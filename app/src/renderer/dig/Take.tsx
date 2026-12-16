@@ -2,21 +2,23 @@
 // move box, written on a click from this page, the report and the news. Every figure in it was
 // filled in by code, every sentence cites its sources (the numbered buttons), and the checks
 // removed any sentence they couldn't back. Takes are saved with their date; older ones stay listed.
+// The toolbar's Write a take button (dig/DigBar.tsx) is this card's too: `onTool` tells it what it
+// can do. The card has a button of its own only while there is no take to show.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { DigTake, TakeDone, TakeList, TakeSentence } from '../../shared/protocol'
 import { ADVICE_SHORT, TAKE_LINE } from '../../shared/wording'
-import { clockTime } from '../home/line'
 import { Spinner } from '../setup/parts'
 import { dayOf } from './dig'
-import { doneMessage, EMPTY_ANSWER, removedLine, STEP_LABELS, writtenLine, type TakeStep } from './takeLines'
+import { SPARK, type TakeTool } from './DigBar'
+import { doneMessage, EMPTY_ANSWER, removedLine, STEP_LABELS, takenAt, writtenLine, type TakeStep } from './takeLines'
 
 const why = (r: { error?: { message?: string } }) => r.error?.message ?? 'Tearsheet’s engine didn’t answer.'
 const said = (e: unknown) => (e instanceof Error ? e.message : 'Tearsheet’s engine didn’t answer.')
 const RESTARTED = 'The engine stopped and was restarted, so the take wasn’t saved. You can write it again.'
 
-export function Take({ cik, onDone }: { cik: number; onDone: () => void }) {
+export function Take({ cik, onDone, onTool }: { cik: number; onDone: () => void; onTool: (take: TakeTool | null) => void }) {
   const [list, setList] = useState<TakeList | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [tries, setTries] = useState(0)
@@ -25,6 +27,7 @@ export function Take({ cik, onDone }: { cik: number; onDone: () => void }) {
   const [step, setStep] = useState<TakeStep | null>(null)
   const [ended, setEnded] = useState<string | null>(null)
   const [chosen, setChosen] = useState<string | null>(null)
+  const card = useRef<HTMLElement>(null)
   const runningNow = useRef(false)
   useEffect(() => {
     runningNow.current = running
@@ -76,7 +79,7 @@ export function Take({ cik, onDone }: { cik: number; onDone: () => void }) {
     [cik, load, onDone]
   )
 
-  const write = () => {
+  const write = useCallback(() => {
     setEnded(null)
     setRunning(true)
     setStep(null)
@@ -92,16 +95,27 @@ export function Take({ cik, onDone }: { cik: number; onDone: () => void }) {
         setEnded(`The take didn’t start: ${said(e)}`)
       }
     )
-  }
+  }, [cik, load])
+  const ready = list !== null && failed === null
+  const blocked = list?.blocked ?? null
+  useEffect(() => {
+    // From the toolbar the card may be out of sight, and it shows how the take gets on.
+    const fromTop = () => {
+      card.current?.scrollIntoView({ block: 'start' })
+      write()
+    }
+    onTool(ready ? { write: fromTop, running, blocked } : null)
+  }, [onTool, ready, write, running, blocked])
+  useEffect(() => () => onTool(null), [onTool])
   const cancel = () => void window.tearsheet.cancelTake(cik)
 
   const newest = list?.takes[0] ?? null
   const shown = (chosen && list?.takes.find((t) => t.take_id === chosen)) || newest
   return (
-    <section className="glass p dpart wide dtake" aria-label="AI take">
+    <section ref={card} className="glass p dpart wide dtake" aria-label="AI take">
       <h3>
-        <span>AI take</span>
-        {shown && <small>{writtenLine(shown)}</small>}
+        <span>{SPARK}AI take</span>
+        <small>{shown ? writtenLine(shown) : 'five questions an investor asks, with sources'}</small>
       </h3>
       {failed ? (
         <div className="notice error dfail">
@@ -117,41 +131,49 @@ export function Take({ cik, onDone }: { cik: number; onDone: () => void }) {
         </p>
       ) : (
         <>
-          <div className="dtbar">
-            {running ? (
-              <>
-                <p className="fine loading">
-                  <Spinner />
-                  {step ? STEP_LABELS[step] : 'Starting'}…
-                </p>
-                <button className="plain" onClick={cancel}>
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <>
-                <button className={newest ? 'plain' : 'primary'} onClick={write} disabled={list.blocked !== null}>
-                  {newest ? 'Write a new take' : 'Write the take'}
-                </button>
-                {list.blocked && <p className="fine">{list.blocked}</p>}
-              </>
-            )}
-          </div>
           {ended && <p className="notice error">{ended}</p>}
           {!shown && !running && (
             <p className="fine dtintro">
               The AI answers five questions from this page, the report and the news, then gives a next move. Every figure comes from Tearsheet’s numbers, and the checks remove any sentence its sources don’t back. It takes a minute or two.
             </p>
           )}
+          {running ? (
+            <div className="dtbar">
+              <p className="fine loading" role="status">
+                <Spinner />
+                {step ? STEP_LABELS[step] : 'Starting'}…
+              </p>
+              <button className="plain sm" onClick={cancel}>
+                Cancel
+              </button>
+            </div>
+          ) : (
+            (!shown || blocked) && (
+              <div className="dtbar">
+                {!shown && (
+                  <button className="primary" onClick={write} disabled={blocked !== null}>
+                    {SPARK}
+                    Write a take
+                  </button>
+                )}
+                {blocked && <p className="fine">{blocked}</p>}
+              </div>
+            )
+          )}
           {shown && <TakeBody key={shown.take_id} take={shown} />}
           {list.takes.length > 1 && (
-            <nav className="dearlier" aria-label="Earlier takes">
-              <span className="fine">Takes:</span>
-              {list.takes.map((t, i) => (
-                <button key={t.take_id} className="plain sm" aria-pressed={t === shown} onClick={() => setChosen(i === 0 ? null : t.take_id)}>
-                  {i === 0 ? 'Newest' : `${dayOf(t.created_at)}, ${clockTime(t.created_at)}`}
-                </button>
-              ))}
+            <nav className="dsaved" aria-label="Saved takes">
+              <h4>Saved takes</h4>
+              <ul>
+                {list.takes.map((t, i) => (
+                  <li key={t.take_id}>
+                    <button aria-pressed={t === shown} onClick={() => setChosen(i === 0 ? null : t.take_id)}>
+                      <span>{i === 0 ? `Newest, ${dayOf(t.created_at)}` : takenAt(t.created_at)}</span>
+                      <small>{t.next_move.price_line}</small>
+                    </button>
+                  </li>
+                ))}
+              </ul>
             </nav>
           )}
         </>
@@ -170,43 +192,49 @@ function TakeBody({ take }: { take: DigTake }) {
   const lines = (sentences: TakeSentence[]) => <Sentences sentences={sentences} open={open} onChip={toggle} />
   return (
     <div className="dtbody">
-      <div className="danswers">
+      <ol className="danswers">
         {take.answers.map((a) => (
-          <div key={a.key} className="dq">
+          <li key={a.key}>
             <h4>{a.question}</h4>
             {a.sentences.length ? lines(a.sentences) : <p className="fine">{EMPTY_ANSWER}</p>}
-          </div>
+          </li>
         ))}
-        {take.removed.length > 0 && (
-          <details className="dremoved">
-            <summary className="fine">{removedLine(take.removed.length)}</summary>
-            <ul>
-              {take.removed.map((r) => (
-                <li key={r.id}>
-                  {r.text} <small>({r.reasons.join('; ')})</small>
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-        {take.notes.map((n) => (
-          <p key={n} className="fine">
-            {n}
-          </p>
-        ))}
-      </div>
-      <aside className="dnext" role="group" aria-label="Next move">
+      </ol>
+      <div className="dnext" role="group" aria-label="Next move">
         <h4>Next move</h4>
         {/* A Buy price comes with today's close; a sentence (a cap, no reachable price) is set smaller. */}
         <p className={take.next_move.close_line ? 'dprice' : 'dprice said'}>{take.next_move.price_line}</p>
         {take.next_move.close_line && <p className="fine">{take.next_move.close_line}</p>}
-        <h5>Check first</h5>
-        {take.next_move.check_first.length ? lines(take.next_move.check_first) : <p className="fine">{EMPTY_ANSWER}</p>}
-        <h5>What would prove it wrong</h5>
-        {take.next_move.proven_wrong.length ? lines(take.next_move.proven_wrong) : <p className="fine">{EMPTY_ANSWER}</p>}
+        <div className="dlists">
+          <div>
+            <h5>Check first</h5>
+            {take.next_move.check_first.length ? lines(take.next_move.check_first) : <p className="fine">{EMPTY_ANSWER}</p>}
+          </div>
+          <div>
+            <h5>What would prove it wrong</h5>
+            {take.next_move.proven_wrong.length ? lines(take.next_move.proven_wrong) : <p className="fine">{EMPTY_ANSWER}</p>}
+          </div>
+        </div>
         <p className="fine">{TAKE_LINE}</p>
         <p className="fine">{ADVICE_SHORT}</p>
-      </aside>
+      </div>
+      {take.removed.length > 0 && (
+        <details className="dremoved">
+          <summary className="fine">{removedLine(take.removed.length)}</summary>
+          <ul>
+            {take.removed.map((r) => (
+              <li key={r.id}>
+                {r.text} <small>({r.reasons.join('; ')})</small>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {take.notes.map((n) => (
+        <p key={n} className="fine">
+          {n}
+        </p>
+      ))}
     </div>
   )
 }
@@ -219,11 +247,13 @@ function Sentences({ sentences, open, onChip }: { sentences: TakeSentence[]; ope
         {sentences.map((s) => (
           <span key={s.id} className={`dsent ${s.stance}`}>
             {s.text}
-            {s.citations.map((c, i) => (
-              <button key={c.id} className="dchip" aria-label={`Source ${i + 1}: ${c.label}`} aria-expanded={open?.sentence === s.id && open.index === i} onClick={() => onChip(s.id, i)}>
-                {i + 1}
-              </button>
-            ))}
+            <span className="dchips">
+              {s.citations.map((c, i) => (
+                <button key={c.id} className="dchip" aria-label={`Source ${i + 1}: ${c.label}`} aria-expanded={open?.sentence === s.id && open.index === i} onClick={() => onChip(s.id, i)}>
+                  {i + 1}
+                </button>
+              ))}
+            </span>
             {s.note && <small className="dnote">Checker’s note: {s.note}</small>}{' '}
           </span>
         ))}

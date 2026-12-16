@@ -45,20 +45,20 @@ describe('the looks', () => {
     expect(card('Graphite')).toHaveAttribute('aria-pressed', 'true')
     expect(token('--bg')).toBe('#0F1012')
     // A look as it comes needs no name under the cards; a changed one does.
-    expect(document.querySelector('.lookline')).toHaveTextContent(/^$/)
+    expect(document.querySelector('.lookline')).toHaveTextContent(/^LookPick one, then make it yours below\.$/)
     expect(JSON.parse(localStorage.getItem('appearance.look')!)['based-on']).toBe('graphite')
   })
 
-  test('Dark, Light or Match the Mac', async () => {
+  test('Auto, Light or Dark', async () => {
     const { user } = await openAppearance()
     const mode = within(screen.getByRole('group', { name: 'Light or dark' }))
     await user.click(mode.getByRole('button', { name: 'Light' }))
     expect(html().dataset.shade).toBe('light')
     expect(token('--text')).toBe('#0E1720')
     expect(bridge.setLook).toHaveBeenLastCalledWith({ zoom: 1, background: '#F4F9FD' })
-    await user.click(mode.getByRole('button', { name: 'Match the Mac' }))
+    await user.click(mode.getByRole('button', { name: 'Auto' }))
     expect(html().dataset.shade).toBe('dark')
-    expect(mode.getByRole('button', { name: 'Match the Mac' })).toHaveAttribute('aria-pressed', 'true')
+    expect(mode.getByRole('button', { name: 'Auto' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   test('opens even when the engine can’t give the other settings', async () => {

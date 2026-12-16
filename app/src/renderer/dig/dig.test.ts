@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'vitest'
 
 import { digPage, digSnapshot } from '../test/dig'
-import { asOfLine, compact, dayOf, metricText, needsRefresh, partNote, rangeSpots, subtitle, toneLine, tradeLine } from './dig'
+import { closeNote, compact, dayOf, gatheredLine, metricText, needsRefresh, partNote, rangeSpots, toneLine, tradeLine, YEAR_PEERS, yearBars } from './dig'
 
 const AT = (iso: string) => new Date(iso)
 
@@ -36,12 +36,32 @@ describe('partNote', () => {
   })
 })
 
-test('asOfLine names the close and when it was gathered', () => {
-  expect(asOfLine(digSnapshot(), AT('2026-11-17T23:00:00Z'))).toBe('Prices to the close of Nov 16. Gathered Nov 17.')
+test('the close they are from, when they were gathered and the earlier looks', () => {
+  expect(closeNote(digSnapshot(), AT('2026-11-17T23:00:00Z'))).toBe('Nov 16 close')
+  expect(closeNote(digSnapshot(320193, { close_date: null }))).toBeNull()
+  expect(gatheredLine(digSnapshot(), 0, AT('2026-11-17T23:00:00Z'))).toBe('Gathered Nov 17.')
+  expect(gatheredLine(digSnapshot(), 1, AT('2026-11-17T23:00:00Z'))).toBe('Gathered Nov 17. 1 earlier look is saved.')
+  expect(gatheredLine(digSnapshot(), 2, AT('2026-11-17T23:00:00Z'))).toBe('Gathered Nov 17. 2 earlier looks are saved.')
 })
 
-test('subtitle names the company', () => {
-  expect(subtitle(digPage())).toBe('Apple Inc.')
+describe('yearBars', () => {
+  const [own, peer] = digSnapshot().peers.rows
+  const peers = (returns: (number | null)[]) => returns.map((r, i) => ({ ...peer, cik: 9000 + i, ticker: `P${i}`, return_12m: r }))
+  test('puts the company among its peers, best year first, the biggest move half the track', () => {
+    const bars = yearBars([{ ...own, return_12m: 0.1 }, ...peers([0.4, -0.2])])
+    expect(bars.map((b) => [b.ticker, b.me, b.width])).toEqual([
+      ['P0', false, 50],
+      ['AAPL', true, 12.5],
+      ['P1', false, 25]
+    ])
+  })
+  test('takes the first peers with a year of prices, and draws nothing without the company’s own', () => {
+    const bars = yearBars([own, ...peers([null, ...Array.from({ length: 12 }, (_, i) => i / 100)])])
+    expect(bars).toHaveLength(1 + YEAR_PEERS)
+    expect(bars.some((b) => b.ticker === 'P0')).toBe(false)
+    expect(yearBars([{ ...own, return_12m: null }, ...peers([0.1])])).toEqual([])
+    expect(yearBars([own])).toEqual([])
+  })
 })
 
 describe('rangeSpots', () => {
@@ -99,7 +119,7 @@ test('dayOf gives a moment’s day where the reader is, and a plain date as it i
   expect(dayOf('not a date', late)).toBe('not a date')
 })
 
-test('asOfLine gives the gathering’s day where the reader is', () => {
+test('gatheredLine gives the gathering’s day where the reader is', () => {
   const late = new Date(2026, 10, 17, 23, 30)
-  expect(asOfLine(digSnapshot(320193, { created_at: late.toISOString() }), late)).toBe('Prices to the close of Nov 16. Gathered Nov 17.')
+  expect(gatheredLine(digSnapshot(320193, { created_at: late.toISOString() }), 0, late)).toBe('Gathered Nov 17.')
 })

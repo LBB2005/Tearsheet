@@ -1,7 +1,7 @@
-// The first-time setup, version 6 of the design canvas (first-run design §4): one screen, with a
-// short list of three rows on top (Your AI, Price key, SEC email) and under it one question at a
-// time: connect the AI, then the price key, then the email and Start. It fills in what it can
-// find by itself and asks only for what it can't.
+// The first-time setup, version 6 of the design canvas (first-run design §4) on the floating
+// design's card: one card with three steps (Your AI, Price key, SEC email), one question at a time
+// in the step it belongs to, and Start at the foot. It fills in what it can find by itself and asks
+// only for what it can't.
 //
 // The page only connects events to three pure state machines (setup/state/: the tool, the email
 // and the safety check, which App keeps) and renders what screenView (setup/view.ts) decides. The
@@ -22,9 +22,10 @@ import type { CallResult, ToolStatus } from '../../preload/api'
 import type { InstallProgress, RunResult } from '../../shared/install'
 import type { SettingsResult } from '../../shared/protocol'
 import type { ToolCommands, ToolKind } from '../../shared/tools'
+import { Mark } from '../mark/Mark'
 import { CodeLine } from '../setup/parts'
 import { Keys, List } from '../setup/List'
-import { CopyNote, Question, type CopyState } from '../setup/Question'
+import { CopyNote, Question, StartRow, type CopyState } from '../setup/Question'
 import { SafetyChip, SafetyPopover } from '../setup/SafetyChip'
 import { emailReducer, emailStart } from '../setup/state/email'
 import { safetyPassedFor, type SafetyState } from '../setup/state/safety'
@@ -306,13 +307,16 @@ export function Setup({ settings, leaving, safety, onSafetyStarted, onStopSafety
         if (!goAhead && e.target instanceof Element && e.target.closest('button, input')) setGoAhead(true)
       }}
     >
-      <header className="top bare stp">
-        <span className="ttl">Tearsheet</span>
+      <header className="top">
+        <span className="ttl">Welcome to Tearsheet</span>
         {view.chip && <SafetyChip view={view.chip} open={popOpen} onToggle={() => setPopOpen((o) => !o)} />}
       </header>
       {children}
       <main className="screen setup-in">
-        <div className="col6">
+        <div className="sucard mv">
+          <Mark size={56} />
+          <h1>Set up Tearsheet</h1>
+          <p className="lead">Tearsheet writes one cited report per company. Code makes the rating; your AI tools write and check the words.</p>
           <List
             ai={view.rows.ai}
             keyRow={view.rows.key}
@@ -329,35 +333,36 @@ export function Setup({ settings, leaving, safety, onSafetyStarted, onStopSafety
               window.setTimeout(() => keyRef.current?.focus(), 0)
             }}
             onChangeEmail={changeEmail}
+            question={
+              <Question
+                view={view}
+                commands={commandsOf}
+                copy={copy}
+                email={email}
+                keyRef={keyRef}
+                emailRef={emailRef}
+                saving={saving}
+                note={note}
+                on={{
+                  install,
+                  copy: (kinds) => void copyCommand(kinds),
+                  recheck: () =>
+                    void window.tearsheet.getTools(true).then(
+                      (tools) => toTool({ type: 'tools', tools }),
+                      () => undefined
+                    ),
+                  showLog,
+                  use: (kind) => toTool({ type: 'use', kind }),
+                  keyWorks: () => setKeyState('works'),
+                  toMassive: () => setAway(true),
+                  typeEmail: (value) => toEmail({ type: 'type', value }),
+                  changeEmail,
+                  start: () => void start()
+                }}
+              />
+            }
           />
-          <Question
-            view={view}
-            commands={commandsOf}
-            copy={copy}
-            email={email}
-            keyRef={keyRef}
-            emailRef={emailRef}
-            startRef={startRef}
-            saving={saving}
-            problem={problem}
-            note={note}
-            on={{
-              install,
-              copy: (kinds) => void copyCommand(kinds),
-              recheck: () =>
-                void window.tearsheet.getTools(true).then(
-                  (tools) => toTool({ type: 'tools', tools }),
-                  () => undefined
-                ),
-              showLog,
-              use: (kind) => toTool({ type: 'use', kind }),
-              keyWorks: () => setKeyState('works'),
-              toMassive: () => setAway(true),
-              typeEmail: (value) => toEmail({ type: 'type', value }),
-              changeEmail,
-              start: () => void start()
-            }}
-          />
+          <StartRow start={view.start} startRef={startRef} saving={saving} problem={problem} onStart={() => void start()} />
         </div>
       </main>
       {popOpen && view.chip && (

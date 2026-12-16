@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
 import { digTake } from '../test/dig'
-import { doneMessage, EMPTY_ANSWER, removedLine, STEP_LABELS, writtenLine } from './takeLines'
+import { doneMessage, EMPTY_ANSWER, removedLine, STEP_LABELS, takenAt, writtenLine } from './takeLines'
 
 const NOW = new Date('2026-11-18T09:00:00Z')
 const done = (over: object) => ({ take_id: 't', cik: 1, saved: false, code: null, message: null, reset_at: null, ...over })
@@ -11,6 +11,10 @@ describe('the take’s lines', () => {
     expect(writtenLine(digTake(), NOW)).toBe('Written Nov 17 by Claude Code, checked by Codex')
     expect(writtenLine(digTake(320193, { checked_by: 'self', checker: null }), NOW)).toBe('Written Nov 17 by Claude Code, self-checked')
     expect(writtenLine(digTake(320193, { checked_by: 'code', checker: null }), NOW)).toBe('Written Nov 17 by Claude Code, code checks only')
+  })
+
+  test('an earlier take is listed by its day and time, the day once', () => {
+    expect(takenAt(new Date(2026, 10, 12, 15, 5).toISOString(), NOW)).toBe('Nov 12, 3:05 pm')
   })
 
   test('each step reads as what is happening', () => {

@@ -1,7 +1,7 @@
-// Settings → Appearance, version B of the three Liam was shown ("Look gallery", 7 Nov 2026): a
-// picture of each look first, with Dark, Light or Match the Mac beside the title; then the few
-// choices most people make (accent, text size, glow, the Buy/Hold/Sell colours, Animations, and a
-// place kept for the home background); then Customize…, a page of its own with four tabs for
+// Settings → Appearance, version B of the three Liam was shown ("Look gallery", 7 Nov 2026), on the
+// floating design's one card: Auto, Light or Dark (Auto follows the Mac), then a picture of each
+// look; then the few choices most people make (accent, text size, glow, corners, the Buy/Hold/Sell
+// colours, Animations, and a place kept for the home background); then Customize…, a page of its own with four tabs for
 // every colour, the font and boldness, corners and glass, and the chart's lines. At the bottom,
 // theme files (Import…, Export…) and Reset. Every change shows at once, in the window and the
 // report (appearance/store.ts), and a look that makes text hard to read says so.
@@ -30,7 +30,12 @@ const systemDark = () => (typeof matchMedia === 'function' ? matchMedia('(prefer
 
 export function AppearancePage({ onNotify }: { onNotify?: Notify }) {
   const now = useAppearance()
-  const [page, setPage] = useState<'main' | 'customize' | 'more'>('main')
+  const [page, openPage] = useState<'main' | 'customize' | 'more'>('main')
+  // Customize and More looks are pages of their own, so each opens at its top.
+  const setPage = (next: typeof page) => {
+    openPage(next)
+    document.querySelector('.setv .tpage')?.scrollTo?.(0, 0)
+  }
   const [tab, setTab] = useState<Tab>('colours')
   const [problem, setProblem] = useState<string | null>(null)
   const notify: Notify = onNotify ?? (() => undefined)
@@ -57,7 +62,12 @@ export function AppearancePage({ onNotify }: { onNotify?: Notify }) {
     )
   }
 
-  const modes = <Segmented label="Light or dark" value={now.look.mode} options={[['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match the Mac']]} onChange={(mode: Mode) => change({ mode })} />
+  const modes = (
+    <div className="sline">
+      <Label title="Mode" help="Auto follows macOS." />
+      <Segmented label="Light or dark" value={now.look.mode} options={[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']]} onChange={(mode: Mode) => change({ mode })} />
+    </div>
+  )
 
   if (page === 'more') {
     return (
@@ -65,15 +75,15 @@ export function AppearancePage({ onNotify }: { onNotify?: Notify }) {
         <button className="lk apback" onClick={() => setPage('main')}>
           ‹ Appearance
         </button>
-        <div className="aphead">
-          <div>
-            <h2 className="sh2">More looks</h2>
-            <p className="slead">Twenty more, each with its own font, corners and glow. Click one to try it. Your text size, boldness and Buy, Hold and Sell colours stay as they are.</p>
-          </div>
-          {modes}
-        </div>
+        <h2 className="sh2">More looks</h2>
+        <p className="slead">Twenty more, each with its own font, corners and glow. Click one to try it. Your text size, boldness and Buy, Hold and Sell colours stay as they are.</p>
         <HardToRead resolved={now.resolved} />
-        <MoreGallery now={now} />
+        <div className="sgrp">
+          {modes}
+          <div className="sline col">
+            <MoreGallery now={now} />
+          </div>
+        </div>
       </>
     )
   }
@@ -81,16 +91,15 @@ export function AppearancePage({ onNotify }: { onNotify?: Notify }) {
   const customSidebar = Boolean(now.look.colours.sidebar)
   return (
     <>
-      <div className="aphead">
-        <div>
-          <h2 className="sh2">Appearance</h2>
-          <p className="slead">Pick a look, then make it yours.</p>
-        </div>
-        {modes}
-      </div>
+      <h2 className="sh2">Appearance</h2>
       <HardToRead resolved={now.resolved} />
-      <Gallery now={now} notify={notify} onProblem={setProblem} onMore={() => setPage('more')} />
-      <LookLine now={now} notify={notify} />
+      <div className="sgrp">
+        {modes}
+        <div className="sline col">
+          <LookLine now={now} notify={notify} />
+          <Gallery now={now} notify={notify} onProblem={setProblem} onMore={() => setPage('more')} />
+        </div>
+      </div>
       <div className="sgrp">
         <div className="sline">
           <Label id="ap-accent" title="Accent colour" help="Buttons, links and the chart’s line." />
@@ -108,6 +117,7 @@ export function AppearancePage({ onNotify }: { onNotify?: Notify }) {
           disabled={customSidebar || now.resolved.shade === 'light'}
           onChange={(sidebarContrast) => change({ sidebarContrast })}
         />
+        <RangeRow id="ap-corners" title="Corners" help="From square to round." value={now.look.corners} range={CORNERS} unit=" px" onChange={(corners) => change({ corners })} />
         <RatingsRow look={now.look} change={change} />
         <MotionChoice />
         {/* A Home background row comes back here once the home backgrounds are built (10 Nov 2026:
@@ -231,7 +241,8 @@ function MoreGallery({ now }: { now: AppearanceNow }) {
   )
 }
 
-// The picked look's name, and Save as a look… (with a name field) or Remove this look.
+// The looks' heading, with the picked look's name and Save as a look… (with a name field) or Remove
+// this look at its right, so nothing under it moves when a slider makes the look your own.
 function LookLine({ now, notify }: { now: AppearanceNow; notify: Notify }) {
   const [naming, setNaming] = useState<string | null>(null)
   const [why, setWhy] = useState<string | null>(null)
@@ -256,6 +267,7 @@ function LookLine({ now, notify }: { now: AppearanceNow; notify: Notify }) {
   return (
     <>
       <div className="lookline">
+        <Label title="Look" help="Pick one, then make it yours below." />
         {naming === null ? (
           <>
             {(saved || canSave(now)) && <span aria-live="polite">{lookName(now)}</span>}
@@ -531,7 +543,7 @@ const GLASS_NAMES: Record<Glass, string> = { clear: 'Clear', frosted: 'Frosted',
 function ShapeTab({ look, change }: { look: Appearance; change: (part: Partial<Appearance>) => void }) {
   return (
     <div className="sgrp">
-      <RangeRow id="ap-corners" title="Corners" help="From square to round. Every corner follows the panels’." value={look.corners} range={CORNERS} unit=" px" onChange={(corners) => change({ corners })} />
+      <RangeRow id="ap-corners2" title="Corners" help="From square to round. Every corner follows the panels’." value={look.corners} range={CORNERS} unit=" px" onChange={(corners) => change({ corners })} />
       <div className="sline">
         <Label title="Glass" help="How much of the glow shows through the panels." />
         <Segmented label="Glass" value={look.glass} options={GLASSES.map((g): [Glass, string] => [g, GLASS_NAMES[g]])} onChange={(glass) => change({ glass })} />

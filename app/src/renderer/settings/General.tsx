@@ -18,6 +18,31 @@ export function Label({ id, title, help, tone }: { id?: string; title: string; h
   )
 }
 
+// How something stands, at the right of its row: green words with a check (or, for a key in the
+// Keychain, a lock) when all is well, and a coloured tag when it isn't.
+export function Standing({ tone, text, icon = 'check' }: { tone: string; text: string; icon?: 'check' | 'lock' }) {
+  return (
+    <span className={`pill ${tone}`}>
+      {tone === 'ok' && (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          {icon === 'lock' ? <path d="M6 11h12v8.5H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3" /> : <path d="M5 12.5l4.5 4.5L19 7.5" />}
+        </svg>
+      )}
+      {text}
+    </span>
+  )
+}
+
+// An On/Off switch: a real checkbox, so Space turns it and a screen reader says which it is.
+export function Switch({ labelledBy, on, disabled, onChange }: { labelledBy: string; on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <span className="tgl">
+      <input type="checkbox" role="switch" aria-labelledby={labelledBy} checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <i aria-hidden="true" />
+    </span>
+  )
+}
+
 // A slider's filled part, up to its knob (styles.css draws the track from --fill).
 export function rangeFill(value: number, min: number, max: number): CSSProperties {
   const at = max > min ? ((Math.min(max, Math.max(min, value)) - min) / (max - min)) * 100 : 0
@@ -44,7 +69,7 @@ export function PopUp({ labelledBy, value, options, disabled, onChange }: { labe
 }
 
 // One typed setting: its value, and Change, which turns it into a field with Save and Cancel.
-export function FieldRow({ k, label, help, helpTone, shown, initial, onSaved }: { k: FieldKey; label: string; help?: ReactNode; helpTone?: 'hold'; shown: string | null; initial: string; onSaved: () => Promise<void> }) {
+export function FieldRow({ k, label, help, helpTone, shown, initial, mono, onSaved }: { k: FieldKey; label: string; help?: ReactNode; helpTone?: 'hold'; shown: string | null; initial: string; mono?: boolean; onSaved: () => Promise<void> }) {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
@@ -86,7 +111,7 @@ export function FieldRow({ k, label, help, helpTone, shown, initial, onSaved }: 
         {editing ? (
           <input type="text" className="sin" aria-labelledby={`set-${k}`} autoFocus spellCheck={false} value={value} disabled={saving} onChange={(e) => setValue(e.target.value)} onKeyDown={onKey} />
         ) : (
-          <span className="sval">{shown ?? <em>not set</em>}</span>
+          <span className={mono && shown ? 'sval mono' : 'sval'}>{shown ?? <em>not set</em>}</span>
         )}
         {editing ? (
           <span className="acts">

@@ -1,57 +1,89 @@
-/* Dig deeper (pages/Dig.tsx): the stock's heading, then its parts in reading order, two to a row
-   where they fit and the wide ones (the AI take, sector, peers, news, sources) across. The shared panels,
-   buttons, tables and rating tags come from styles.css. One bold thing: the range bar, where
-   today's close sits on the report's low-to-high range. */
+/* Dig deeper (pages/Dig.tsx): rounded cards on the sheet, two to a row. Today's numbers and the AI
+   take run across; the range sits beside the past year, and the peers beside the news. The shared
+   panels, buttons, tables and rating tags come from styles.css. One bold thing: the range bar,
+   where today's close sits on the report's low-to-high range. */
 
-.digv { max-width: 1320px; }
+.digv { max-width: 1280px; margin: 0 auto; }
 .digv .up { color: var(--up); }
 .digv .down { color: var(--down); }
 .digv .faint { color: var(--faint2); }
-
-/* the heading */
-.digv .dhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-.digv .dhead h2 { margin: 0; font: var(--fs-2xl)/1.1 var(--ui); font-weight: calc(650 + var(--wt)); letter-spacing: .3px; }
-.digv .dhead .nm { color: var(--muted); font-size: var(--fs-lg); }
-.digv .dhead .grow { flex: 1; }
 .digv .dfail { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
 
-/* the parts */
-.digv .dgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+/* the toolbar: the way back, and Write a take (dig/DigBar.tsx) */
+.top .dback { flex: none; margin-left: -2px; }
+.top .dback svg, .top .dtakeb svg, .digv .dtake button.primary svg, .digv .dtake h3 svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.top .dtakeb { flex: none; }
+
+/* the cards */
+.digv .dgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .digv .dpart.wide { grid-column: 1 / -1; }
-@container (max-width: 820px) { .digv .dgrid { grid-template-columns: minmax(0, 1fr); } }
 .digv .dpart { display: grid; gap: 10px; align-content: start; }
-.digv .dpart h3 { margin: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font: var(--fs-md) var(--ui); font-weight: calc(600 + var(--wt)); color: var(--text); }
-.digv .dpart h3 small { font-size: var(--fs-xs); font-weight: calc(400 + var(--wt)); color: var(--faint2); }
+.digv .dpart h3 { margin: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font: var(--fs-md)/1.5 var(--ui); font-weight: calc(600 + var(--wt)); color: var(--text); }
+.digv .dpart h3 span { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.digv .dpart h3 small { min-width: 0; text-align: right; font-size: var(--fs-xs); font-weight: calc(400 + var(--wt)); color: var(--muted); }
+.digv .link { all: unset; cursor: pointer; color: var(--accent-fg); border-radius: var(--r-xs); }
+.digv .link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.digv .link:focus-visible { outline: var(--focus); outline-offset: 2px; }
+.digv .dmore { justify-self: start; font-size: var(--fs-sm); }
+.digv .dmores { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+
+/* today's numbers: a quiet label over each figure, four to a row */
+.digv .dfacts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 16px; margin: 0; }
+.digv .dfacts dt { font-size: var(--fs-xs); color: var(--muted); }
+.digv .dfacts dd { margin: 2px 0 0; min-height: 22px; font: var(--fs-md)/22px var(--mono); font-size: var(--fs-lg); font-weight: calc(600 + var(--wt)); letter-spacing: -.02em; }
+.digv .dfacts dd.words { font-family: var(--ui); letter-spacing: 0; }
+.digv .dfacts .tag4 { display: inline-block; vertical-align: 2px; }
+.digv .dfoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 2px; }
+
+/* label and value pairs, for the parts under the take */
 .digv .kv { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; margin: 0; font-size: var(--fs-sm); }
 .digv .kv dt { display: flex; align-items: center; gap: 7px; color: var(--muted); }
 .digv .kv dd { margin: 0; text-align: right; font-weight: calc(600 + var(--wt)); }
-.digv .kv dd.big { font-size: var(--fs-xl); line-height: 1.1; }
 .digv .kv small { font-size: var(--fs-xs); font-weight: calc(400 + var(--wt)); color: var(--faint2); }
-.digv .kv .drate { display: contents; }
 /* the market's figures in two columns of pairs across the row */
-.digv .kv.dmarket { grid-template-columns: 1fr auto 1fr auto; column-gap: 12px; }
-.digv .kv.dmarket dt:nth-of-type(odd) { padding-right: 0; }
-@container (max-width: 820px) { .digv .kv.dmarket { grid-template-columns: 1fr auto; } }
-.digv .dmore { justify-self: start; font-size: var(--fs-sm); }
-.digv .kv .tag4 { display: inline-block; }
+.digv .kv.dmarket { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; }
+.digv .kv.dmarket div { display: flex; justify-content: space-between; gap: 12px; }
 
 /* the range bar: the report's low to high, the base, the price at the report, the rating-change
    lines the price can reach, and today's close */
-.digv .dbar { position: relative; height: 34px; margin: 4px 6px 0; }
+.digv .dbar { position: relative; height: 22px; }
+.digv .dbar::before { content: ''; position: absolute; inset: 6px 0; border-radius: var(--r-pill); background: rgb(var(--ink) / .09); }
 .digv .dbar i { position: absolute; display: block; }
-.digv .dbar .band { top: 14px; height: 6px; border-radius: var(--r-xs); background: linear-gradient(90deg, rgb(var(--down-rgb) / .55), rgb(var(--hold-rgb) / .35) 50%, rgb(var(--up-rgb) / .55)); }
-.digv .dbar.plain .band { background: rgb(var(--ink) / .16); }
-.digv .dbar .mk { top: 8px; width: 2px; height: 18px; margin-left: -1px; border-radius: var(--r-xs); }
-.digv .dbar .base { background: var(--text); }
-.digv .dbar .ours { background: var(--accent); }
-.digv .dbar .buy, .digv .dbar .sell { top: 4px; height: 26px; width: 0; margin-left: 0; border-left: 2px dotted var(--soft3); border-radius: 0; }
-.digv .dbar .then { top: 13px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; border: 1.5px solid var(--muted); background: var(--base); box-sizing: border-box; }
-.digv .dbar .now { top: 10px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--base); }
+.digv .dbar .band { top: 6px; bottom: 6px; border-radius: var(--r-pill); background: linear-gradient(90deg, rgb(var(--down-rgb) / .34), rgb(var(--hold-rgb) / .26) 50%, rgb(var(--up-rgb) / .38)); }
+.digv .dbar.plain .band { background: rgb(var(--accent-rgb) / .26); }
+.digv .dbar .mk { top: 3px; bottom: 3px; width: 2px; margin-left: -1px; border-radius: var(--r-xs); }
+.digv .dbar .base, .digv .dbar .ours { background: var(--accent); }
+.digv .dbar .avg { background: var(--text2); }
+.digv .dbar .buy, .digv .dbar .sell { top: 0; bottom: 0; width: 0; border-left: 2px dotted; border-radius: 0; }
+.digv .dbar .buy, .digv .key.line.buy { color: var(--up); }
+.digv .dbar .sell, .digv .key.line.sell { color: var(--down); }
+.digv .dbar .then { top: 6px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; border: 2px solid var(--muted); background: var(--base); box-sizing: border-box; }
+.digv .dbar .now { top: 3px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: var(--text); border: 2px solid var(--base); box-sizing: border-box; }
+.digv .drange { display: grid; gap: 8px; padding: 10px 0 12px; }
+.digv .dends { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; font: var(--fs-xs)/1.6 var(--mono); color: var(--text2); }
+.digv .dends span:last-child { text-align: right; }
+/* each price with its mark from the bar */
+.digv .dprices { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; }
+.digv .dprices div { display: flex; align-items: center; gap: 7px; }
+.digv .dprices dt { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.digv .dprices dd { margin: 0; font-weight: calc(600 + var(--wt)); }
 .digv .key { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; }
-.digv .key.now { background: var(--accent); }
-.digv .key.then { border: 1.5px solid var(--muted); box-sizing: border-box; }
-.digv .key.base { width: 3px; height: 11px; border-radius: var(--r-xs); background: var(--text); }
-.digv .key.ours { width: 3px; height: 11px; border-radius: var(--r-xs); background: var(--accent); }
+.digv .key.now { background: var(--text); }
+.digv .key.then { border: 2px solid var(--muted); box-sizing: border-box; }
+.digv .key.avg, .digv .key.ours { width: 3px; height: 11px; border-radius: var(--r-xs); background: var(--text2); }
+.digv .key.ours { background: var(--accent); }
+.digv .key.line { width: 0; height: 12px; border-left: 2px dotted; border-radius: 0; }
+
+/* the past year: a bar each from the middle line, right for a gain and left for a loss */
+.digv .dyear { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+.digv .dyear li { display: grid; grid-template-columns: 4em minmax(0, 1fr) 4.6em; gap: 10px; align-items: center; }
+.digv .dyear li.me { font-weight: calc(600 + var(--wt)); }
+.digv .dyear .r { text-align: right; font-family: var(--mono); font-size: var(--fs-sm); }
+.digv .dtrack { position: relative; height: 10px; }
+.digv .dtrack::before { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--line2); }
+.digv .dtrack i { position: absolute; left: 50%; top: 0; bottom: 0; background: var(--bar); border-radius: 0 var(--r-xs) var(--r-xs) 0; }
+.digv .dtrack i.neg { left: auto; right: 50%; border-radius: var(--r-xs) 0 0 var(--r-xs); background: rgb(var(--down-rgb) / .6); }
+.digv .dyear li.me i { background: var(--accent); }
 
 /* the sector chart, its returns beside it */
 .digv .dsector { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(240px, 1fr); gap: 16px; align-items: start; }
@@ -66,76 +98,93 @@
 .digv .dchart .when.end { text-anchor: end; }
 .digv .dchart .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .digv .dchart .ln.stock { stroke: var(--accent); stroke-width: 2.4; }
-.digv .dchart .ln.sector { stroke: var(--soft3); }
-.digv .dchart .ln.spy { stroke: var(--edge); stroke-dasharray: 5 4; }
+.digv .dchart .ln.sector { stroke: var(--c-peer); }
+.digv .dchart .ln.spy { stroke: var(--c-spy); stroke-dasharray: 5 4; }
 .digv .dchart figcaption { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--fs-xs); color: var(--muted); }
 .digv .dchart figcaption .key { display: inline-flex; align-items: center; gap: 6px; width: auto; height: auto; border-radius: 0; }
 .digv .dchart figcaption i { display: inline-block; width: 14px; height: 0; border-top: 2px solid; }
 .digv .dchart figcaption .stock i { border-color: var(--accent); }
-.digv .dchart figcaption .sector i { border-color: var(--soft3); }
-.digv .dchart figcaption .spy i { border-color: var(--edge); border-top-style: dashed; }
+.digv .dchart figcaption .sector i { border-color: var(--c-peer); }
+.digv .dchart figcaption .spy i { border-color: var(--c-spy); border-top-style: dashed; }
 
-/* the peers: the company's row marked, the median under them */
+/* the peers: the company's row tinted, the median under them */
 .digv .dscroll { overflow-x: auto; }
-.digv .dpeers th[scope='row'] { display: grid; font-weight: calc(400 + var(--wt)); color: var(--text); white-space: nowrap; }
-.digv .dpeers th[scope='row'] b { font-weight: calc(600 + var(--wt)); letter-spacing: .3px; }
-.digv .dpeers th[scope='row'] span { font-size: var(--fs-xs); color: var(--muted); }
-.digv .dpeers td { white-space: nowrap; }
-.digv .dpeers tr.me td, .digv .dpeers tr.me th { background: rgb(var(--accent-rgb) / .07); }
-.digv .dpeers tfoot th, .digv .dpeers tfoot td { border-top: 1px solid var(--line); color: var(--muted); font-weight: calc(500 + var(--wt)); }
+.digv .dpeers th[scope='row'] { font-weight: calc(400 + var(--wt)); color: var(--text); }
+.digv .dpeers th .link { font-weight: calc(600 + var(--wt)); }
+.digv .dpeers th[scope='row'] span { display: block; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--muted); }
+.digv .dpeers td { white-space: nowrap; vertical-align: middle; }
+.digv .dpeers td.r { font-family: var(--mono); letter-spacing: -.01em; }
+.digv .dpeers tr.me td, .digv .dpeers tr.me th { background: rgb(var(--accent-rgb) / .1); }
+.digv .dpeers tr.me th { border-radius: var(--r-sm) 0 0 var(--r-sm); }
+.digv .dpeers tr.me td:last-child { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+.digv .dpeers tbody tr:last-child th { border-bottom: 0; }
+.digv .dpeers tfoot th, .digv .dpeers tfoot td { border-bottom: 0; border-top: 1px solid var(--line); color: var(--muted); font-weight: calc(500 + var(--wt)); }
 
-/* the news: tone, then the headline and its source */
-.digv .dnews { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.digv .dnews li { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 6px 2px; border-bottom: 1px solid var(--line); }
-.digv .dnews li:last-child { border-bottom: 0; }
-.digv .dtone { justify-self: start; padding: 0 7px; border-radius: var(--r-pill); border: 1px solid var(--line); font-size: var(--fs-xs); line-height: 1.6; color: var(--muted); white-space: nowrap; }
-.digv .dtone.positive { color: var(--up); border-color: rgb(var(--up-rgb) / .4); }
-.digv .dtone.negative { color: var(--down); border-color: rgb(var(--down-rgb) / .4); }
-.digv .dhl { display: grid; gap: 1px; font-size: var(--fs-md); min-width: 0; }
+/* the news: where and when, then the headline and its tone */
+.digv .dnews { list-style: none; margin: 0; padding: 0; }
+.digv .dnews li { display: grid; grid-template-columns: 11em minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); }
+.digv .dnews li:first-child { border-top: 0; padding-top: 0; }
+.digv .dnews small { font-size: var(--fs-sm); color: var(--muted); }
+.digv .dhl { min-width: 0; }
 .digv .dhl a { color: var(--text); text-decoration: none; }
 .digv .dhl a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .digv .dhl a:focus-visible { outline: var(--focus); outline-offset: 2px; border-radius: var(--r-xs); }
-.digv .dhl small { font-size: var(--fs-xs); color: var(--faint2); }
+.digv .dtone { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: var(--r-pill); border: 1px solid var(--line); font-size: var(--fs-xs); line-height: 1.5; color: var(--muted); white-space: nowrap; }
+.digv .dtone.positive { color: var(--up); border-color: rgb(var(--up-rgb) / .4); }
+.digv .dtone.negative { color: var(--down); border-color: rgb(var(--down-rgb) / .4); }
 
 /* the sources */
-.digv .dsrc { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 16px; font-size: var(--fs-sm); }
+.digv .dsrc { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 28px; font-size: var(--fs-sm); }
 .digv .dsrc li { display: flex; justify-content: space-between; gap: 8px; color: var(--text2); }
 .digv .dsrc small { font-size: var(--fs-xs); color: var(--faint2); }
 
-/* the AI take (dig/Take.tsx): the five answers beside the Next move box, which stacks under them
-   when the page is narrow. Numbered buttons after each sentence open its cited text below. */
+/* the AI take (dig/Take.tsx): five numbered answers, then the Next move box across. Numbered
+   buttons after each sentence open its cited text below it. */
+.digv .dtake { scroll-margin-top: 4px; }
 .digv .dtbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.digv .dtbar .fine { margin: 0; }
-.digv .dtake button.sm { padding: 4px 10px; font-size: var(--fs-sm); }
-.digv .dtintro { max-width: 70ch; margin: 0; }
-.digv .dtbody { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr); gap: 18px; align-items: start; }
-@container (max-width: 820px) { .digv .dtbody { grid-template-columns: minmax(0, 1fr); } }
-.digv .danswers { display: grid; gap: 14px; }
-.digv .dq { display: grid; gap: 4px; }
-.digv .dtake h4 { margin: 0; font: var(--fs-md) var(--ui); font-weight: calc(600 + var(--wt)); color: var(--text); }
-.digv .dtake h5 { margin: 6px 0 0; font: var(--fs-sm) var(--ui); font-weight: calc(600 + var(--wt)); color: var(--muted); }
-.digv .dsents { margin: 0; max-width: 72ch; font-size: var(--fs-md); line-height: 1.55; color: var(--text2); }
+.digv .dtintro { max-width: 84ch; margin: 0; }
+.digv .dtbody { display: grid; gap: 12px; }
+.digv .danswers { display: grid; gap: 12px; margin: 0; padding-left: 20px; }
+.digv .danswers li::marker { color: var(--text); font-variant-numeric: tabular-nums; }
+.digv .dtake h4 { margin: 0; min-height: 0; display: block; font: var(--fs-md)/1.5 var(--ui); font-weight: calc(600 + var(--wt)); color: var(--text); }
+.digv .dtake h5 { margin: 0 0 2px; font: var(--fs-sm)/1.5 var(--ui); font-weight: calc(600 + var(--wt)); color: var(--muted); }
+.digv .dsents { margin: 2px 0 0; max-width: 108ch; font-size: var(--fs-md); line-height: 1.6; color: var(--text2); }
 .digv .dsent.positive { color: var(--text); }
-.digv .dchip { all: unset; display: inline-grid; place-items: center; min-width: 16px; height: 16px; margin-left: 3px; padding: 0 3px; border-radius: var(--r-xs); border: 1px solid var(--chipline); background: rgb(var(--accent-rgb) / .08); color: var(--accent-fg); font: var(--fs-xs) var(--ui); font-weight: calc(600 + var(--wt)); line-height: 1; vertical-align: 2px; cursor: pointer; box-sizing: border-box; }
-.digv .dchip:hover, .digv .dchip[aria-expanded='true'] { background: rgb(var(--accent-rgb) / .18); }
-.digv .dchip:focus-visible { outline: var(--focus); outline-offset: 2px; }
+/* the source numbers, raised like a footnote's, and kept together */
+.digv .dchips { white-space: nowrap; }
+.digv .dchip { all: unset; display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 2px; border-radius: var(--r-xs); color: var(--accent-fg); font: var(--fs-xs)/1 var(--ui); font-weight: calc(700 + var(--wt)); vertical-align: 4px; cursor: pointer; box-sizing: border-box; }
+.digv .dchip:hover, .digv .dchip[aria-expanded='true'] { background: rgb(var(--accent-rgb) / .16); }
+.digv .dchip:focus-visible { outline: var(--focus); outline-offset: 1px; }
 .digv .dnote { margin-left: 6px; font-size: var(--fs-xs); color: var(--hold); font-style: italic; }
-.digv .dcite { display: grid; gap: 4px; justify-items: start; padding: 8px 10px; border-left: 2px solid var(--chipline); background: rgb(var(--ink) / .03); border-radius: var(--r-xs); font-size: var(--fs-sm); }
-.digv .dcite b { font-weight: calc(600 + var(--wt)); color: var(--muted); font-size: var(--fs-xs); }
-.digv .dcite p { margin: 0; max-width: 72ch; color: var(--text2); }
+.digv .dcite { display: grid; gap: 4px; justify-items: start; margin-top: 6px; padding: 10px 12px; background: rgb(var(--accent-rgb) / .08); border-radius: var(--r-sm); font-size: var(--fs-sm); }
+.digv .dcite b { font-weight: calc(600 + var(--wt)); color: var(--accent-fg); }
+.digv .dcite p { margin: 0; max-width: 100ch; color: var(--text2); }
 .digv .dremoved summary { cursor: pointer; list-style: none; }
 .digv .dremoved summary::-webkit-details-marker { display: none; }
 .digv .dremoved summary::before { content: '▸'; display: inline-block; width: 1.1em; color: var(--muted); }
 .digv .dremoved[open] summary::before { content: '▾'; }
 .digv .dremoved summary:hover { color: var(--text2); }
+.digv .dremoved summary:focus-visible { outline: var(--focus); outline-offset: 2px; border-radius: var(--r-xs); }
 .digv .dremoved ul { margin: 6px 0 0; padding-left: 18px; font-size: var(--fs-sm); color: var(--muted); }
 .digv .dremoved small { color: var(--faint2); }
 /* the Next move box: code's Buy price first, larger, then the AI's two lists and the fixed lines */
-.digv .dnext { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: rgb(var(--accent-rgb) / .05); }
-.digv .dnext .dprice { margin: 0; font: var(--fs-xl)/1.15 var(--ui); font-weight: calc(650 + var(--wt)); color: var(--text); }
-.digv .dnext .dprice.said { font-size: var(--fs-lg); line-height: 1.3; }
-.digv .dnext .fine { margin: 0; }
-.digv .dnext .dsents { font-size: var(--fs-sm); }
-.digv .dearlier { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.digv .dearlier .fine { margin: 0; }
-.digv .dearlier button[aria-pressed='true'] { border-color: var(--chipline); background: rgb(var(--accent-rgb) / .10); }
+.digv .dnext { display: grid; gap: 4px; padding: 14px 16px; border-radius: var(--r-md); background: rgb(var(--accent-rgb) / .1); }
+.digv .dnext h4 { color: var(--muted); font-size: var(--fs-sm); }
+.digv .dnext .dprice { margin: 0; font: var(--fs-xl)/1.25 var(--ui); font-weight: calc(650 + var(--wt)); color: var(--text); }
+.digv .dnext .dprice.said { font-size: var(--fs-lg); line-height: 1.4; }
+.digv .dnext .dlists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; margin: 8px 0; }
+/* earlier takes: when, and what each said to do */
+.digv .dsaved ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.digv .dsaved li + li { border-top: 1px solid var(--line); }
+.digv .dsaved button { all: unset; box-sizing: border-box; width: 100%; display: flex; justify-content: space-between; gap: 14px; padding: 7px 10px; border-radius: var(--r-sm); cursor: pointer; transition: background var(--dur-1); }
+.digv .dsaved button:hover { background: rgb(var(--text-rgb) / .06); }
+.digv .dsaved button:focus-visible { outline: var(--focus); outline-offset: -2px; }
+.digv .dsaved button[aria-pressed='true'] { background: rgb(var(--accent-rgb) / .1); color: var(--accent-fg); font-weight: calc(600 + var(--wt)); }
+.digv .dsaved small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: calc(400 + var(--wt)); color: var(--muted); }
+
+/* a narrow page: one card to a row, the figures two to a row */
+@container (max-width: 820px) {
+  .digv .dgrid, .digv .dnext .dlists { grid-template-columns: minmax(0, 1fr); }
+  .digv .dfacts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .digv .kv.dmarket { grid-template-columns: minmax(0, 1fr); }
+}
