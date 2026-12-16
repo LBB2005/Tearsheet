@@ -1,12 +1,13 @@
 // The look-up box (⌘K). It searches the bundled S&P 500 list as you type, shows up to five
-// companies, says which already have a report, and gives the highlighted one's peer-group rule.
+// companies with their sector, rating and report, and gives the highlighted one's peer-group rule.
+// Until something is typed it shows the newest reports.
 // Return (on a hit for the text typed now) or a click opens the company's report, or starts a
 // new one; the arrows move; Esc closes it. A right-click on a company opens the stock menu
 // (stock/menu.ts), and picking one of its options closes the box.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
-import type { SearchHit } from '../../shared/protocol'
+import type { CompanyRow, SearchHit } from '../../shared/protocol'
 import { leaveMs } from '../motion'
 import { freshHits, peerRule, shortDate } from '../nav'
 import { ICONS } from '../shell/Sidebar'
@@ -14,9 +15,18 @@ import { menuKey, useStockMenu } from '../stock/StockMenu'
 
 const LIMIT = 5
 
-export function LookUp({ onPick, onClose }: { onPick: (hit: SearchHit) => void; onClose: () => void }) {
+export interface LookUpProps {
+  // The companies whose newest reports show before anything is typed (none while adding one to the line).
+  recent: CompanyRow[]
+  // Every company with a report, for its rating.
+  rated: CompanyRow[]
+  onPick: (hit: SearchHit) => void
+  onClose: () => void
+}
+
+export function LookUp({ recent, rated, onPick, onClose }: LookUpProps) {
   const [query, setQuery] = useState('')
-  const [hits, setHits] = useState<SearchHit[]>([])
+  const [found, setHits] = useState<SearchHit[]>([])
   const [searched, setSearched] = useState('')
   const [failed, setFailed] = useState<string | null>(null)
   const [at, setAt] = useState(0)
@@ -24,6 +34,18 @@ export function LookUp({ onPick, onClose }: { onPick: (hit: SearchHit) => void; 
   const latest = useRef(0)
   const input = useRef<HTMLInputElement>(null)
   const stockMenu = useStockMenu()
+
+  // Newest first, as they stood when the box opened, so a report that finishes never moves a row.
+  const [newest] = useState(() =>
+    [...recent]
+      .filter((c) => c.report_id)
+      .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+      .slice(0, LIMIT)
+      .map((c): SearchHit => ({ ticker: c.ticker, name: c.name, sector: c.sector, cik: c.cik, report_id: c.report_id, report_date: c.report_date }))
+  )
+  const typed = query.trim() !== ''
+  const hits = typed ? found : newest
+  const ratings = useMemo(() => new Map(rated.map((c) => [c.cik, c.rating])), [rated])
 
   useEffect(() => input.current?.focus(), [])
 
@@ -35,6 +57,7 @@ export function LookUp({ onPick, onClose }: { onPick: (hit: SearchHit) => void; 
       setHits([])
       setSearched('')
       setFailed(null)
+      setAt(0)
       return
     }
     void window.tearsheet.searchCompanies(q, LIMIT).then((reply) => {
@@ -57,11 +80,6 @@ export function LookUp({ onPick, onClose }: { onPick: (hit: SearchHit) => void; 
     close()
   }
 
-  const note = (h: SearchHit) => {
-    const sector = h.sector ? `${h.sector}, ` : ''
-    return h.report_id && h.report_date ? `${sector}report from ${shortDate(h.report_date)}` : `${sector}no report yet`
-  }
-
   return (
     <>
       <div className={leaving ? 'scrim leave' : 'scrim'} onMouseDown={close} />
@@ -71,9 +89,8 @@ export function LookUp({ onPick, onClose }: { onPick: (hit: SearchHit) => void; 
         aria-modal="true"
         aria-label="Look up a company"
         onBlur={(e) => {
-          // The scrim covers the page, not the sidebar: a click on a sidebar row moves the focus
-          // there, and the box closes rather than staying open over the next page (UI sweep,
-          // 15 Nov 2026). Leaving the app (no new focus) keeps it open, and so does the focus moving
+          // Should the focus ever move out of the box, it closes rather than staying open over the
+          // next page (UI sweep, 15 Nov 2026). Leaving the app (no new focus) keeps it open, and so does the focus moving
           // into a company's stock menu: that menu closes the box itself once an option is picked.
           const to = e.relatedTarget
           if (!(to instanceof Node) || e.currentTarget.contains(to)) return
@@ -91,7 +108,7 @@ export function LookUp({ onPick, onClose }: { onPick: (hit: SearchHit) => void; 
             aria-controls="lookup-list"
             aria-activedescendant={hits.length ? `lookup-${at}` : undefined}
             aria-autocomplete="list"
-            placeholder="Ticker or company name"
+            placeholder="Look up an S&amp;P 500 company"
             spellCheck={false}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -105,7 +122,7 @@ export function LookUp({ onPick, onClose }: { onPick: (hit: SearchHit) => void; 
               } else if (e.key === 'Enter') {
                 e.preventDefault()
                 // Only a hit for the text in the field now: never one left from an older query.
-                pick(freshHits(query, searched, hits)[at])
+                pick((typed ? freshHits(query, searched, hits) : hits)[at])
               } else if (e.key === 'Escape') {
                 e.preventDefault()
                 close()
@@ -122,10 +139,13 @@ export function LookUp({ onPick, onClose }: { onPick: (hit: SearchHit) => void; 
               }
             }}
           />
+          <kbd aria-hidden="true">esc</kbd>
         </div>
         {hits.length > 0 && (
-          <ul id="lookup-list" role="listbox" aria-label="Companies">
-            {hits.map((h, i) => (
+          <ul id="lookup-list" role="listbox" aria-label={typed ? 'Companies' : 'Newest reports'}>
+            {hits.map((h, i) => {
+              const rating = h.report_id ? ratings.get(h.cik) : null
+              return (
               <li key={h.cik} id={`lookup-${i}`} role="option" aria-selected={i === at}>
                 <button
                   className={i === at ? 'on' : ''}
@@ -136,21 +156,23 @@ export function LookUp({ onPick, onClose }: { onPick: (hit: SearchHit) => void; 
                 >
                   <b>{h.ticker}</b>
                   <span>{h.name}</span>
-                  <small>{note(h)}</small>
+                  <em>{h.sector}</em>
+                  {rating && <i className={`tag4 ${rating.toLowerCase()}`}>{rating}</i>}
+                  <small>{h.report_id && h.report_date ? `Report ${shortDate(h.report_date)}` : 'No report yet'}</small>
                 </button>
               </li>
-            ))}
+              )
+            })}
           </ul>
         )}
-        {peerRule(hits, at) && <p className="rule">{peerRule(hits, at)}</p>}
         {failed && <p className="none">{failed}</p>}
         {!failed && searched && hits.length === 0 && <p className="none">No S&amp;P 500 company matches “{searched}”.</p>}
-        <div className="ft">
-          {/* With nothing to move to or open, only Esc is left to say. */}
-          {hits.length > 0 && <span>↑ ↓ to move</span>}
-          {hits.length > 0 && <span>Return to open, or write a new report</span>}
-          <span>Esc to close</span>
-        </div>
+        {hits.length > 0 && (
+          <p className="ft">
+            ↩ open or write · right-click for more
+            {peerRule(hits, at) && ` · ${peerRule(hits, at)}`}
+          </p>
+        )}
       </div>
     </>
   )

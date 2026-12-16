@@ -103,10 +103,14 @@ iframe.report-frame.fadein { animation: fade var(--dur-1) var(--ease-out) both; 
   box-shadow: var(--shadow-1); font: var(--fs-md) var(--ui); font-weight: calc(400 + var(--wt)); color: var(--text3); white-space: nowrap; -webkit-app-region: no-drag; animation: pop-in var(--dur-1) var(--ease-out) both; }
 .rmenu-h { display: block; padding: 6px 10px 2px; font-size: var(--fs-xs); font-weight: calc(600 + var(--wt)); color: var(--faint); }
 .rmenu button { all: unset; display: flex; align-items: center; gap: 16px; padding: 5px 10px; border-radius: var(--r-sm); cursor: pointer; }
-.rmenu button:hover, .rmenu button:focus-visible { background: rgb(var(--accent-rgb) / .16); color: var(--hi); outline: none; }
+.rmenu button:hover, .rmenu button:focus-visible { background: var(--accent); color: var(--on-accent); outline: none; }
+:root[data-shade="dark"] :is(.rmenu button:hover, .rmenu button:focus-visible) { background: rgb(var(--ink) / .09); color: var(--hi); }
 .rmenu button span { flex: 1; }
 .rmenu button small { color: var(--muted); font-size: var(--fs-sm); }
-.rmenu button.danger { color: var(--bad-text3); }
+.rmenu button:is(:hover, :focus-visible) small { color: inherit; }
+.rmenu button.danger { color: var(--down); }
+.rmenu button.danger:is(:hover, :focus-visible) { background: var(--down); color: var(--on-accent); }
+:root[data-shade="dark"] .rmenu button.danger:is(:hover, :focus-visible) { background: rgb(var(--down-rgb) / .16); color: var(--bad-text); }
 .rmenu-sep { display: block; height: 1px; margin: 4px 6px; background: rgb(var(--ink) / .09); }
 
 /* ---------- the line between the report's two columns (report/NumbersSizer.tsx) ----------

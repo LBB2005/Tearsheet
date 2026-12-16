@@ -144,7 +144,7 @@ describe('a second Refresh while the confirm is open', () => {
     const { user } = await renderApp()
     await refreshFromMenu(user, 'AAPL')
     expect(await confirm().findByText(/^Your latest AAPL report is from Nov 5/)).toBeInTheDocument()
-    // The sidebar stays clickable beside the sheet (its scrim covers the page only).
+    // On screen the sheet's scrim covers the sidebar; a Refresh that still reaches the app is kept.
     await refreshFromMenu(user, 'MSFT')
     await waitFor(() => expect(bridge.planLine).toHaveBeenLastCalledWith(['MSFT'], { existing: 'update', sections: [] }))
     expect(await confirm().findByText(/^Your latest MSFT report is from Nov 3/)).toBeInTheDocument()

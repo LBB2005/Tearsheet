@@ -731,7 +731,9 @@ describe('the look-up box (⌘K)', () => {
     menu('lookup')
     await user.keyboard('a')
     const box = within(screen.getByRole('dialog', { name: 'Look up a company' }))
-    expect(await box.findByText('Information Technology, report from Nov 5')).toBeInTheDocument()
+    const apple = await box.findByRole('button', { name: /AAPL/ })
+    expect(apple).toHaveTextContent('Information Technology')
+    expect(apple).toHaveTextContent('Report Nov 5')
     await user.keyboard('{Enter}')
     await waitFor(() => expect(win()).toHaveClass('on-report'))
     expect(bridge.getReport).toHaveBeenCalledWith('r-aapl-2', expect.anything())
@@ -742,6 +744,33 @@ describe('the look-up box (⌘K)', () => {
     await user.click(await again.findByRole('button', { name: /NVDA/ }))
     expect(bridge.runReport).toHaveBeenCalledWith('NVDA')
     await waitFor(() => expect(win()).toHaveClass('on-home'))
+  })
+
+  test('before anything is typed it lists the newest reports, and Return opens the first', async () => {
+    const { user } = await renderApp()
+    menu('settings')
+    menu('lookup')
+    const box = within(screen.getByRole('dialog', { name: 'Look up a company' }))
+    const rows = within(box.getByRole('listbox', { name: 'Newest reports' })).getAllByRole('option')
+    expect(rows.length).toBeGreaterThan(1)
+    expect(rows.length).toBeLessThanOrEqual(5)
+    expect(rows[0]).toHaveTextContent('AAPL')
+    expect(rows[0]).toHaveAttribute('aria-selected', 'true')
+    // Each carries its rating, and nothing was searched for.
+    expect(rows[0].querySelector('.tag4')).toHaveTextContent(/^(Buy|Hold|Sell)$/)
+    expect(bridge.searchCompanies).not.toHaveBeenCalled()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(win()).toHaveClass('on-report'))
+    expect(bridge.runReport).not.toHaveBeenCalled()
+  })
+
+  test('the box and its scrim cover the whole window, the sidebar too', async () => {
+    await renderApp()
+    menu('settings')
+    menu('lookup')
+    const box = screen.getByRole('dialog', { name: 'Look up a company' })
+    expect(box.closest('.mainarea')).toBeNull()
+    expect(win()).toContainElement(box)
   })
 
   test('the arrows move, and a report that won’t start says why', async () => {

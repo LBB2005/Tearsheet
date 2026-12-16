@@ -34,7 +34,8 @@ export function Menu({ label, at, entries, onClose }: { label: string; at: MenuP
   const opener = useRef<Element | null>(document.activeElement)
   const [place, setPlace] = useState<{ left: number; top: number }>(at)
 
-  // Keep it inside the window: up from the bottom edge, left from the right one.
+  // Keep it inside the window: up from the bottom edge, left from the right one; again when it
+  // grows (the stock menu's watchlists, once they load).
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
@@ -43,8 +44,8 @@ export function Menu({ label, at, entries, onClose }: { label: string; at: MenuP
     const left = Math.max(EDGE, Math.min(at.left, window.innerWidth - w - EDGE))
     const top = Math.max(TOP_MIN, Math.min(at.up ? at.top - h : at.top, window.innerHeight - h - EDGE))
     setPlace({ left, top })
-    el.querySelector<HTMLButtonElement>('button')?.focus()
-  }, [at.left, at.top, at.up])
+  }, [at.left, at.top, at.up, entries.length])
+  useLayoutEffect(() => box.current?.querySelector<HTMLButtonElement>('button')?.focus(), [])
 
   const close = () => {
     onClose()

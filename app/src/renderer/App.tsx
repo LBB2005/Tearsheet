@@ -959,24 +959,27 @@ export function App() {
               </main>
             </>
           )}
-          {/* Keyed by the companies, so a second Refresh while it is open asks about the new ones. */}
-          {refreshing && <RefreshSheet key={refreshing.map((r) => r.ticker).join(' ')} asked={refreshing} busy={report.busy} onStart={(ask) => report.refresh(ask, refreshing.every((r) => !r.created_at))} onClose={() => setRefreshing(null)} />}
-          {page === 'report' && reportPage.flag && (
-            <FlagSheet key={`${reportPage.flag.reportId}:${reportPage.flag.claimId}`} claim={reportPage.flag.text} onSave={reportPage.saveFlag} onClose={reportPage.closeFlag} />
-          )}
-          {lookUp && (
-            <LookUp
-              onPick={(hit) => void pick(hit)}
-              onClose={() => {
-                lookUpAdds.current = false
-                setLookUp(false)
-              }}
-            />
-          )}
         </div>
         {/* After the sidebar and the toolbar, whose top strips drag the window under it: where drag
             areas overlap, the later one in the page wins (shell/sidebar.test.ts). */}
         {page !== 'setup' && <SidebarButton shown={sideOpen} onClick={toggleSidebar} />}
+        {/* These cover the whole window, the sidebar too, so they sit after everything they cover.
+            The Refresh sheet is keyed by the companies, so a second Refresh while it is open asks about the new ones. */}
+        {refreshing && <RefreshSheet key={refreshing.map((r) => r.ticker).join(' ')} asked={refreshing} busy={report.busy} onStart={(ask) => report.refresh(ask, refreshing.every((r) => !r.created_at))} onClose={() => setRefreshing(null)} />}
+        {page === 'report' && reportPage.flag && (
+          <FlagSheet key={`${reportPage.flag.reportId}:${reportPage.flag.claimId}`} claim={reportPage.flag.text} source={reportPage.flag.source} onSave={reportPage.saveFlag} onClose={reportPage.closeFlag} />
+        )}
+        {lookUp && (
+          <LookUp
+            recent={lookUpAdds.current ? [] : companies}
+            rated={companies}
+            onPick={(hit) => void pick(hit)}
+            onClose={() => {
+              lookUpAdds.current = false
+              setLookUp(false)
+            }}
+          />
+        )}
         {picking && <ProfileSheet onClose={() => setPicking(false)} />}
         <div className="toasts" aria-live="polite">
           {notice && <Toast key={notice.id} notice={notice} onDone={() => setNotice((n) => (n && n.id === notice.id ? null : n))} />}

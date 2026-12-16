@@ -25,6 +25,8 @@ export interface FlagRequest {
   claimId: string
   // The claim's sentence, as plain text, when it can be found in the report.
   text: string | null
+  // Where it comes from and where it stands: "10-K, Item 1 · section 4, The business".
+  source: string | null
 }
 
 export interface ReportPage {
@@ -101,17 +103,29 @@ interface Options {
   refresh?: unknown
 }
 
-// The sentence of a claim, found by its Flag link. The report's HTML is parsed into an inert
-// document (no scripts run, nothing loads), and only its text is taken.
-function claimText(html: string | undefined, claimId: string): string | null {
-  if (!html) return null
+// A claim's sentence, its sources and its section, found by its Flag link. The report's HTML is
+// parsed into an inert document (no scripts run, nothing loads), and only its text is taken.
+export function claimOf(html: string | undefined, claimId: string): Pick<FlagRequest, 'text' | 'source'> {
+  const none = { text: null, source: null }
+  if (!html) return none
   try {
     const doc = new DOMParser().parseFromString(html, 'text/html')
     const href = `tearsheet://flag/${claimId}`
     const link = Array.from(doc.querySelectorAll('a.flag')).find((a) => a.getAttribute('href') === href)
-    return link?.closest('.cl')?.querySelector('p')?.textContent?.trim() || null
+    const claim = link?.closest('.cl')
+    if (!claim) return none
+    // Each source's name, without the number before it; a paragraph quoted twice is named once.
+    const names = Array.from(claim.querySelectorAll('summary.chip'), (chip) => Array.from(chip.childNodes, (n) => (n.nodeName === 'SUP' ? '' : n.textContent ?? '')).join('').trim())
+    const sources = [...new Set(names.filter(Boolean))].join('; ')
+    // "4. The business", from the Summary's point or the full report's heading, without the day
+    // it was written.
+    const title = claim.closest('li')?.querySelector('.sec') ?? claim.closest('section')?.querySelector('h3, h2')
+    const words = title ? Array.from(title.childNodes, (n) => (n.nodeName === 'SMALL' ? '' : n.textContent ?? '')).join('').trim() : ''
+    const at = /^(\d+)\.\s*(.+)$/.exec(words)
+    const section = at ? `section ${at[1]}, ${at[2]}` : words
+    return { text: claim.querySelector('p')?.textContent?.trim() || null, source: [sources, section].filter(Boolean).join(' · ') || null }
   } catch {
-    return null
+    return none
   }
 }
 
@@ -244,7 +258,7 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
     () =>
       window.tearsheet.onFlagRequested(({ claimId }) => {
         const id = shownId.current
-        if (id) setFlag({ reportId: id, claimId, text: claimText(html.current, claimId) })
+        if (id) setFlag({ reportId: id, claimId, ...claimOf(html.current, claimId) })
       }),
     []
   )

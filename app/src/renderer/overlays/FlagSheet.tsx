@@ -11,12 +11,14 @@ import { keepTabIn, useOpener } from './sheetFocus'
 export interface FlagSheetProps {
   // The claim's sentence, as plain text, when the report has it.
   claim: string | null
+  // Its source and its section, when the report has them.
+  source: string | null
   // Answers with what went wrong, or null once the flag is saved.
   onSave: (note: string) => Promise<string | null>
   onClose: () => void
 }
 
-export function FlagSheet({ claim, onSave, onClose }: FlagSheetProps) {
+export function FlagSheet({ claim, source, onSave, onClose }: FlagSheetProps) {
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -48,7 +50,7 @@ export function FlagSheet({ claim, onSave, onClose }: FlagSheetProps) {
 
   return (
     <>
-      <div className={leaving ? 'scrim leave' : 'scrim'} onMouseDown={close} />
+      <div className={leaving ? 'scrim thin leave' : 'scrim thin'} onMouseDown={close} />
       <div
         ref={box}
         className={leaving ? 'sheet leave' : 'sheet'}
@@ -65,15 +67,22 @@ export function FlagSheet({ claim, onSave, onClose }: FlagSheetProps) {
           } else keepTabIn(e, box.current)
         }}
       >
-        <b id="flag-title">Flag this claim</b>
-        {claim && <q>{claim}</q>}
-        <textarea ref={field} rows={4} placeholder="What looks wrong?" aria-label="What looks wrong?" value={note} onChange={(e) => setNote(e.target.value)} />
+        <h2 id="flag-title">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 21V4h13l-3 4.5 3 4.5H5" />
+          </svg>
+          Flag this claim
+        </h2>
+        {claim && <blockquote>{claim}</blockquote>}
+        {source && <p className="from">Source: {source}</p>}
+        <textarea ref={field} rows={3} placeholder="What looks wrong? Your note is kept with the claim, for the next spot-check." aria-label="What looks wrong?" value={note} onChange={(e) => setNote(e.target.value)} />
         {problem && (
           <p className="why" role="alert">
             The flag wasn’t saved. {problem}
           </p>
         )}
         <div className="row">
+          <span className="tip">⌘↩ saves</span>
           <button className="plain" onClick={close}>
             Cancel
           </button>
