@@ -1,0 +1,78 @@
+/* The profile row's picture and the sheet that picks one (shell/Profile.tsx): ten finishes of one
+   small disc with the name's first letter, from the design kit. They are pictures, not parts of the
+   look, so their colours are fixed and typed here, with a light and a dark finish each. The row itself is in
+   styles.css, with the rest of the sidebar. */
+
+.av { --s: 28px; --letter: oklch(.3 .07 252); position: relative; flex: none; display: inline-grid; place-items: center; width: var(--s); height: var(--s); border-radius: 50%; isolation: isolate; color: var(--letter);
+  font: 600 calc(var(--s) * .44)/1 var(--ui); letter-spacing: -.02em; }
+.av b { position: relative; z-index: 2; font-weight: inherit; }
+.av::before, .av::after { content: none; position: absolute; border-radius: inherit; pointer-events: none; }
+/* 1 glass orb */
+.av-1 { background: radial-gradient(circle at 34% 24%, oklch(1 0 0) 0 14%, oklch(1 0 0 / 0) 44%), radial-gradient(circle at 50% 110%, oklch(.82 .09 232), oklch(.95 .03 245) 72%);
+  box-shadow: inset 0 0 0 1px oklch(1 0 0 / .85), inset 0 -3px 7px oklch(.68 .1 240 / .3), 0 1px 2px oklch(.4 .05 250 / .16), 0 4px 12px oklch(.55 .1 245 / .16); --letter: oklch(.3 .09 250); }
+/* 2 ring */
+.av-2 { background: conic-gradient(from 200deg, oklch(.66 .15 255), oklch(.8 .1 205), oklch(.76 .11 300), oklch(.66 .15 255)); --letter: oklch(.48 .15 256); }
+.av-2::before { content: ''; inset: max(1.5px, calc(var(--s) * .065)); background: rgb(var(--surface)); }
+/* 3 aurora */
+.av-3 { background: radial-gradient(circle at 18% 22%, oklch(.85 .1 205), oklch(.85 .1 205 / 0) 58%), radial-gradient(circle at 86% 28%, oklch(.82 .11 300), oklch(.82 .11 300 / 0) 56%), radial-gradient(circle at 50% 100%, oklch(.88 .1 165), oklch(.88 .1 165 / 0) 62%), oklch(.94 .03 250);
+  box-shadow: inset 0 0 0 1px oklch(1 0 0 / .7), 0 2px 8px oklch(.6 .08 260 / .16); --letter: oklch(.27 .07 262); }
+/* 4 frost squircle */
+.av-4 { border-radius: 31%; background: linear-gradient(160deg, oklch(1 0 0 / .95), oklch(.93 .02 245 / .9)); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  box-shadow: inset 0 0 0 1px oklch(.86 .02 250), inset 0 1px 0 oklch(1 0 0), 0 1px 2px oklch(.4 .04 250 / .12), 0 6px 14px oklch(.5 .06 250 / .12); --letter: oklch(.28 .05 252); }
+/* 5 orbit */
+.av-5 { background: oklch(.975 .01 248); box-shadow: inset 0 0 0 1px oklch(.84 .05 250), 0 1px 3px oklch(.45 .05 250 / .12); --letter: oklch(.32 .08 252); }
+.av-5::after { content: ''; inset: 0; background: radial-gradient(circle at 50% 9%, oklch(.58 .17 252) 0 calc(var(--s) * .075), oklch(.58 .17 252 / 0) calc(var(--s) * .085)); animation: av-orbit 9s linear infinite; }
+@keyframes av-orbit { to { transform: rotate(360deg); } }
+/* 6 line */
+.av-6 { background: transparent; box-shadow: inset 0 0 0 1.25px oklch(.55 .15 254); font-weight: 400; --letter: oklch(.5 .15 254); }
+/* 7 holo */
+.av-7 { background: radial-gradient(circle at 40% 30%, oklch(1 0 0 / .7), oklch(1 0 0 / 0) 60%), conic-gradient(from 30deg, oklch(.9 .06 350), oklch(.9 .07 240), oklch(.92 .07 175), oklch(.95 .07 100), oklch(.9 .06 350));
+  box-shadow: inset 0 0 0 1px oklch(1 0 0 / .8), 0 2px 8px oklch(.6 .06 300 / .18); --letter: oklch(.3 .05 280); }
+/* 8 eclipse */
+.av-8 { background: oklch(.99 .004 250); box-shadow: inset calc(var(--s) * -.11) calc(var(--s) * -.09) 0 0 oklch(.6 .15 254), inset 0 0 0 1px oklch(.86 .03 252), 0 2px 8px oklch(.5 .12 254 / .18); --letter: oklch(.3 .07 252); }
+.av-8 b { transform: translate(-6%, -6%); }
+/* 9 halo */
+.av-9 { background: linear-gradient(160deg, oklch(.62 .15 250), oklch(.5 .17 262)); --letter: oklch(1 0 0);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / .35), 0 0 0 2px rgb(var(--surface)), 0 0 0 3.5px oklch(.72 .11 252 / .5), 0 4px 12px oklch(.5 .16 256 / .28); }
+/* 10 chip */
+.av-10 { border-radius: calc(var(--s) * .26); background: linear-gradient(180deg, oklch(1 0 0), oklch(.95 .012 250));
+  box-shadow: inset 0 0 0 1px oklch(.85 .02 250), inset 0 calc(var(--s) * -.07) 0 0 oklch(.6 .15 254), 0 1px 2px oklch(.4 .04 250 / .12); --letter: oklch(.28 .05 252);
+  font: 500 calc(var(--s) * .34)/1 var(--mono); letter-spacing: 0; }
+
+/* avatars, dark finishes */
+:root[data-shade="dark"] .av-1 { background: radial-gradient(circle at 34% 24%, oklch(1 0 0 / .55) 0 12%, oklch(1 0 0 / 0) 42%), radial-gradient(circle at 50% 115%, oklch(.5 .12 240), oklch(.27 .05 252) 75%);
+  box-shadow: inset 0 0 0 1px oklch(1 0 0 / .16), inset 0 -3px 8px oklch(.65 .13 240 / .35), 0 4px 12px oklch(0 0 0 / .4); --letter: oklch(.97 .01 240); }
+:root[data-shade="dark"] .av-2 { background: conic-gradient(from 200deg, oklch(.68 .14 255), oklch(.76 .1 205), oklch(.7 .12 300), oklch(.68 .14 255)); --letter: oklch(.84 .1 250); }
+:root[data-shade="dark"] .av-3 { background: radial-gradient(circle at 18% 22%, oklch(.55 .11 205), oklch(.55 .11 205 / 0) 58%), radial-gradient(circle at 86% 28%, oklch(.5 .13 300), oklch(.5 .13 300 / 0) 56%), radial-gradient(circle at 50% 100%, oklch(.55 .11 165), oklch(.55 .11 165 / 0) 62%), oklch(.3 .04 255);
+  box-shadow: inset 0 0 0 1px oklch(1 0 0 / .14), 0 4px 12px oklch(0 0 0 / .4); --letter: oklch(.98 .01 250); }
+:root[data-shade="dark"] .av-4 { background: linear-gradient(160deg, oklch(.34 .02 250 / .92), oklch(.24 .015 252 / .92)); box-shadow: inset 0 0 0 1px oklch(1 0 0 / .12), inset 0 1px 0 oklch(1 0 0 / .14), 0 6px 14px oklch(0 0 0 / .4); --letter: oklch(.95 .01 250); }
+:root[data-shade="dark"] .av-5 { background: oklch(.25 .016 250); box-shadow: inset 0 0 0 1px oklch(.46 .06 250), 0 2px 8px oklch(0 0 0 / .4); --letter: oklch(.93 .01 250); }
+:root[data-shade="dark"] .av-5::after { background: radial-gradient(circle at 50% 9%, oklch(.8 .13 248) 0 calc(var(--s) * .075), oklch(.8 .13 248 / 0) calc(var(--s) * .085)); }
+:root[data-shade="dark"] .av-6 { box-shadow: inset 0 0 0 1.25px oklch(.76 .12 250); --letter: oklch(.82 .1 250); }
+:root[data-shade="dark"] .av-7 { background: radial-gradient(circle at 40% 30%, oklch(1 0 0 / .22), oklch(1 0 0 / 0) 60%), conic-gradient(from 30deg, oklch(.56 .1 350), oklch(.54 .11 240), oklch(.58 .1 175), oklch(.66 .1 100), oklch(.56 .1 350));
+  box-shadow: inset 0 0 0 1px oklch(1 0 0 / .18), 0 4px 12px oklch(0 0 0 / .4); --letter: oklch(.99 0 0); }
+:root[data-shade="dark"] .av-8 { background: oklch(.27 .016 250); box-shadow: inset calc(var(--s) * -.11) calc(var(--s) * -.09) 0 0 oklch(.74 .13 250), inset 0 0 0 1px oklch(1 0 0 / .1), 0 4px 12px oklch(0 0 0 / .4); --letter: oklch(.95 .01 250); }
+:root[data-shade="dark"] .av-9 { background: linear-gradient(160deg, oklch(.66 .14 250), oklch(.52 .16 262)); box-shadow: inset 0 1px 0 oklch(1 0 0 / .3), 0 0 0 2px var(--bg), 0 0 0 3.5px oklch(.7 .12 252 / .45), 0 4px 14px oklch(.4 .14 256 / .45); }
+:root[data-shade="dark"] .av-10 { background: linear-gradient(180deg, oklch(.31 .016 250), oklch(.24 .013 252)); box-shadow: inset 0 0 0 1px oklch(1 0 0 / .12), inset 0 calc(var(--s) * -.07) 0 0 oklch(.74 .13 250), 0 2px 6px oklch(0 0 0 / .35); --letter: oklch(.94 .01 250); }
+
+/* ---------- picking one ---------- */
+.avp { position: absolute; z-index: 45; top: 50%; left: 50%; translate: -50% -50%; width: min(900px, calc(100% - 32px)); max-height: calc(100% - 72px); display: flex; flex-direction: column; overflow: hidden; border-radius: var(--r); background: var(--float-bg); border: 1px solid var(--float-line); box-shadow: var(--shadow-2); -webkit-app-region: no-drag; animation: pop-in var(--dur-2) var(--ease-out) both; }
+.avp.leave { animation: settle-out var(--dur-2) var(--ease-in) forwards; }
+.avp header { flex: none; display: flex; align-items: center; gap: 12px; padding: 14px 14px 12px 20px; }
+.avp h2 { flex: 1; margin: 0; font: var(--fs-lg) var(--ui); font-weight: calc(600 + var(--wt)); letter-spacing: -.01em; }
+.avp header label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-sm); }
+.avp header .textfield { width: 180px; }
+.avp .grid { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; padding: 4px 18px 6px; }
+.avp .card { all: unset; box-sizing: border-box; position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 22px 10px 14px; border-radius: var(--r); background: rgb(var(--ink) / .03); box-shadow: inset 0 0 0 1px var(--line); text-align: center; cursor: pointer; transition: box-shadow var(--dur-1), background var(--dur-1); }
+.avp .card:hover { background: rgb(var(--ink) / .06); }
+.avp .card.on { background: rgb(var(--accent-rgb) / .07); box-shadow: inset 0 0 0 1.5px var(--accent), var(--shadow-0); }
+.avp .card:focus-visible { outline: var(--focus); outline-offset: 2px; }
+.avp .card > .mono { position: absolute; top: 9px; left: 12px; color: var(--faint); font-size: var(--fs-xs); }
+.avp .card.on > .mono { color: var(--accent-fg); }
+.avp .big { display: grid; place-items: center; height: 80px; }
+.avp .as { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 10px 4px 4px; margin: 2px 0 6px; border-radius: var(--r-pill); background: var(--card); box-shadow: inset 0 0 0 1px var(--line); font-size: var(--fs-sm); }
+.avp .as > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.avp .card b { font-weight: calc(600 + var(--wt)); }
+.avp .card small { color: var(--muted); font-size: var(--fs-sm); }
+.avp footer { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px 16px 20px; color: var(--muted); font-size: var(--fs-sm); }
+@media (max-width: 820px) { .avp .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

@@ -19,6 +19,12 @@ async function fresh(): Promise<StoreModule> {
 }
 
 const html = () => document.documentElement
+// A look kept by this design, as the store writes it.
+const keep = (text: string, picked?: string) => {
+  localStorage.setItem('appearance.design', 'floating')
+  localStorage.setItem('appearance.look', text)
+  if (picked) localStorage.setItem('appearance.picked', picked)
+}
 const token = (name: string) => html().style.getPropertyValue(name)
 
 beforeEach(() => {
@@ -30,17 +36,16 @@ describe('at start-up', () => {
   test('with nothing stored, the default look goes on <html> and the window', async () => {
     const store = await fresh()
     expect(store.appearanceNow().look).toEqual(DEFAULT_APPEARANCE)
-    expect(store.appearanceNow().picked).toBe('tearsheet')
-    expect(token('--bg')).toBe('#0A0D14')
+    expect(store.appearanceNow().picked).toBe('floating')
+    expect(token('--bg')).toBe('#070B0F')
     expect(token('--glow')).toBe('.4')
     expect(html().style.getPropertyValue('color-scheme')).toBe('dark')
     expect(html().dataset.shade).toBe('dark')
-    expect(bridge.setLook).toHaveBeenCalledWith({ zoom: 1, background: '#080D19' })
+    expect(bridge.setLook).toHaveBeenCalledWith({ zoom: 1, background: '#0A0F14' })
   })
 
   test('a stored look comes back', async () => {
-    localStorage.setItem('appearance.look', themeText({ ...DEFAULT_APPEARANCE, basedOn: 'graphite', glow: 20 }, ''))
-    localStorage.setItem('appearance.picked', 'graphite')
+    keep(themeText({ ...DEFAULT_APPEARANCE, basedOn: 'graphite', glow: 20 }, ''), 'graphite')
     const store = await fresh()
     expect(store.appearanceNow().look.basedOn).toBe('graphite')
     expect(store.appearanceNow().picked).toBe('graphite')
@@ -48,13 +53,12 @@ describe('at start-up', () => {
   })
 
   test('broken or hostile storage falls back to the default, and keeps only what’s safe', async () => {
-    localStorage.setItem('appearance.look', '{"tearsheet-theme":1,"colours":{"text":"red;}body{display:none"},"glow":20}')
-    localStorage.setItem('appearance.picked', 'saved:nope')
+    keep('{"tearsheet-theme":1,"colours":{"text":"red;}body{display:none"},"glow":20}', 'saved:nope')
     localStorage.setItem('appearance.saved', JSON.stringify([{ id: '../x', name: 'Bad id', theme: {} }, { id: 'ok1', name: 'Fine‮', theme: { 'tearsheet-theme': 1, glow: 10, css: 'x' } }, { id: 'ok1', name: 'Twice', theme: { 'tearsheet-theme': 1 } }, 'junk', null, { id: 'ok2', name: 'Not a theme', theme: { glow: 10 } }]))
     const store = await fresh()
     const now = store.appearanceNow()
     expect(now.look).toEqual({ ...DEFAULT_APPEARANCE, glow: 20 })
-    expect(now.picked).toBe('tearsheet')
+    expect(now.picked).toBe('floating')
     expect(now.saved).toEqual([{ id: 'ok1', name: 'Fine', look: { ...DEFAULT_APPEARANCE, glow: 10 } }])
 
     localStorage.setItem('appearance.look', 'not json')
@@ -62,6 +66,37 @@ describe('at start-up', () => {
     const again = await fresh()
     expect(again.appearanceNow().look).toEqual(DEFAULT_APPEARANCE)
     expect(again.appearanceNow().saved).toEqual([])
+  })
+})
+
+describe('the first start with the new design', () => {
+  // What a window from before 15 Dec 2026 holds: no appearance.design.
+  const old = (look: object, picked = 'tearsheet') => {
+    localStorage.setItem('appearance.look', themeText({ ...DEFAULT_APPEARANCE, basedOn: 'tearsheet', font: 'avenir', corners: 14, ...look }, ''))
+    localStorage.setItem('appearance.picked', picked)
+  }
+
+  test('a look as it came moves to Floating, and light or dark, sizes and glass stay', async () => {
+    old({ mode: 'light', size: 110, boldness: 100, glass: 'solid', ratings: 'colourblind' })
+    const { look, picked, saved } = (await fresh()).appearanceNow()
+    expect(look).toEqual({ ...DEFAULT_APPEARANCE, mode: 'light', size: 110, boldness: 100, glass: 'solid', ratings: 'colourblind' })
+    expect(picked).toBe('floating')
+    expect(saved).toEqual([])
+  })
+
+  test('a look the person had made their own is kept with the saved looks', async () => {
+    old({ basedOn: 'graphite', accent: 'pink', font: 'ny', glow: 70, colours: { text: '#FFFFFF' } }, 'graphite')
+    const { look, saved } = (await fresh()).appearanceNow()
+    expect([look.basedOn, look.accent, look.font, look.corners, look.glow, look.colours]).toEqual(['floating', 'look', 'ny', 25, 70, {}])
+    expect(saved).toHaveLength(1)
+    expect(saved[0]).toMatchObject({ name: 'My earlier look', look: { basedOn: 'graphite', accent: 'pink', colours: { text: '#FFFFFF' } } })
+  })
+
+  test('it happens once: an older look picked afterwards stays', async () => {
+    old({})
+    const store = await fresh()
+    store.pickLook('tearsheet')
+    expect((await fresh()).appearanceNow().look.basedOn).toBe('tearsheet')
   })
 })
 
@@ -74,12 +109,13 @@ describe('changes', () => {
     expect(JSON.parse(localStorage.getItem('appearance.look')!).text.boldness).toBe(100)
     expect(bridge.setLook).not.toHaveBeenCalled()
     store.setLook({ ...store.appearanceNow().look, size: 115, mode: 'light' })
-    expect(bridge.setLook).toHaveBeenCalledWith({ zoom: 1.15, background: '#F0F3F9' })
-    // The glow tints the page's edges, so the window's colour follows it.
-    store.setLook({ ...store.appearanceNow().look, glow: 70 })
-    expect(token('--glow')).toBe('.7')
-    expect(bridge.setLook).toHaveBeenCalledTimes(2)
+    expect(bridge.setLook).toHaveBeenCalledWith({ zoom: 1.15, background: '#F4F9FD' })
     expect(html().dataset.shade).toBe('light')
+    // The glow tints the page's edges, so the window's colour follows it.
+    store.setLook({ ...store.appearanceNow().look, mode: 'dark', glow: 70 })
+    expect(token('--glow')).toBe('.7')
+    expect(bridge.setLook).toHaveBeenLastCalledWith({ zoom: 1.15, background: '#0B1015' })
+    expect(bridge.setLook).toHaveBeenCalledTimes(2)
   })
 
   test('a name set by an earlier look is taken off by the next', async () => {
@@ -130,7 +166,7 @@ describe('the looks', () => {
   test('a ready-made look keeps text size, glow and the rest, and drops colours set by hand', async () => {
     const store = await fresh()
     store.setLook({ ...store.appearanceNow().look, size: 110, glow: 25, colours: { text: '#FFFFFF' }, accent: 'pink' })
-    expect(store.lookName()).toBe('Custom, based on Tearsheet')
+    expect(store.lookName()).toBe('Custom, based on Floating')
     store.pickLook('graphite')
     const look = store.appearanceNow().look
     expect([look.basedOn, look.size, look.glow, look.accent, look.colours]).toEqual(['graphite', 110, 25, 'look', {}])
@@ -140,7 +176,7 @@ describe('the looks', () => {
     expect(store.appearanceNow().look.basedOn).toBe('graphite')
   })
 
-  test('a More look brings its own font, corners and glow, and the first six bring today’s back', async () => {
+  test('a More look brings its own font, corners and glow, and the first ones bring theirs back', async () => {
     const store = await fresh()
     store.pickLook('terminal')
     let look = store.appearanceNow().look
@@ -206,7 +242,7 @@ describe('the looks', () => {
 
     store.removeSaved(r.look.id)
     expect(store.appearanceNow().saved.map((s) => s.name)).toEqual(['Minty 2'])
-    expect(store.appearanceNow().picked).toBe('tearsheet')
+    expect(store.appearanceNow().picked).toBe('floating')
   })
 
   test('saved looks survive a restart', async () => {
@@ -260,13 +296,13 @@ describe('import, reset and undo', () => {
     expect(store.appearanceNow()).toBe(before)
   })
 
-  test('reset goes back to Tearsheet’s own look and keeps the saved looks', async () => {
+  test('reset goes back to Floating, the app’s own look, and keeps the saved looks', async () => {
     const store = await fresh()
     store.setLook({ ...store.appearanceNow().look, basedOn: 'dusk', glow: 90 })
     store.saveCurrent('Mine')
     const before = store.resetLook()
     expect(store.appearanceNow().look).toEqual(DEFAULT_APPEARANCE)
-    expect(store.appearanceNow().picked).toBe('tearsheet')
+    expect(store.appearanceNow().picked).toBe('floating')
     expect(store.appearanceNow().saved).toHaveLength(1)
     store.restore(before)
     expect(store.appearanceNow().look.glow).toBe(90)
@@ -275,7 +311,7 @@ describe('import, reset and undo', () => {
 
 test('reloadAppearance reads storage again', async () => {
   const store = await fresh()
-  localStorage.setItem('appearance.look', themeText({ ...DEFAULT_APPEARANCE, glow: 5 }, ''))
+  keep(themeText({ ...DEFAULT_APPEARANCE, glow: 5 }, ''))
   store.reloadAppearance()
   expect(store.appearanceNow().look.glow).toBe(5)
 })

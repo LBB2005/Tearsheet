@@ -13,8 +13,6 @@ export interface ToolbarProps {
   subtitle?: ReactNode
   // In place of the title: the report page's top bar (report/ReportBar.tsx), which fills the room.
   lead?: ReactNode
-  // No hairline under it: the home page's toolbar is empty apart from the window buttons.
-  bare?: boolean
   // The find field is open; `findFocus` changes each time ⌘F is pressed, to put the cursor back.
   finding: boolean
   findFocus: number
@@ -22,9 +20,9 @@ export interface ToolbarProps {
   children?: ReactNode
 }
 
-export function Toolbar({ title, subtitle, lead, bare, finding, findFocus, onFindClose, children }: ToolbarProps) {
+export function Toolbar({ title, subtitle, lead, finding, findFocus, onFindClose, children }: ToolbarProps) {
   return (
-    <header className={bare ? 'top bare' : 'top'}>
+    <header className="top">
       {lead ?? (title ? (
         <h1 className="ttl">
           {title}

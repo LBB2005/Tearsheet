@@ -21,10 +21,18 @@ export type MenuEntry =
 const TOP_MIN = 56
 const EDGE = 8
 
-export function Menu({ label, at, entries, onClose }: { label: string; at: { left: number; top: number }; entries: MenuEntry[]; onClose: () => void }) {
+// Where a menu opens: its top left corner, or with `up` its bottom left one (the profile row's menu
+// sits above the row).
+export interface MenuPlace {
+  left: number
+  top: number
+  up?: boolean
+}
+
+export function Menu({ label, at, entries, onClose }: { label: string; at: MenuPlace; entries: MenuEntry[]; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null)
   const opener = useRef<Element | null>(document.activeElement)
-  const [place, setPlace] = useState(at)
+  const [place, setPlace] = useState<{ left: number; top: number }>(at)
 
   // Keep it inside the window: up from the bottom edge, left from the right one.
   useLayoutEffect(() => {
@@ -33,10 +41,10 @@ export function Menu({ label, at, entries, onClose }: { label: string; at: { lef
     const w = el.offsetWidth
     const h = el.offsetHeight
     const left = Math.max(EDGE, Math.min(at.left, window.innerWidth - w - EDGE))
-    const top = Math.max(TOP_MIN, Math.min(at.top, window.innerHeight - h - EDGE))
+    const top = Math.max(TOP_MIN, Math.min(at.up ? at.top - h : at.top, window.innerHeight - h - EDGE))
     setPlace({ left, top })
     el.querySelector<HTMLButtonElement>('button')?.focus()
-  }, [at.left, at.top])
+  }, [at.left, at.top, at.up])
 
   const close = () => {
     onClose()

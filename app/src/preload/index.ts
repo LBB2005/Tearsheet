@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('tearsheet', {
   openExternal: (url: string) => ipcRenderer.invoke('tearsheet:openExternal', url),
   copyTicker: (ticker: string) => ipcRenderer.invoke('tearsheet:copyTicker', ticker),
   about: () => ipcRenderer.invoke('tearsheet:about'),
+  macName: () => ipcRenderer.invoke('tearsheet:macName'),
   sendFeedback: () => ipcRenderer.invoke('tearsheet:sendFeedback'),
   copyDiagnostics: () => ipcRenderer.invoke('tearsheet:copyDiagnostics'),
   // The update banner and "Check for updates" (main/updates.ts). Download and What's new name no

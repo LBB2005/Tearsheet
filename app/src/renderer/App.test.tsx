@@ -11,6 +11,8 @@ import { bridge, download, emit, fail, flag, inState, menu, ok, PREDICTIONS, set
 import { setSize, setWindowWidth, sizeReportPage } from './test/screen'
 
 const sidebar = () => within(screen.getByRole('complementary', { name: 'Sidebar' }))
+// The sidebar's status line, empty while there is nothing to say.
+const sideStatus = () => sidebar().getByRole('status')
 const chartPane = () => screen.getByRole('region', { name: 'Price chart' })
 const toolbarTitle = () => document.querySelector('.top .ttl')?.textContent
 const frameHeading = () => {
@@ -150,7 +152,7 @@ describe('moving between pages', () => {
     await renderApp()
     expect(screen.getByText('Grading past predictions')).toBeInTheDocument()
     await act(async () => graded(ok({ graded: 1 })))
-    expect(screen.getByText('Claude Code ready')).toBeInTheDocument()
+    expect(sideStatus()).toHaveTextContent(/^$/)
     // Graded, so the home page asks for the predictions again.
     expect(bridge.listPredictions).toHaveBeenCalledTimes(2)
   })
@@ -403,7 +405,7 @@ describe('the AI tools and the safety check', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       await renderApp({ advanceTimers: vi.advanceTimersByTime })
-      expect(sidebar().getByText('Claude Code ready')).toBeInTheDocument()
+      expect(sideStatus()).toHaveTextContent(/^$/)
       const asked = bridge.getTools.mock.calls.length
       await act(() => vi.advanceTimersByTimeAsync(10_000))
       expect(bridge.getTools.mock.calls.length).toBe(asked)
@@ -421,7 +423,7 @@ describe('the AI tools and the safety check', () => {
   test('only a signed-out state counts as signed out', async () => {
     bridge.getTools.mockResolvedValue([inState(TOOLS[0], 'cant_tell'), TOOLS[1]])
     await renderApp()
-    expect(sidebar().getByText('Claude Code ready')).toBeInTheDocument()
+    expect(sideStatus()).toHaveTextContent(/^$/)
     expect(screen.queryByText('Claude Code is signed out')).toBeNull()
   })
 

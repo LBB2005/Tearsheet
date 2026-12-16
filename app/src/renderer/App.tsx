@@ -16,7 +16,7 @@ import type { ToolKind } from '../shared/tools'
 import type { CompanyRow, GradeResult, SearchHit, SettingsResult } from '../shared/protocol'
 import { bootView, GIVE_UP_AFTER_MS, STARTING_AFTER_MS } from './boot'
 import { forgetOldChartPrefs, setSidebarHidden, sidebarHidden } from './chart/prefs'
-import { perReportOf, usualReport, waitsForCheck, waitText, writesAgain } from './home/line'
+import { pausedText, perReportOf, usualReport, waitsForCheck, waitText, writesAgain } from './home/line'
 import { ConfirmButton } from './home/Confirm'
 import { LineAdder, LinePaused, LineStrip, LineWaiting } from './home/LineParts'
 import { runTitle } from './home/run'
@@ -46,6 +46,7 @@ import { SafetyChip, SafetyPopover } from './setup/SafetyChip'
 import { applySafetyNote, SAFETY_CALLS, safetyFromRunning, safetyStarted, safetyView, type SafetyState } from './setup/state/safety'
 import { TOOL_TEXT } from './setup/words'
 import type { Refreshing } from './shell/refresh'
+import { ProfileSheet } from './shell/Profile'
 import { Sidebar, SidebarButton } from './shell/Sidebar'
 import { SidebarSizer } from './shell/SidebarSizer'
 import { Toolbar } from './shell/Toolbar'
@@ -53,6 +54,15 @@ import { UpdateBanner } from './shell/UpdateBanner'
 import { useMarks } from './shell/useMarks'
 import { useWide } from './shell/useWide'
 import { StockMenuProvider } from './stock/StockMenu'
+
+// The soft lights behind the window's panes (styles.css .lights).
+const Lights = () => (
+  <div className="lights" aria-hidden="true">
+    <i />
+    <i />
+    <i />
+  </div>
+)
 
 export function App() {
   const wide = useWide()
@@ -88,6 +98,8 @@ export function App() {
   // True while a drag on the sidebar's edge would close it (shell/SidebarSizer.tsx).
   const [sideClosing, setSideClosing] = useState(false)
   const [lookUp, setLookUp] = useState(false)
+  // The profile picture's sheet (shell/Profile.tsx).
+  const [picking, setPicking] = useState(false)
   // The Refresh confirm's companies, while it shows (shell/refresh.ts).
   const [refreshing, setRefreshing] = useState<Refreshing[] | null>(null)
   // The look-up box opened from the line's Add a company: a pick joins the line.
@@ -538,7 +550,7 @@ export function App() {
   const leave = useRef(leaveSettings)
   leave.current = leaveSettings
   const popUpOpen = useRef(false)
-  popUpOpen.current = sideOver || chipOpen || lookUp || finding
+  popUpOpen.current = sideOver || chipOpen || lookUp || finding || picking
   useEffect(() => {
     if (page !== 'settings') return
     const onKey = (e: KeyboardEvent) => {
@@ -583,7 +595,8 @@ export function App() {
     signedOut,
     safetyFailed: checkFailed,
     grading,
-    keyRefused: bootSettings?.keys.massive === 'set' && Boolean(bootSettings.rejected_keys?.includes('massive'))
+    keyRefused: bootSettings?.keys.massive === 'set' && Boolean(bootSettings.rejected_keys?.includes('massive')),
+    paused: !report.running && report.line?.paused && report.line.waiting.length > 0 ? pausedText(report.line.paused) : null
   })
 
   // The run view, on the home page while a report is written (or waits for Resume).
@@ -633,7 +646,7 @@ export function App() {
           ? { title: 'Settings', subtitle: topicName(settingsTopic) }
           : runView
             ? runTitle(runView, report.readyHold, leftText(paced?.left ?? 0))
-            : {}
+            : { title: 'New report' }
 
   // Start again, for a run that failed and can't resume: the company written again after the
   // Refresh confirm, which offers an updated version of its last finished report first, or a full
@@ -789,6 +802,7 @@ export function App() {
     const view = bootView({ waitedMs: waited, answered: false, error: bootError, fatal })
     return (
       <div className="win on-setup sbhidden">
+        <Lights />
         <div className="mainarea">
           <header className="top bare" />
           {view.kind === 'starting' && (
@@ -849,12 +863,25 @@ export function App() {
       notify={notify}
     >
       <div className={cls}>
+        <Lights />
         <Sidebar
           page={page}
           companies={companies}
           openReport={openRow?.report_id ?? openReport}
           writing={report.running ? { ticker: runLabel, on: runView !== null, waiting: report.line?.waiting.length ?? 0 } : null}
           status={status}
+          profile={{
+            onPicture: () => setPicking(true),
+            onSettings: () => go('settings'),
+            onShortcuts: () => {
+              setSettingsTopic('about')
+              go('settings')
+            },
+            onHelp: () => {
+              setSettingsTopic('about')
+              go('settings')
+            }
+          }}
           onNew={newReport}
           onWriting={() => {
             setSideOver(false)
@@ -902,7 +929,6 @@ export function App() {
                 title={bar.title}
                 subtitle={bar.subtitle}
                 lead={lead}
-                bare={page === 'home' && !runView}
                 finding={finding}
                 findFocus={findFocus}
                 onFindClose={() => setFinding(false)}
@@ -954,6 +980,7 @@ export function App() {
         {/* After the sidebar and the toolbar, whose top strips drag the window under it: where drag
             areas overlap, the later one in the page wins (shell/sidebar.test.ts). */}
         {page !== 'setup' && <SidebarButton shown={sideOpen} onClick={toggleSidebar} />}
+        {picking && <ProfileSheet onClose={() => setPicking(false)} />}
         <div className="toasts" aria-live="polite">
           {notice && <Toast key={notice.id} notice={notice} onDone={() => setNotice((n) => (n && n.id === notice.id ? null : n))} />}
         </div>

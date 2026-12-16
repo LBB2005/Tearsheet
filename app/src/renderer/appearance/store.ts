@@ -9,10 +9,11 @@
 //   appearance.look    the look in use, as a theme file's data
 //   appearance.picked  the card picked: a look's id, or "saved:<id>"
 //   appearance.saved   the saved and imported looks: [{ id, name, theme }], at most 24
+//   appearance.design  'floating' once this window has moved to the new design (below)
 
 import { useSyncExternalStore } from 'react'
 
-import { LOOKS, lookById, styleOf, type LookId } from './looks'
+import { LOOKS, lookById, styleOf, type Look } from './looks'
 import { cleanName, DEFAULT_APPEARANCE, parseTheme, readTheme, sameLook, themeData, THEME_MARK, type Appearance } from './themeFile'
 import { resolve, TOKEN_NAMES, type Resolved } from './tokens'
 
@@ -32,6 +33,9 @@ export interface AppearanceNow {
 const LOOK_KEY = 'appearance.look'
 const PICKED_KEY = 'appearance.picked'
 const SAVED_KEY = 'appearance.saved'
+const DESIGN_KEY = 'appearance.design'
+const DESIGN = 'floating'
+const FIRST = LOOKS[0].id
 export const SAVED_MAX = 24
 const ID = /^[a-z0-9]{1,16}$/
 
@@ -90,19 +94,34 @@ function loadSaved(): SavedLook[] {
 }
 
 function loadPicked(saved: SavedLook[]): string {
-  const picked = read(PICKED_KEY) ?? 'tearsheet'
+  const picked = read(PICKED_KEY) ?? FIRST
   if (lookById(picked)) return picked
   if (picked.startsWith('saved:') && saved.some((s) => `saved:${s.id}` === picked)) return picked
-  return 'tearsheet'
+  return FIRST
 }
 
+let counter = 0
 let now: AppearanceNow = load()
 const listeners = new Set<() => void>()
 
 function load(): AppearanceNow {
   const look = loadLook()
   const saved = loadSaved()
-  return { look, picked: loadPicked(saved), saved, resolved: resolve(look, systemDark()) }
+  const kept = { look, picked: loadPicked(saved), saved }
+  const next = read(LOOK_KEY) !== null && read(DESIGN_KEY) !== DESIGN ? toNewDesign(kept) : kept
+  return { ...next, resolved: resolve(next.look, systemDark()) }
+}
+
+// A look kept from before the new design (15 Dec 2026) moves to Floating, once. Light, dark or
+// Match the Mac, text size, boldness, glass, ratings and Sidebar contrast stay, as does a font,
+// corners or glow the person had changed. Colours set by hand go with the look they were set on,
+// so a customised look is first added to the saved looks, and nothing is lost.
+function toNewDesign(old: Omit<AppearanceNow, 'resolved'>): Omit<AppearanceNow, 'resolved'> {
+  const keep = canSave({ ...old, resolved: resolve(old.look, systemDark()) }) && old.saved.length < SAVED_MAX
+  const saved = keep ? [...old.saved, { id: newId(), name: freeName('My earlier look', old.saved), look: old.look }] : old.saved
+  const next = { saved, picked: FIRST, look: moved(old.look, LOOKS[0]) }
+  keepAll(next)
+  return next
 }
 
 // ---------- applying ----------
@@ -125,11 +144,16 @@ export function applyTo(resolved: Resolved, root: HTMLElement | null = typeof do
   }
 }
 
+function keepAll(next: Omit<AppearanceNow, 'resolved'>): void {
+  write(LOOK_KEY, JSON.stringify(themeData(next.look, '')))
+  write(PICKED_KEY, next.picked)
+  write(SAVED_KEY, JSON.stringify(next.saved.map((s) => ({ id: s.id, name: s.name, theme: themeData(s.look, s.name) }))))
+  write(DESIGN_KEY, DESIGN)
+}
+
 function commit(next: Omit<AppearanceNow, 'resolved'>): void {
   now = { ...next, resolved: resolve(next.look, systemDark()) }
-  write(LOOK_KEY, JSON.stringify(themeData(now.look, '')))
-  write(PICKED_KEY, now.picked)
-  write(SAVED_KEY, JSON.stringify(now.saved.map((s) => ({ id: s.id, name: s.name, theme: themeData(s.look, s.name) }))))
+  keepAll(now)
   applyTo(now.resolved)
   for (const fn of listeners) fn()
 }
@@ -184,15 +208,18 @@ export function pickLook(id: string): void {
   const saved = now.saved.find((s) => `saved:${s.id}` === id)
   if (saved) return commit({ ...now, look: saved.look, picked: id })
   const look = lookById(id)
-  if (!look) return
-  const was = lookById(now.look.basedOn)
-  const lines = look.contrast ? 'strong' : was?.contrast && now.look.lines === 'strong' ? 'standard' : now.look.lines
+  if (look) commit({ ...now, look: moved(now.look, look), picked: look.id })
+}
+
+function moved(now: Appearance, look: Look): Appearance {
+  const was = lookById(now.basedOn)
+  const lines = look.contrast ? 'strong' : was?.contrast && now.lines === 'strong' ? 'standard' : now.lines
   const from = styleOf(was)
   const to = styleOf(look)
-  const font = now.look.font === from.font ? to.font : now.look.font
-  const corners = now.look.corners === from.corners ? to.corners : now.look.corners
-  const glow = now.look.glow === from.glow ? to.glow : now.look.glow
-  commit({ ...now, look: { ...now.look, basedOn: look.id, accent: 'look', colours: {}, lines, font, corners, glow }, picked: look.id })
+  const font = now.font === from.font ? to.font : now.font
+  const corners = now.corners === from.corners ? to.corners : now.corners
+  const glow = now.glow === from.glow ? to.glow : now.glow
+  return { ...now, basedOn: look.id, accent: 'look', colours: {}, lines, font, corners, glow }
 }
 
 // What the picked card is called now.
@@ -211,8 +238,9 @@ export function canSave(n: AppearanceNow = now): boolean {
   return lookName(n) !== (lookById(n.look.basedOn) ?? LOOKS[0]).name
 }
 
-let counter = 0
-const newId = () => `${Date.now().toString(36)}${(counter++).toString(36)}`.slice(-16)
+function newId(): string {
+  return `${Date.now().toString(36)}${(counter++).toString(36)}`.slice(-16)
+}
 
 // A name not already in the list: "My look", "My look 2", …
 function freeName(want: string, saved: SavedLook[]): string {
@@ -258,9 +286,9 @@ export function importTheme(text: string): ImportResult {
   return { ok: true, name: look.name, skipped: parsed.skipped, before }
 }
 
-// Back to Tearsheet's own look. Saved looks stay. `before` is what Undo puts back.
+// Back to Tearsheet's own look (Floating). Saved looks stay. `before` is what Undo puts back.
 export function resetLook(): AppearanceNow {
   const before = now
-  commit({ ...now, look: DEFAULT_APPEARANCE, picked: 'tearsheet' satisfies LookId })
+  commit({ ...now, look: DEFAULT_APPEARANCE, picked: FIRST })
   return before
 }

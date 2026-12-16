@@ -19,6 +19,9 @@ export const REOPENED = 'REOPENED'
 export const USAGE_HIGH = 'USAGE_HIGH'
 // The plan's weekly window past 80%: the line asks before it goes on.
 export const USAGE_WEEK = 'USAGE_WEEK'
+// The person asked for the line to start later (Tonight, or when usage resets): it waits for
+// `wait_until` and then starts by itself.
+export const SCHEDULED = 'SCHEDULED'
 // The pauses a safety check that didn't pass sets on a brand-new install (batch.py's
 // SAFETY_PAUSES): the person stopped it, or it couldn't finish. A later full pass carries the
 // line on by itself.
@@ -239,6 +242,13 @@ export function waitText(pause: LinePause, now: Date = new Date()): string {
     return `Your plan’s weekly usage is ${used ? `at ${used}` : 'close to its limit'}. Carry on writing the line?`
   }
   return pause.message
+}
+
+// The same, in the few words the sidebar's status line has room for: "Paused until 8:30 pm".
+export function pausedText(pause: LinePause, now: Date = new Date()): string {
+  const at = pause.wait_until ? clockTime(pause.wait_until, now) : null
+  if (!at) return 'Paused'
+  return pause.code === SCHEDULED ? `Starts at ${at}` : `Paused until ${at}`
 }
 
 // About how long a number of reports take, by the usual time of one (seconds): minutes for a

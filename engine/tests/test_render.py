@@ -941,10 +941,11 @@ def test_the_app_page_runs_only_its_one_script_by_hash():
     app = render_html(report("Plain sentence."), mode="app", column="auto", numbers=numbers())
     csp = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', app)
     assert csp and csp.group(1).endswith(f"; script-src '{FRAME_SCRIPT_HASH}'")
+    assert "; font-src data:;" in csp.group(1)
     assert "'unsafe-inline'" not in csp.group(1).split("script-src")[1]
     assert app.count("<script") == 1 and f"<script>{FRAME_SCRIPT}</script>" in app
     page = render_html(report("Plain sentence."), mode="file", numbers=numbers())
-    assert "script-src" not in page and "<script" not in page
+    assert "script-src" not in page and "<script" not in page and "font-src" not in page
 
 
 def test_the_numbers_column_width_follows_the_app_within_limits():

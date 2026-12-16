@@ -47,7 +47,8 @@ FRAME_SCRIPT = (
 FRAME_SCRIPT_HASH = (
     "sha256-" + base64.b64encode(hashlib.sha256(FRAME_SCRIPT.encode()).digest()).decode()
 )
-APP_CSP = f"{CSP}; script-src '{FRAME_SCRIPT_HASH}'"
+# The app also writes its two fonts into the page as data: addresses (appearance/report.ts).
+APP_CSP = f"{CSP}; font-src data:; script-src '{FRAME_SCRIPT_HASH}'"
 # The numbers column beside the text, in the app's two-column layout: the usual width, and the
 # least either column keeps as the line between them is dragged or the window narrows. The text
 # column gives way first, down to NUMBERS_TEXT_MIN, then the numbers column, down to NUMBERS_MIN.

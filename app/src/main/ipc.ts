@@ -15,6 +15,7 @@ import type { Engine } from './engine'
 import { EngineError } from './engine'
 import { isAllowedExternal, isTicker } from './external'
 import type { Installer } from './installer'
+import { macName } from './macName'
 import { commandFor, toolCommands } from './pasteCommand'
 import { NO_LOG, type SetupLog } from './setupLog'
 import { copyAndOpen } from './terminal'
@@ -144,6 +145,8 @@ export interface IpcDeps {
   // The version numbers for Settings → About and help and the feedback email (main/about.ts);
   // index.ts reads them from Electron and the engine's hello.
   about?: () => AboutInfo
+  // The Mac account's name (main/macName.ts), faked in tests.
+  macName?: () => Promise<string>
   // Copies the paste command and opens Terminal (terminal.ts), faked in tests.
   copyAndOpen?: (command: string) => Promise<TerminalResult>
   // The Install button (installer.ts). index.ts gives it only when INSTALL_BUTTON is on, and its
@@ -236,6 +239,8 @@ export function registerIpc(window: BrowserWindow, engine: Engine, deps: IpcDeps
     return true
   })
   ipcMain.handle('tearsheet:about', () => about())
+  // The name on the sidebar's profile row, until the person types their own.
+  ipcMain.handle('tearsheet:macName', () => (deps.macName ?? macName)())
   // Opens the person's own Mail with a new email holding the versions; nothing is sent from here.
   ipcMain.handle('tearsheet:sendFeedback', async () => {
     await shell.openExternal(feedbackMailto(about()))

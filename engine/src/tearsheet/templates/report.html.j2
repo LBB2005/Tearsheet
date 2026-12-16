@@ -13,21 +13,21 @@
 :root {
   color-scheme: dark;
   /* Every colour, weight, corner and the panels' blur go through these names. The defaults are
-     Tearsheet's dark look at full glow, which a report file keeps; in the app, the window adds a
-     second block after this one with the look picked on Settings → Appearance
-     (app/src/renderer/appearance/report.ts). */
-  --base: #070B14; --ink: 255 255 255; --shade: 0 0 0; --shade-k: 1;
-  --panel-a: .045; --line-a: .085;
+     Tearsheet's Floating look, dark, at full glow, which a report file keeps; in the app, the window
+     adds a second block after this one with the look picked on Settings → Appearance
+     (app/src/renderer/appearance/report.ts), and the two Geist fonts these names ask for. */
+  --base: #0A0F13; --ink: 255 255 255; --shade: 0 0 0; --shade-k: 1;
+  --panel-a: .045; --line-a: .14;
   --panel: rgb(var(--ink) / var(--panel-a)); --line: rgb(var(--ink) / var(--line-a)); --track: rgb(var(--ink) / .08);
   --band: rgb(var(--accent-rgb) / .18); --chipline: rgb(var(--accent-rgb) / .30);
-  --text: #EAF1F7; --muted: #92A4B6; --accent: #7FE3F7; --accent2: #8FA2FF; --accent-lo: #4C8DFF;
-  --hold: #FFC56B; --up: #63DFA5; --down: #FF7F8A; --readout: #0E1422;
-  --base-rgb: 7 11 20; --text-rgb: 234 241 247; --accent-rgb: 127 227 247; --accent2-rgb: 143 162 255;
-  --up-rgb: 99 223 165; --hold-rgb: 255 197 107; --down-rgb: 255 127 138;
-  --g1: 32 120 150; --g2: 70 60 170; --g3: 20 90 120; --glow: 1;
-  --wt: 0; --round: 1; --frost: 1;
-  --ui: "Avenir Next", "Helvetica Neue", sans-serif; --num: "Avenir Next", "Helvetica Neue", sans-serif;
-  --mono: "SF Mono", ui-monospace, Menlo, monospace; --r: calc(14px * var(--round));
+  --text: #EBEFF2; --muted: #A1A9B0; --accent: #6DB7FC; --accent2: #BA9CEF; --accent-lo: #97A8F5;
+  --hold: #F7C15F; --up: #58DA98; --down: #FB8083; --readout: #161B1F; --bar: #5E8AB4;
+  --base-rgb: 10 15 19; --text-rgb: 235 239 242; --accent-rgb: 109 183 252; --accent2-rgb: 186 156 239;
+  --up-rgb: 88 218 152; --hold-rgb: 247 193 95; --down-rgb: 251 128 131;
+  --g1: 2 58 100; --g2: 51 36 78; --g3: 0 54 63; --glow: 1;
+  --wt: 0; --round: 1.7857; --frost: 1;
+  --ui: Geist, system-ui, sans-serif; --num: "Geist Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  --mono: "Geist Mono", "SF Mono", ui-monospace, Menlo, monospace; --r: calc(14px * var(--round));
 }
 * { box-sizing: border-box; }
 html {

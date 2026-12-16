@@ -38,11 +38,11 @@ def test_every_name_used_is_declared():
         assert used in names or used in local, used
 
 
-def test_a_report_file_keeps_todays_look_at_full_glow():
+def test_a_report_file_keeps_the_default_look_at_full_glow():
     names = declared()
     assert names["--glow"] == "1"
-    assert names["--base"] == "#070B14"
-    assert names["--accent"] == "#7FE3F7"
-    assert [names["--g1"], names["--g2"], names["--g3"]] == ["32 120 150", "70 60 170", "20 90 120"]
-    assert names["--wt"] == "0" and names["--round"] == "1" and names["--frost"] == "1"
+    assert names["--base"] == "#0A0F13"
+    assert names["--accent"] == "#6DB7FC"
+    assert [names["--g1"], names["--g2"], names["--g3"]] == ["2 58 100", "51 36 78", "0 54 63"]
+    assert names["--wt"] == "0" and names["--round"] == "1.7857" and names["--frost"] == "1"
     assert "rgb(var(--g1) / calc(.20 * var(--glow)))" in STYLE

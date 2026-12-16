@@ -43,6 +43,7 @@ describe('the shared parts', () => {
 // The shared scale (styles.css :root; UI check of 10 Nov 2026): seven text sizes, five corners and a
 // pill, four motion times, one recipe for what floats. A sheet moved onto the scale is listed here,
 // and then may not type a size, a corner or a transition time of its own again.
+// (shell/profile.css is left out: its ten pictures are fixed art, drawn in sizes of their own.)
 const ON_SCALE = ['styles.css', 'log/log.css', 'settings/settings.css', 'settings/appearance.css', 'mark/mark.css', 'panel/panel.css', 'home/home.css', 'setup/setup.css', 'report/report.css', 'views/views.css', 'chart/chart.css', 'watch/watch.css', 'dig/dig.css']
 const outsideRoot = (text: string) => {
   const start = text.indexOf(':root {')

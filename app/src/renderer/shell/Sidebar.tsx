@@ -1,12 +1,14 @@
-// The Claude-style sidebar (the spec's "The window"): flat dark, with no boxes or borders. From
-// top to bottom: New report and Look up; "Reports", with Search and the sort and filter menu, and
-// one row per company (the one being written first, as "writing…"); Prediction log, Settings
-// and the status line.
+// The sidebar (the Floating design kit, 15 Dec 2026): one flush pane of glass. From top to bottom:
+// the strip that drags the window, with the hide button at its right end; New report and Look up;
+// "Reports", with Search and the sort and filter menu, and one row per company (the one being
+// written first, as "writing…"); Watchlist, Prediction log and Settings; what is being written, or
+// why writing stopped, only while there is something to say; and the profile row (Profile.tsx).
 //
-// A row is its ticker, a tick for an official prediction, the last close and a rating tag (look 3
-// of the sidebar mockups, 2026-11-07). Pinned companies come first, then the date groups
+// A row is its ticker, a tick for an official prediction, the last close and a rating tag. Pinned
+// companies come first, then the date groups
 // (reportList.ts). Each row has a "…" menu, also on right-click: the stock menu every company has
 // (stock/menu.ts: open, refresh, watchlist, the log, copy, EDGAR), then Pin, Select and Delete.
+// The "…" has its own slot, so nothing in a row moves as the pointer passes.
 // ⌘-click or ⇧-click selects several, and the menu then refreshes or deletes them all. In the
 // list, ↑ ↓ Home End move, Return opens, ⌘⌫ deletes and Esc ends a selection or the search.
 // Deleting is App's (useMarks.ts): it hides at once and offers Undo. Refresh is App's too: a
@@ -19,51 +21,25 @@ import { shortDate, type Page, type StatusLine } from '../nav'
 import { useStockMenu } from '../stock/StockMenu'
 import { readable } from '../watch/watch'
 import { Menu, type MenuEntry } from './Menu'
+import { ProfileRow, type ProfileRowProps } from './Profile'
 import { filtersOn, groupRows, loadPrefs, matches, moveText, RATINGS, savePrefs, sectorsOf, selectRange, SORT_NAMES, type ListPrefs, type SortKey } from './reportList'
 
-// Line icons from the prototype (report-look-c-chart-split.html, ICON4).
-export const ICONS: Record<'side' | 'plus' | 'search' | 'log' | 'watch' | 'gear' | 'sliders' | 'more' | 'official', ReactElement> = {
-  watch: (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" />
-      <circle cx="12" cy="12" r="2.8" />
-    </svg>
+// Line icons, from the Floating design kit (Lucide shapes).
+const icon = (d: string) => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d={d} />
+  </svg>
+)
+export const ICONS: Record<'side' | 'plus' | 'search' | 'log' | 'watch' | 'gear' | 'filter' | 'more' | 'official', ReactElement> = {
+  watch: icon('M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z'),
+  side: icon('M4 5h16v14H4zM9.5 5v14'),
+  plus: icon('M12 5v14M5 12h14'),
+  search: icon('M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM20 20l-3.5-3.5'),
+  log: icon('M4 4h10a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4zM18 20V8M8 8h6M8 12h6'),
+  gear: icon(
+    'M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z'
   ),
-  side: (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="3" y="4" width="18" height="16" rx="3" />
-      <path d="M9 4v16" />
-    </svg>
-  ),
-  plus: (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 5v14M5 12h14" />
-    </svg>
-  ),
-  search: (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="11" cy="11" r="6.5" />
-      <path d="M20 20l-4.2-4.2" />
-    </svg>
-  ),
-  log: (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 19h16M7 16V9M12 16V5M17 16v-4" />
-    </svg>
-  ),
-  gear: (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="3" />
-      <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" />
-    </svg>
-  ),
-  sliders: (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
-      <circle cx="16" cy="7" r="2" />
-      <circle cx="10" cy="17" r="2" />
-    </svg>
-  ),
+  filter: icon('M4 5h16l-6 8v5l-4 2v-7z'),
   more: (
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="5" cy="12" r="1.7" />
@@ -73,16 +49,15 @@ export const ICONS: Record<'side' | 'plus' | 'search' | 'log' | 'watch' | 'gear'
   ),
   official: (
     <svg className="off4" viewBox="0 0 24 24" role="img" aria-label="Official prediction">
-      <circle cx="12" cy="12" r="8.5" />
-      <path d="M8.5 12.2l2.4 2.4 4.6-4.9" />
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
     </svg>
   )
 }
 
 export const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
-// The button beside the window buttons (left 88 px, top 13 px). It stays when the sidebar is
-// hidden, so the sidebar can come back. It sits on strips that drag the window, so App puts it
+// The button at the right end of the sidebar's top strip, level with the window buttons; beside them
+// while the sidebar is hidden, so the sidebar can come back. It sits on strips that drag the window, so App puts it
 // after them in the page: there, the later of two overlapping drag areas wins, not z-index.
 export function SidebarButton({ shown, onClick }: { shown: boolean; onClick: () => void }) {
   return (
@@ -91,6 +66,14 @@ export function SidebarButton({ shown, onClick }: { shown: boolean; onClick: () 
     </button>
   )
 }
+
+const statusText = (status: StatusLine) => (
+  <>
+    <i />
+    <span>{status.text}</span>
+    {status.sub && <small>{status.sub}</small>}
+  </>
+)
 
 // The report being written, at the top of the list as "writing…". `on` while the home page
 // shows its run view; `waiting`, how many more are in the line after it.
@@ -105,7 +88,10 @@ export interface SidebarProps {
   companies: CompanyRow[]
   openReport: string | null
   writing: WritingRow | null
-  status: StatusLine
+  // What is being written, or why writing stopped; null with nothing to say.
+  status: StatusLine | null
+  // The profile row at the foot (Profile.tsx).
+  profile: ProfileRowProps
   // The Hidden group's reports, while the filter menu shows it; null until they have loaded.
   hidden: ReportSummary[] | null
   onNew: () => void
@@ -448,12 +434,14 @@ export function Sidebar(props: SidebarProps) {
       {/* The strip beside the window buttons drags the window, as the toolbar does. */}
       <div className="sidedrag" />
       <div className="in">
-        <button className={row(newOn)} aria-current={newOn ? 'page' : undefined} onClick={onNew}>
-          {ICONS.plus}New report<kbd>⌘N</kbd>
-        </button>
-        <button className="row4" onClick={onLookUp}>
-          {ICONS.search}Look up<kbd>⌘K</kbd>
-        </button>
+        <div className="nav4">
+          <button className={row(newOn)} aria-current={newOn ? 'page' : undefined} onClick={onNew}>
+            {ICONS.plus}New report<kbd>⌘N</kbd>
+          </button>
+          <button className="row4" onClick={onLookUp}>
+            {ICONS.search}Look up<kbd>⌘K</kbd>
+          </button>
+        </div>
         <div className="hd4">
           <span id="side-reports">Reports</span>
           <button
@@ -473,7 +461,7 @@ export function Sidebar(props: SidebarProps) {
             title="Sort and filter"
             onClick={(e) => menuBelow('sort', e.currentTarget)}
           >
-            {ICONS.sliders}
+            {ICONS.filter}
             {filters > 0 && <i className="dot4" />}
           </button>
         </div>
@@ -594,31 +582,36 @@ export function Sidebar(props: SidebarProps) {
             <button onClick={clearSelection}>Cancel</button>
           </div>
         )}
-        <button className={row(page === 'watch')} aria-current={page === 'watch' ? 'page' : undefined} onClick={() => onPage('watch')}>
-          {ICONS.watch}Watchlist
-          {watchCount ? (
-            <span className="cnt4" aria-label={`${watchCount} need a look`}>
-              {watchCount}
-            </span>
-          ) : (
-            <kbd>⌘J</kbd>
-          )}
-        </button>
-        <button className={row(page === 'log')} aria-current={page === 'log' ? 'page' : undefined} onClick={() => onPage('log')}>
-          {ICONS.log}Prediction log<kbd>⌘L</kbd>
-        </button>
-        <button className={row(page === 'settings')} aria-current={page === 'settings' ? 'page' : undefined} onClick={() => onPage('settings')}>
-          {ICONS.gear}Settings<kbd>⌘,</kbd>
-        </button>
-        <div className={status.tone === 'ok' ? 'status4' : `status4 ${status.tone}`} role="status">
-          <i />
-          <span>{status.text}</span>
-          {status.progress !== undefined && (
-            <div className="pb">
-              <i style={{ width: `${Math.round(status.progress * 1000) / 10}%` }} />
-            </div>
-          )}
+        <div className="foot4">
+          <button className={row(page === 'watch')} aria-current={page === 'watch' ? 'page' : undefined} onClick={() => onPage('watch')}>
+            {ICONS.watch}Watchlist
+            {watchCount ? (
+              <span className="cnt4" aria-label={`${watchCount} need a look`}>
+                {watchCount}
+              </span>
+            ) : (
+              <kbd>⌘J</kbd>
+            )}
+          </button>
+          <button className={row(page === 'log')} aria-current={page === 'log' ? 'page' : undefined} onClick={() => onPage('log')}>
+            {ICONS.log}Prediction log<kbd>⌘L</kbd>
+          </button>
+          <button className={row(page === 'settings')} aria-current={page === 'settings' ? 'page' : undefined} onClick={() => onPage('settings')}>
+            {ICONS.gear}Settings<kbd>⌘,</kbd>
+          </button>
         </div>
+        {/* Always in the page, so a screen reader hears the line come and change. */}
+        <div role="status">
+          {status &&
+            (status.tone === 'stop' || !status.home ? (
+              <div className={`status4 ${status.tone}`}>{statusText(status)}</div>
+            ) : (
+              <button className={`status4 ${status.tone}`} onClick={onWriting}>
+                {statusText(status)}
+              </button>
+            ))}
+        </div>
+        <ProfileRow {...props.profile} />
       </div>
       {menu && !menu.shared && menuCompany && <Menu label={`${selectedRows.length} selected reports`} at={menu.at} entries={selectedEntries()} onClose={() => setMenu(null)} />}
       {menu && !menu.shared && menuHidden && <Menu label="Hidden report" at={menu.at} entries={hiddenEntries(menuHidden)} onClose={() => setMenu(null)} />}

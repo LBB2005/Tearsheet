@@ -1,8 +1,7 @@
-// The Tearsheet app icon ("Glass"): a dark glass tile with two grey lines of text and a cyan
-// rising price line. markSvg() builds the SVG as a string, from the same path data as
-// app/build/icon/icon.svg (full) and icon-small.svg (16 and 32 px); the icon files are written
-// from this function, so the in-app mark and the Dock icon cannot drift apart. With `fill`, the
-// price line draws in over a dim track, which is how a report's 14 steps show their progress.
+// The Tearsheet app icon ("Midnight"): a navy tile holding a white torn sheet, two pale lines of
+// text and a rising blue line with a ring at its end. markSvg() builds the SVG as a string from
+// the same shapes as app/build/icon/icon.svg, so the in-app mark and the Dock icon match. With
+// `fill`, the line draws in over a dim track, which is how a report's 14 steps show their progress.
 
 import { REPORT_STEPS, stepsBehind, type StepStates } from '../../shared/steps'
 
@@ -23,9 +22,19 @@ function squircle(cx = 512, cy = 512, size = 824, n = 5, steps = 200): string {
 
 const SQ = squircle()
 
+// The sheet: eight torn teeth along the top, rounded at the bottom.
+const SHEET = (() => {
+  const teeth: string[] = []
+  for (let i = 0; i <= 16; i++) teeth.push(`${300 + i * 26.5} ${i % 2 === 0 ? 268 : 232}`)
+  return `M${teeth.join('L')}V752Q724 796 680 796H344Q300 796 300 752Z`
+})()
+
+const LINE = 'M352 692L440 620L512 652L600 540L672 470'
+
 export interface MarkOptions {
+  // 32 px and under: thicker strokes and no text lines, so the sheet still reads.
   small?: boolean
-  // 0–1: how much of the price line is drawn. Left out, the line is drawn in full.
+  // 0–1: how much of the line is drawn. Left out, the line is drawn in full.
   fill?: number
   // Prefix for the gradient and clip ids, so several marks on one page do not collide.
   id?: string
@@ -36,11 +45,8 @@ export function fillForSteps(steps: StepStates): number {
   return stepsBehind(steps) / REPORT_STEPS.length
 }
 
-const line = (d: string, w: number, color: string) =>
-  `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round"/>`
-
-function chart(d: string, w: number, color: string, p: number | undefined, track: string): string {
-  const base = `d="${d}" fill="none" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"`
+function chart(w: number, color: string, p: number | undefined, track: string): string {
+  const base = `d="${LINE}" fill="none" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"`
   if (p === undefined) return `<path ${base} stroke="${color}"/>`
   const offset = (1 - p).toFixed(3)
   return (
@@ -56,23 +62,21 @@ export function markSvg(opts: MarkOptions): string {
   const { small = false } = opts
   const fill = opts.fill === undefined ? undefined : clamp01(opts.fill)
   const id = opts.id ?? 'mk'
-  const d = small ? 'M290 724L428 592L530 664L742 440' : 'M300 700L420 594L512 660L740 446'
-  const x1 = small ? 742 : 740
-  const x0 = small ? 290 : 300
-  const area = `${d}L${x1} 930L${x0} 930Z`
-  const areaOpacity = fill === undefined ? '' : ` class="mark-area" opacity="${fill.toFixed(3)}"`
+  const w = small ? 60 : 36
+  // The ring at the line's end is on once the line has reached it.
+  const ring = fill === undefined || fill >= 1 ? `<circle cx="672" cy="470" r="${small ? 38 : 27}" fill="#FFFFFF" stroke="#1FA9E0" stroke-width="${small ? 26 : 15}"/>` : ''
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" aria-hidden="true">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824" width="824" height="824" aria-hidden="true">` +
     `<defs><clipPath id="${id}-c"><path d="${SQ}"/></clipPath>` +
-    `<linearGradient id="${id}-b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1B2E44"/><stop offset=".55" stop-color="#0B1626"/><stop offset="1" stop-color="#060B14"/></linearGradient>` +
-    `<radialGradient id="${id}-g" cx="700" cy="720" r="460" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5CC8FF" stop-opacity=".2"/><stop offset="1" stop-color="#5CC8FF" stop-opacity="0"/></radialGradient>` +
-    `<linearGradient id="${id}-a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7FE3F7" stop-opacity=".26"/><stop offset=".7" stop-color="#7FE3F7" stop-opacity="0"/></linearGradient>` +
-    `<linearGradient id="${id}-r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".32"/><stop offset=".45" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity=".12"/></linearGradient></defs>` +
-    `<path d="${SQ}" fill="url(#${id}-b)"/>` +
-    `<g clip-path="url(#${id}-c)"><rect width="1024" height="1024" fill="url(#${id}-g)"/>` +
-    (small ? line('M290 352H630', 70, '#7487A0') : line('M300 346H600', 40, '#7487A0') + line('M300 448H484', 40, '#7487A0')) +
-    `<path d="${area}" fill="url(#${id}-a)"${areaOpacity}/>` +
-    chart(d, small ? 80 : 44, '#8EEFFF', fill, 'rgba(142,239,255,.16)') +
-    `<path d="${SQ}" fill="none" stroke="url(#${id}-r)" stroke-width="${small ? 36 : 20}"/></g></svg>`
+    `<linearGradient id="${id}-b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#24365F"/><stop offset="1" stop-color="#101B36"/></linearGradient>` +
+    `<linearGradient id="${id}-l" gradientUnits="userSpaceOnUse" x1="352" y1="692" x2="672" y2="470"><stop offset="0" stop-color="#2350D2"/><stop offset="1" stop-color="#1FA9E0"/></linearGradient>` +
+    `<filter id="${id}-s" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#000814" flood-opacity=".45"/></filter>` +
+    `<linearGradient id="${id}-r" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="924"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".35"/><stop offset=".3" stop-color="#FFFFFF" stop-opacity="0"/><stop offset=".85" stop-color="#000000" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity=".3"/></linearGradient></defs>` +
+    `<g clip-path="url(#${id}-c)"><rect width="1024" height="1024" fill="url(#${id}-b)"/>` +
+    `<path filter="url(#${id}-s)" d="${SHEET}" fill="#FFFFFF" stroke-linejoin="round"/>` +
+    (small ? '' : `<rect x="352" y="326" width="184" height="28" rx="14" fill="#C7D2E8"/><rect x="352" y="376" width="122" height="28" rx="14" fill="#DEE5F2"/>`) +
+    chart(w, `url(#${id}-l)`, fill, 'rgba(35,80,210,.16)') +
+    ring +
+    `<path d="${SQ}" fill="none" stroke="url(#${id}-r)" stroke-width="10"/></g></svg>`
   )
 }

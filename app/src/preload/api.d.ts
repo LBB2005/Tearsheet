@@ -86,6 +86,8 @@ export interface TearsheetApi {
   copyTicker(ticker: string): Promise<boolean>
   // The version numbers for Settings → About and help (main/about.ts).
   about(): Promise<import('../main/about').AboutInfo>
+  // The Mac account's full name, for the sidebar's profile row; empty when macOS doesn't say.
+  macName(): Promise<string>
   // Opens the person's own Mail with a feedback email holding those numbers; nothing is sent.
   sendFeedback(): Promise<boolean>
   // Copies the versions, the AI tools and the end of engine.log, with emails, keys and the home

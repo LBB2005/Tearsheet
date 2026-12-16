@@ -320,7 +320,7 @@ describe('problems at the top', () => {
       expect(bridge.copyAndOpenTerminal).toHaveBeenCalledTimes(2)
       emit('tools_changed', { tools: TOOLS })
       await waitFor(() => expect(screen.queryByText('Claude Code is signed out')).toBeNull())
-      expect(screen.getByText('Claude Code ready')).toBeInTheDocument()
+      expect(within(screen.getByRole('complementary', { name: 'Sidebar' })).getByRole('status')).toHaveTextContent(/^$/)
       expect(bridge.windowState).toHaveBeenLastCalledWith({ waiting: false })
     } finally {
       vi.useRealTimers()
@@ -478,7 +478,7 @@ describe('a report being written', () => {
     expect(receipt().getByText('NVDA · 8 peers')).toBeInTheDocument()
     expect(within(stage('Evidence')).getByText('Usually about 2 min')).toBeInTheDocument()
     expect(toolbarTitle()).toMatch(/^NVIDIA CorpWriting the report, about \d+ min left$/)
-    expect(sidebar.getByText(/^Writing NVDA, about \d+ min left$/)).toBeInTheDocument()
+    expect(sidebar.getByRole('button', { name: /^Writing NVDA · \d+%\s*about \d+ min left$/ })).toBeInTheDocument()
     expect(receipt().getByRole('progressbar', { name: 'How far the report has got' })).toBeInTheDocument()
     // Notes for some other run change nothing.
     emit('run_tally', { run_id: 'other', tally: { companies: 2, filings: 1 } })

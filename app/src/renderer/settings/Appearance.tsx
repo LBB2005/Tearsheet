@@ -581,7 +581,7 @@ function ImportButton({ className, notify, onProblem, children }: { className: s
 // Import card sets it too, so the page keeps it.
 function ThemeFile({ now, notify, problem, onProblem }: { now: AppearanceNow; notify: Notify; problem: string | null; onProblem: (why: string | null) => void }) {
   const [busy, setBusy] = useState(false)
-  const plain = now.picked === 'tearsheet' && sameLook(now.look, DEFAULT_APPEARANCE)
+  const plain = now.picked === DEFAULT_APPEARANCE.basedOn && sameLook(now.look, DEFAULT_APPEARANCE)
 
   const exportLook = async () => {
     if (busy) return

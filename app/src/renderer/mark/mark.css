@@ -1,7 +1,6 @@
-/* The Glass mark (Mark.tsx). It settles in with the app's A. Settle motion (styles.css settle-in);
+/* The Midnight mark (Mark.tsx). It settles in with the app's A. Settle motion (styles.css settle-in);
    the price line fills in over half a second. Under Reduce motion or Animations Off nothing moves
    (styles.css). */
 .mark { display: block; flex: none; line-height: 0; filter: drop-shadow(0 4px 10px rgb(var(--shade) / calc(.28 * var(--shade-k)))); animation: settle-in var(--dur-4) var(--ease-out) both; }
 .mark svg { display: block; width: 100%; height: 100%; }
 .mark-fill { transition: stroke-dashoffset var(--dur-4) var(--ease-move); }
-.mark-area { transition: opacity var(--dur-4); }
