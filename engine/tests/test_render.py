@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import re
 from datetime import date, datetime, timedelta
 from html import unescape
@@ -181,7 +180,7 @@ def test_the_page_has_its_own_content_security_policy_and_only_safe_links():
     assert "tearsheet://flag/business.1" in html
     assert "tearsheet://reread/acc" in html
     # Same-page links name the srcdoc document: a bare "#" would resolve against the app's address.
-    assert "about:srcdoc#summary" in hrefs(html) and "about:srcdoc#full" in hrefs(html)
+    assert "about:srcdoc#s-business" in hrefs(html) and "about:srcdoc#s-checks" in hrefs(html)
     assert not [h for h in hrefs(html) if h.startswith("#")]
 
 
@@ -359,7 +358,7 @@ def test_the_key_tiles_wrap_rather_than_cut_short():
 
 def test_still_render_has_no_entrance_motion():
     r = report("Plain sentence.")
-    assert "@keyframes rise" in render_html(r, mode="app", column="auto", numbers=numbers())
+    assert "@keyframes grow" in render_html(r, mode="app", column="auto", numbers=numbers())
     still = render_html(r, mode="app", column="auto", motion=False, numbers=numbers())
     assert "@keyframes" not in still and "Plain sentence." in still
 
@@ -615,15 +614,19 @@ def test_readouts_never_draw_through_a_hidden_column():
     assert base and re.search(r"display:\s*none", base[0])
 
 
-def test_key_tile_readouts_span_the_strip_once_the_tiles_have_risen():
-    """The tiles rise in with a transform. Kept after the animation ends (fill forwards or both),
-    it would make each tile the containing block of its readout, squeezed under that tile for
-    good, instead of across the strip."""
+def test_nothing_that_moves_in_holds_a_readout():
+    """An element with a transform, or one its animation leaves there, becomes the containing
+    block of a readout inside it, which would squeeze the readout to that element. Only the bars'
+    fills and the score ring's line move, and neither has anything inside it."""
     css = style_of(render_html(report("Plain sentence."), mode="app", column="auto", narrow=True))
     motion = media_block(css, "(prefers-reduced-motion: no-preference)")
-    rising = [body for selector, body in css_rules(motion) if selector == ".keys > *"]
-    assert rising and re.search(r"animation:.*\brise\b", rising[0])
-    assert not re.search(r"\b(forwards|both)\b", rising[0]), rising[0]
+    moving = [
+        part.strip()
+        for selector, body in css_rules(motion)
+        if "animation" in body
+        for part in selector.split(",")
+    ]
+    assert set(moving) == {".fbar .tr i", ".rbar .tr i", ".g-fill"}
 
 
 class _Node:
@@ -710,8 +713,7 @@ def _positioned(css: str):
 
 
 def _first_or_last(node: _Node) -> str:
-    """Whether a readout comes before all of its item's content, or after it. A ring's readouts
-    come one after another, before the ring."""
+    """Whether a readout comes before all of its item's content, or after it."""
     siblings = node.parent.children
     at = siblings.index(node)
     if all("ro" in s.classes for s in siblings[:at]):
@@ -724,13 +726,14 @@ def test_a_panels_readouts_show_by_the_item_pointed_at():
     and tiles are in it; a readout at the heading was then out of view too. Each item's readout
     shows by the item instead.
 
-    A bar or red-flag row is as wide as its panel, so it holds its readout itself: the readout
-    shows just above it, or below the first one under the heading, where above would leave the
-    panel. A tile, figure, ring or legend entry is far narrower than its panel, and a readout
-    held by it would wrap to many lines, so its panel holds the readout and keeps it panel-wide;
-    the readout, with no top or bottom, stays at its place in the item (the start of the item,
-    its first child) and is lifted by its own height to sit just above it. One marked below is
-    the item's last child, at its bottom edge, and is not lifted."""
+    A row (a bar, a metric, a method, a red flag, an economy figure) is as wide as its panel, so
+    it holds its readout itself: the readout shows just above it, or below the first one under
+    the heading, where above would leave the panel. The score ring, a figure and a split bar's
+    segment are far narrower than their panel, and a readout held by one would wrap to many
+    lines, so the panel holds the readout and keeps it panel-wide; the readout, with no top or
+    bottom, stays at its place in the item (the start of the item, its first child) and is lifted
+    by its own height to sit just above it. One marked below is the item's last child, at its
+    bottom edge, and is not lifted."""
     html = render_html(report("Plain sentence."), mode="app", numbers=numbers())
     css = style_of(html)
     positioned = _positioned(css)
@@ -751,10 +754,12 @@ def test_a_panels_readouts_show_by_the_item_pointed_at():
                 assert box is panel, (box.tag, box.classes, item.classes)
                 assert _first_or_last(ro) == ("last" if "below" in ro.classes else "first")
                 (below if "below" in ro.classes else lifted).append(item)
-    held_kinds = {kind for item in held for kind in ("bar", "kv") if kind in item.classes}
-    assert held_kinds == {"bar", "kv"} and len(held) == 3 + 3 + 4 + 1  # and the red-flag meter
-    assert {"tile"} <= {c for item in below for c in item.classes}  # the first row of tiles
-    assert len(lifted) + len(below) == 1 + 4 + 2 + 2 + 3 + 3 + 2 + 2  # with each ring's slices
+    kinds = ("fbar", "met", "meth", "rbar", "ic", "dated")
+    held_kinds = {kind for item in held for kind in kinds if kind in item.classes}
+    # Three factors, two metrics, three methods, three returns, four flags, two economy figures.
+    assert held_kinds == set(kinds) and len(held) == 3 + 2 + 3 + 3 + 4 + 2
+    assert len(below) == 1  # the score ring, at the panel's top
+    assert len(lifted) == 4 + 3 + 2  # the four figures, the peers' three parts, the claims' two
 
     rules = css_rules(css)
 
@@ -776,131 +781,70 @@ def test_a_panels_readouts_show_by_the_item_pointed_at():
     assert re.search(r"transform:\s*none", rule(".p .ro.below"))
 
 
-def test_the_panel_pointed_at_is_drawn_over_the_others():
-    """A readout may reach past its panel's edge, over the next panel's glass, which would blur
-    it and draw over it; the panel pointed at or focused comes to the front."""
+def test_a_readout_past_its_panels_edge_is_drawn_over_the_next_panel():
+    """A readout may reach past its panel's edge. The panels are flat, so none may make a
+    stacking context of its own (which would hold its readout under the next panel), and the
+    readout is raised over all of them."""
     css = style_of(render_html(report("Plain sentence."), mode="app", numbers=numbers()))
-    raised = [
-        part.strip()
-        for selector, body in css_rules(css)
-        if re.search(r"z-index:\s*[1-9]", body)
-        for part in selector.split(",")
-    ]
-    assert ".p:hover" in raised and ".p:focus-within" in raised
+    for selector, body in css_rules(css):
+        if any(re.fullmatch(r"\.(p|nums)", part.strip()) for part in selector.split(",")):
+            for makes_one in ("z-index", "transform", "filter", "opacity", "will-change"):
+                assert makes_one not in body, (selector, makes_one)
+    readout = [body for selector, body in css_rules(css) if selector.strip() == ".ro"]
+    assert readout and re.search(r"z-index:\s*[1-9]", readout[0])
 
 
 def test_a_charts_readouts_show_on_its_top_edge():
-    """A chart's own readout, a week's and a case's show on the chart's top edge, as before; a
-    method's row in the value-per-share chart is its own readout box, so its readout shows just
-    above the row pointed at."""
+    """The chart's own readout, a week's and a case's all show on the chart's top edge."""
     html = render_html(report("Plain sentence."), mode="app", numbers=numbers())
     css = style_of(html)
     positioned = _positioned(css)
     tree = _Tree(html[html.index("<body") :])
-    boxes = {}
-    for chart in (node for node in tree.root.walk() if "cw" in node.classes):
-        for ro in (node for node in chart.walk() if "ro" in node.classes):
-            box = next(up for up in ro.ancestors() if positioned(up))
-            kind = "row" if "col" in ro.parent.parent.classes else "chart"
-            held = "chart" if box is chart or "hits" in box.classes else "?"
-            boxes.setdefault(kind, set()).add("item" if box is ro.parent else held)
-    assert boxes == {"chart": {"chart"}, "row": {"item"}}, boxes
+    charts = [node for node in tree.root.walk() if "cw" in node.classes]
+    assert len(charts) == 1  # the past year, with the 12-month range drawn on from it
+    readouts = [node for node in charts[0].walk() if "ro" in node.classes]
+    assert len(readouts) == 1 + 52 + 3
+    for ro in readouts:
+        box = next(up for up in ro.ancestors() if positioned(up))
+        assert box is charts[0] or "hits" in box.classes, ro.parent.classes
     tops = [body for selector, body in css_rules(css) if selector == ".cw .ro"]
     assert tops and re.search(r"bottom:\s*100%", tops[0])
     assert re.search(r"transform:\s*none", tops[0])
 
 
-def _ring(html: str, label: str) -> str:
-    start = html.index(f'aria-label="{label}')
-    return html[start : html.index("</svg>", start)]
+def _parts(html: str, label: str) -> list[tuple[str, str, str, str]]:
+    """Each part of a split bar as (key, its share, its readout, its words)."""
+    start = html.index(f'<div class="split" role="group" aria-label="{label}')
+    bar = html[start : html.index("</div></div>", start)]
+    found = re.findall(
+        r'<div class="s-([a-z]+)" style="flex:(\d+) 1 0[^"]*">\s*<a [^>]*>'
+        r'\s*<span class="ro[^"]*"[^>]*>(.*?)</span>(.*?)</a>',
+        bar,
+        flags=re.S,
+    )
+    return [(key, share, ro.strip(), words.strip()) for key, share, ro, words in found]
 
 
-ARC = re.compile(r"A ([\d.]+) ([\d.]+) 0 ([01]) ([01]) (-?[\d.]+) (-?[\d.]+)")
-
-
-def _slices(svg: str) -> list[tuple[str, str]]:
-    """Each slice of a ring as (key, the path's d)."""
-    return re.findall(r'<path class="dn-seg dn-([a-z]+)" d="([^"]+)"', svg)
-
-
-def _turn(x: float, y: float, centre: float) -> float:
-    """How far round the ring a point is, as a fraction, the way the slices run."""
-    return (math.atan2(y - centre, x - centre) / math.tau) % 1
-
-
-def test_each_ring_slice_is_an_arc_of_its_own():
-    """A slice drawn as a whole circle with a dash still takes the pointer all the way round, so
-    the top one caught points over the others. Each is its own arc, stroked along its span only,
-    from where the last one's share ended to its own share less a 2 px gap, as the dashes ran."""
+def test_the_peer_ratings_and_the_claims_are_bars_split_by_their_counts():
+    """One segment each, as long as its share, in the order the words give them, and each with a
+    readout of its own when pointed at."""
     html = render_html(report("Plain sentence."), mode="app", numbers=numbers())
-    size, stroke = 80, 10
-    rad = (size - stroke) / 2 - 1
-    centre, around = size / 2, math.tau * rad
-    for label, counts in (
-        ("Peer ratings: 8 Buy, 26 Hold, 7 Sell", (("buy", 8), ("hold", 26), ("sell", 7))),
-        ("41 claims kept, 12 removed", (("kept", 41), ("removed", 12))),
+    for label, want in (
+        ("Peer ratings: 8 Buy, 26 Hold, 7 Sell", [("buy", "8"), ("hold", "26"), ("sell", "7")]),
+        ("41 claims kept, 12 removed", [("kept", "41"), ("removed", "12")]),
     ):
-        svg = _ring(html, label)
-        assert "stroke-dasharray" not in svg and '<circle class="dn-seg' not in svg
-        slices = _slices(svg)
-        assert [key for key, _ in slices] == [key for key, _ in counts]
-        total, done = sum(count for _, count in counts), 0.0
-        for (key, d), (_, count) in zip(slices, counts, strict=True):
-            start = re.match(r"M (-?[\d.]+) (-?[\d.]+) ", d)
-            arcs = ARC.findall(d)
-            assert start and len(arcs) == 1, (key, d)
-            rx, ry, large, sweep, x1, y1 = arcs[0]
-            x0, y0 = float(start.group(1)), float(start.group(2))
-            assert float(rx) == float(ry) == rad and sweep == "1", (key, d)
-            for x, y in ((x0, y0), (float(x1), float(y1))):
-                assert math.hypot(x - centre, y - centre) == pytest.approx(rad, abs=0.01), key
-            share = count / total
-            span = max(share * around - 2, 0.5) / around
-            assert _turn(x0, y0, centre) == pytest.approx(done % 1, abs=1e-3), key
-            assert _turn(float(x1), float(y1), centre) == pytest.approx(done + span, abs=1e-3), key
-            assert large == ("1" if span > 0.5 else "0"), key
-            done += share
+        parts = _parts(html, label)
+        assert [(key, share) for key, share, _, _ in parts] == want
+        for key, share, readout, words in parts:
+            assert words.casefold() == f"{share} {key}"
+            assert f"{share} of" in readout, readout
 
 
-def test_a_ring_with_one_slice_draws_the_whole_circle():
-    """An arc from a point back to itself draws nothing, so a slice that holds every count is
-    drawn as two halves, closed, the whole way round."""
+def test_a_split_bar_leaves_out_a_part_with_a_count_of_zero():
     n = numbers()
     n["peer_ratings"] = {"Buy": 5, "Hold": 0, "Sell": 0}
     html = render_html(report("Plain sentence."), mode="app", numbers=n)
-    slices = _slices(_ring(html, "Peer ratings: 5 Buy, 0 Hold, 0 Sell"))
-    assert [key for key, _ in slices] == ["buy"]
-    d = slices[0][1]
-    start = re.match(r"M (-?[\d.]+) (-?[\d.]+) ", d)
-    arcs = ARC.findall(d)
-    assert start and len(arcs) == 2 and d.rstrip().endswith("Z"), d
-    centre, rad = 40, 34
-    first = (float(start.group(1)), float(start.group(2)))
-    assert first == pytest.approx((centre + rad, centre))
-    assert (float(arcs[0][4]), float(arcs[0][5])) == pytest.approx((centre - rad, centre))
-    assert (float(arcs[1][4]), float(arcs[1][5])) == pytest.approx(first)
-    assert all(arc[3] == "1" for arc in arcs)
-
-
-def test_a_ring_slice_can_be_pointed_at():
-    """The count in the ring's middle covers the whole ring; it lets the pointer through to the
-    slices, and pointing at a slice still shows its readout."""
-    css = style_of(render_html(report("Plain sentence."), mode="app", numbers=numbers()))
-    count = [body for selector, body in css_rules(css) if selector == ".dn b"]
-    assert count and re.search(r"pointer-events:\s*none", count[0])
-    shown = [
-        part.strip()
-        for selector, body in css_rules(css)
-        if re.search(r"display:\s*block", body)
-        for part in selector.split(",")
-    ]
-    for key in ("buy", "hold", "sell", "kept", "removed"):
-        assert f".donut:has(.dn-{key}:hover) > .ro-{key}" in shown, key
-    # The slices' draw-in is the only dash they ever have, and only while it plays.
-    still = re.sub(r"@media \(prefers-reduced-motion[^{]*\{.*", "", css, flags=re.S)
-    for selector, body in css_rules(still):
-        if "dn-seg" in selector:
-            assert "dasharray" not in body, selector
+    assert [(key, share) for key, share, _, _ in _parts(html, "Peer ratings")] == [("buy", "5")]
 
 
 def test_the_key_strip_can_narrow_with_the_frame():
@@ -949,10 +893,11 @@ def test_the_app_page_runs_only_its_one_script_by_hash():
 
 
 def test_the_numbers_column_width_follows_the_app_within_limits():
-    """Two columns: the width the app sets, the text keeping its least, then the numbers theirs."""
+    """Two columns: the width the app sets, the text keeping its least, then the numbers theirs.
+    Wherever there are two columns, the usual width fits."""
     from tearsheet.render import NUMBERS_MIN, NUMBERS_TEXT_MIN, NUMBERS_WIDTH, TWO_COLUMNS_MIN
 
-    assert NUMBERS_WIDTH + NUMBERS_TEXT_MIN == TWO_COLUMNS_MIN
+    assert NUMBERS_WIDTH + NUMBERS_TEXT_MIN <= TWO_COLUMNS_MIN
     assert NUMBERS_MIN + NUMBERS_TEXT_MIN <= TWO_COLUMNS_MIN
     html = render_html(report("Plain sentence."), mode="app", column="auto", numbers=numbers())
     rule = (

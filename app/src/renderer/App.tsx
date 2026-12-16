@@ -534,7 +534,7 @@ export function App() {
       go('settings')
     }
     else if (target.current === 'report') {
-      // ⌘1 and ⌘2 reload the report in that view; ⌘3 opens or closes the chart.
+      // ⌘1 and ⌘2 go to the report's Summary or Full report; ⌘3 opens or closes the chart.
       const view = nextView(command)
       if (view) reportPage.show(view)
       else if (command === 'chart') reportPage.toggleChart()
@@ -608,21 +608,17 @@ export function App() {
   // report whose numbers can't be read, the sidebar's last close and the list's rating.
   const barTicker = shown?.ticker || entry?.ticker || openRow?.ticker || null
   const barDate = shown?.created_at ?? entry?.created_at ?? (openRow?.report_id === openReport ? openRow.report_date : null)
-  const lead =
-    page === 'report' && barTicker ? (
-      <>
-        <ReportBar ticker={barTicker} name={shown?.name ?? entry?.name ?? openRow?.name ?? null} bar={shown?.bar ?? listBar(openRow, entry?.rating)} />
-        {barDate && (
-          <ReportSubtitle
-            text={reportSubtitle(barDate, shown?.kept ?? null)}
-            label={reportDateLabel(barDate)}
-            className="rdate"
-            others={shown ? reportPage.others : []}
-            onOpen={setOpenReport}
-            onDelete={shown ? () => deleteShown(shown.report_id, shown.ticker) : undefined}
-          />
-        )}
-      </>
+  const lead = page === 'report' && barTicker ? <ReportBar ticker={barTicker} name={shown?.name ?? entry?.name ?? openRow?.name ?? null} bar={shown?.bar ?? listBar(openRow, entry?.rating)} /> : undefined
+  const reportDate =
+    lead && barDate ? (
+      <ReportSubtitle
+        text={reportSubtitle(barDate, shown?.kept ?? null)}
+        label={reportDateLabel(barDate)}
+        className="rdate"
+        others={shown ? reportPage.others : []}
+        onOpen={setOpenReport}
+        onDelete={shown ? () => deleteShown(shown.report_id, shown.ticker) : undefined}
+      />
     ) : undefined
   const bar =
     page === 'report'
@@ -945,6 +941,7 @@ export function App() {
                   <ReportTools
                     page={reportPage}
                     wide={wide}
+                    date={reportDate}
                     onRefresh={refreshShown ? () => setRefreshing([refreshShown]) : undefined}
                     onDig={shownCik !== null && shownTicker ? () => openDig({ cik: shownCik, ticker: shownTicker }) : undefined}
                   />

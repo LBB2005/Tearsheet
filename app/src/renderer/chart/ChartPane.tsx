@@ -5,16 +5,18 @@
 //   - three toggles, all off at first: the 12-month range as a fan ahead of today, the peers
 //     (equal-weighted) and the S&P 500. With either compare line on, every line starts from 100,
 //     and the company's line is its total return, on the same basis as the peers and SPY.
-// Hover reads a day's price, change and volume; dragging across measures two dates. The ranges
+// Above the chart: the company, its last close and the change over the range, then the ranges and
+// the toggles, then a line that reads out the last close, the day under the pointer (its price,
+// change and volume) or, dragging across, the stretch between two dates. The ranges
 // are 1W to All (series.ts). 5Y and All, the first time, download the company's full price
 // history (fetch_history: its bars, splits and dividends, and SPY's if they aren't stored yet),
 // then read the chart again. If the history is still
 // short, 5Y greys out and All shows what is there, with a note. The series comes from
-// get_chart. Motion: the line traces and the volume rises as the chart opens (chart.css); after
-// that, a range or toggle change glides the lines to their new shape (glide.ts), and a part that
-// comes or goes fades. Nothing moves under Reduce motion. It is the panel's first view
-// (panel/state.ts): while another view shows, it stays mounted, hidden, and the panel's switch,
-// width buttons and close button are the ones every view shares (panel/PanelHead.tsx). Under the
+// get_chart. Motion: a range or toggle change glides the lines to their new shape (glide.ts), and
+// a part that comes or goes fades; opening the chart plays nothing. Nothing moves under Reduce
+// motion. It is the panel's first view (panel/state.ts): while another view shows, it stays
+// mounted, hidden, and the panel's switch and close button are the ones every view shares
+// (panel/PanelHead.tsx). Its width is set by dragging its edge (chart/Divider.tsx). Under the
 // chart, reached by scrolling the panel down, are the report's Key numbers (KeyNumbers.tsx); the
 // chart keeps the panel's full height above them, as it had before.
 
@@ -24,15 +26,14 @@ import { flushSync } from 'react-dom'
 import type { CallResult } from '../../preload/api'
 import type { ChartSeries, KeyNumbers as KeyNumbersData } from '../../shared/protocol'
 import { reduced } from '../motion'
-import { shortDate } from '../nav'
-import { PanelSize } from '../panel/PanelHead'
+import { PanelClose } from '../panel/PanelHead'
+import { Tick } from '../panel/Tick'
 import { money } from '../shell/Sidebar'
 import { axisTicks, covers, measure, namedFilings, needsHistory, RANGE_ORDER, rangeLabel, rebase, slice, volumeText, yearsServed, type Range } from './series'
 import { carryOn, GLIDE_MS, glideTrack, nextGlide, resample, trackXs, type GlideState, type Track } from './glide'
 import { SHARE_DEFAULT, shareFor, volumeHeight } from './height'
 import { KeyNumbers } from './KeyNumbers'
 import { setVolumeOn, setVolumeShare, startRange, volumeOn, volumeShare } from './prefs'
-import type { Preset, SnapMode } from './split'
 
 import './chart.css'
 
@@ -44,13 +45,10 @@ export interface ChartPaneProps {
   name: string | null
   // The pane's width; the content keeps it while the pane slides in or out.
   width: number
-  // The chart sits beside the report, with the divider: the width buttons show. A page with no
-  // room for both (chart/split.ts) gives the chart all of it, with neither.
+  // The chart sits beside the report, with the divider. A page with no room for both
+  // (chart/split.ts) gives the chart all of it.
   split: boolean
-  // The width button that is on: the split's mode (chart/split.ts), or none after a drag between.
-  size: SnapMode | null
   onClose: () => void
-  onSize: (p: Preset) => void
   // The panel's switch to the last view opened from the report (panel/PanelHead.tsx).
   switcher?: ReactNode
   // Another view shows in the panel: the chart is hidden but stays mounted, so switching back
@@ -125,25 +123,34 @@ const RANGE_WORDS: Record<Range, string> = {
 const sgn = (v: number, digits = 1) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(digits)}%`
 const signedMoney = (v: number) => `${v >= 0 ? '+' : '−'}${money.format(Math.abs(v))}`
 const day = (iso: string) => `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8, 10))}`
+const fullDay = (iso: string) => `${day(iso)}, ${iso.slice(0, 4)}`
 const f1 = (v: number) => v.toFixed(1)
 
 // ---------- geometry ----------
 
-const PAD_L = 50
-const PAD_R = 14
-// Room right of the 12-month range for its labels: a name and price, with the move under it.
-const FAN_LABELS = 64
-const AXIS_H = 22
+// The price labels stand right of the plot, in this much room.
+const PAD_R = 62
+// Room after the last day, so its volume bar isn't against the price labels.
+const END = 6
+const AXIS_H = 24
+// Room above the plot for the filings' forms.
 const TOP = 18
-// Half the width of the fan's "Next 12 months" heading, at its 11 px.
-const FAN_HEAD_HALF = 40
+// The gap between the price chart and the volume bars, where the filings' dots and the line that
+// shares the height sit.
+const GAP = 12
+// The 12-month range takes this much for each part the price line takes.
+const FAN = 0.42
+// About how wide a mono character is at the chart's 11 px.
+const CH = 6.6
 
 interface Geo {
   W: number
   H: number
   n: number
+  // The days run from x0 to x1; the plot, with the 12-month range ahead of them, to xr.
   x0: number
   x1: number
+  xr: number
   plotB: number
   volB: number
   // The volume bars' height: their share of the plot (height.ts), or 0 with Volume off.
@@ -165,16 +172,16 @@ interface Geo {
 }
 
 // The price chart and the volume bars together, as height.ts shares them.
-const plotHeight = (H: number) => H - TOP - AXIS_H - 12
+const plotHeight = (H: number) => H - TOP - AXIS_H - GAP
 
 function geometry(sl: ChartSeries, t: Toggles, W: number, H: number, volH: number): Geo {
   const n = sl.dates.length
   const indexed = t.peers || t.spy
   const fan = t.fan && sl.range !== null
-  const fanW = fan ? Math.round((W - PAD_L) * 0.24) + FAN_LABELS : 0
-  const x0 = PAD_L
-  const x1 = W - PAD_R - fanW - (fan ? 10 : 0)
-  const plotB = H - AXIS_H - volH - 12
+  const x0 = 0
+  const xr = W - PAD_R
+  const x1 = fan ? Math.round(xr / (1 + FAN)) : xr - END
+  const plotB = H - AXIS_H - volH - GAP
   const volB = H - AXIS_H
   const total = indexed && sl.total?.length === n ? rebase(sl.total) : null
   const main =
@@ -196,13 +203,12 @@ function geometry(sl: ChartSeries, t: Toggles, W: number, H: number, volH: numbe
   const pad = (hi - lo) * 0.07 || Math.abs(hi) * 0.02 || 1
   lo -= pad
   hi += pad
-  const X = (j: number) => (n <= 1 ? (x0 + x1) / 2 : x0 + (j / (n - 1)) * (x1 - x0))
+  // Each day has its own slot, with its point in the middle.
+  const X = (j: number) => x0 + ((j + 0.5) / Math.max(1, n)) * (x1 - x0)
   const Y = (v: number) => TOP + ((hi - v) / (hi - lo)) * (plotB - TOP)
   const vmax = Math.max(0, ...sl.volume)
-  // Bars fill their day, with a hairline between them; a few days' bars stay slim.
-  const gap = (x1 - x0) / Math.max(1, n)
-  const bw = Math.max(1, Math.min(n > 100 ? gap - 0.4 : gap - 1.5, 18))
-  return { W, H, n, x0, x1, plotB, volB, volH, lo, hi, indexed, fan, main, peers, spy, scale, X, Y, vmax, bw }
+  const bw = Math.max(1, Math.min(((x1 - x0) / Math.max(1, n)) * 0.7, 18))
+  return { W, H, n, x0, x1, xr, plotB, volB, volH, lo, hi, indexed, fan, main, peers, spy, scale, X, Y, vmax, bw }
 }
 
 // Labels under the chart: each day for a week, every fifth day for a month, month starts up to
@@ -221,12 +227,14 @@ function xTicks(dates: string[], X: (j: number) => number): { j: number; text: s
       found.push({ j, text: long ? d.slice(0, 4) : month === 1 ? `Jan ${d.slice(0, 4)}` : MONTHS[month - 1] })
     })
   const out: { j: number; text: string }[] = []
-  let lastX = -Infinity
+  // Where the last label kept ends. One by the left edge starts there rather than centring on it.
+  let free = -Infinity
   for (const f of found) {
-    const x = X(f.j)
-    if (x - lastX >= 52) {
+    const half = (f.text.length * CH) / 2
+    const left = Math.max(0, X(f.j) - half)
+    if (left >= free) {
       out.push(f)
-      lastX = x
+      free = left + 2 * half + 14
     }
   }
   return out
@@ -305,48 +313,55 @@ const reducedMotion = () => reduced()
 
 // ---------- drawing ----------
 
+// A small filled label on an axis, as a price tag: at `x` by its left edge, or centred on it.
+function Tag({ x, y, text, cls, centre, W }: { x: number; y: number; text: string; cls: string; centre?: boolean; W: number }): ReactElement {
+  const w = text.length * CH + 10
+  const left = Math.max(0, Math.min(centre ? x - w / 2 : x, W - w))
+  return (
+    <g className={cls}>
+      <rect className="c-tag" x={left} y={y - 9} width={w} height={18} rx={4} />
+      <text className="c-tagt" x={left + 5} y={y + 4}>
+        {text}
+      </text>
+    </g>
+  )
+}
+
+const axisPrice = (v: number) => `$${v.toLocaleString('en-US', { minimumFractionDigits: v >= 1000 ? 0 : 2, maximumFractionDigits: v >= 1000 ? 0 : 2 })}`
+
 // Everything but the hover and the measured stretch, which change as the pointer moves. During
 // a glide, `over` gives the lines where they are now, and what fades in or out.
 function drawChart(sl: ChartSeries, g: Geo, ticker: string, over: Over | null): ReactElement {
-  const { n, X, Y, x0, x1, plotB, volB, W, H } = g
+  const { n, X, Y, x0, xr, plotB, volB, W, H } = g
   const ticks = axisTicks(g.lo, g.hi, g.indexed)
   const step = ticks.length > 1 ? ticks[1] - ticks[0] : 1
   const digits = step >= 1 ? 0 : step >= 0.1 ? 1 : 2
-  const priceTick = (v: number) => `$${v.toLocaleString('en-US', { minimumFractionDigits: digits ? 2 : 0, maximumFractionDigits: digits ? 2 : 0 })}`
 
-  const volume =
-    g.vmax > 0 && g.volH > 0
-      ? sl.volume
-          .map((v, j) => {
-            const h = (v / g.vmax) * g.volH
-            // Kept inside the chart at both ends.
-            const left = Math.max(x0, X(j) - g.bw / 2)
-            const w = Math.min(x1, X(j) + g.bw / 2) - left
-            return `M${f1(left)} ${volB}v${f1(-h)}h${f1(w)}v${f1(h)}z`
-          })
-          .join('')
-      : ''
-
-  // The fan, when it is on, runs from fx0 to fx1, with its heading centred above.
-  const fx0 = x1 + 10
-  const fx1 = W - PAD_R - FAN_LABELS
-  const headStart = g.fan && sl.range ? (fx0 + fx1) / 2 - FAN_HEAD_HALF - 4 : Infinity
+  // The days that closed up and the days that closed down, each drawn as one shape.
+  const bars = { up: '', dn: '' }
+  if (g.vmax > 0 && g.volH > 0)
+    sl.volume.forEach((v, j) => {
+      const h = (v / g.vmax) * g.volH
+      const bar = `M${f1(X(j) - g.bw / 2)} ${volB}v${f1(-h)}h${f1(g.bw)}v${f1(h)}z`
+      if (j === 0 || sl.close[j] >= sl.close[j - 1]) bars.up += bar
+      else bars.dn += bar
+    })
 
   // Each filing's line and dot; the 10-K and 10-Q forms are named above, thinned so the names
-  // never touch on the longer ranges or run into the fan's heading.
+  // never touch on the longer ranges.
   const marks = sl.filings.map((f) => {
     const j = sl.dates.findIndex((d) => d >= f.date)
     return { x: j < 0 ? null : X(j), form: f.form }
   })
-  const shown = namedFilings(marks, headStart)
+  const shown = namedFilings(marks)
   const filings = marks.map(({ x, form }, k) => {
     if (x === null) return null
     return (
       <g key={`f${k}`}>
         <line className="c-mkline" x1={x} x2={x} y1={TOP} y2={plotB} />
-        <circle className="c-mk" cx={x} cy={plotB + 6} r={form === '8-K' ? 2.5 : 4} />
+        <circle className="c-mk" cx={x} cy={plotB} r={3.2} />
         {shown[k] && (
-          <text className="c-mkl" x={x} y={TOP - 5} textAnchor="middle">
+          <text className="c-mkl" x={Math.max(14, x)} y={TOP - 6} textAnchor="middle">
             {form}
           </text>
         )}
@@ -382,41 +397,38 @@ function drawChart(sl: ChartSeries, g: Geo, ticker: string, over: Over | null): 
     }
   }
 
-  // The 12-month range, ahead of today, on its own time scale.
+  // The 12-month range, ahead of today, on its own time scale: a straight line from today to each
+  // target a year out (the report's chart draws it the same way), named at its end.
   let fan: ReactElement | null = null
   if (g.fan && sl.range) {
+    const fx0 = X(n - 1)
+    const fx1 = xr - 2
     const py = Y(end)
     const r = sl.range
-    // A straight line from today to each target a year out (the report's chart draws it the same way).
     const at = (target: number) => Y(g.scale(target))
-    // Each label is two lines, the name and price, then the move from today; keep them apart.
-    const named = ([['Bull', r.bull, 'c-bulln'], ['Base', r.base, 'c-basen'], ['Bear', r.bear, 'c-bearn']] as [string, number, string][]).map(([label, v, cls]) => ({ label, v, cls, y: at(v) + 4 }))
-    named.sort((a, b) => a.y - b.y)
-    for (let k = 1; k < named.length; k++) if (named[k].y - named[k - 1].y < 28) named[k].y = named[k - 1].y + 28
+    const baseY = at(r.base) - 6
+    const named: [string, number, string, number][] = [
+      ['Bull', r.bull, 'c-bulln', Math.max(TOP + 8, Math.min(at(r.bull) - 6, baseY - 14))],
+      ['Base', r.base, 'c-basen', baseY],
+      ['Bear', r.bear, 'c-bearn', at(r.bear) + 14]
+    ]
     fan = (
       <g className={over?.enter.fan ? 'c-fang c-enter' : 'c-fang'}>
-        <line className="c-div" x1={x1 + 5} x2={x1 + 5} y1={TOP} y2={plotB} />
-        <text className="c-fanh" x={(fx0 + fx1) / 2} y={TOP - 5} textAnchor="middle">
-          Next 12 months
-        </text>
         <polygon className="c-fan" points={`${f1(fx0)},${f1(py)} ${f1(fx1)},${f1(at(r.bull))} ${f1(fx1)},${f1(at(r.bear))}`} />
         <line className="c-bull" x1={fx0} y1={py} x2={fx1} y2={at(r.bull)} />
         <line className="c-base" x1={fx0} y1={py} x2={fx1} y2={at(r.base)} />
         <line className="c-bear" x1={fx0} y1={py} x2={fx1} y2={at(r.bear)} />
-        <line className="c-div" x1={x1} x2={fx0} y1={py} y2={py} />
-        {named.map(({ label, v, cls, y }) => {
+        {named.map(([label, v, cls, y]) => {
           const l = rangeLabel(v, sl.close[n - 1])
           return (
-            <g key={label}>
-              <text className="c-fanl" x={fx1 + 4} y={y}>
-                <tspan className={cls}>{label}</tspan> {l.price}
-              </text>
-              <text className="c-fanh" x={fx1 + 4} y={y + 13}>
-                {l.move}
-              </text>
-            </g>
+            <text key={label} className={`c-fanl ${cls}`} x={fx1 - 4} y={y} textAnchor="end">
+              {label} {l.price} {l.move}
+            </text>
           )
         })}
+        <text className="c-lab" x={(fx0 + fx1) / 2} y={H - 7} textAnchor="middle">
+          12 months
+        </text>
       </g>
     )
   }
@@ -425,113 +437,145 @@ function drawChart(sl: ChartSeries, g: Geo, ticker: string, over: Over | null): 
     <>
       {ticks.map((t) => (
         <g key={`y${t}`}>
-          <line className={g.indexed && t === 100 ? 'c-grid zero' : 'c-grid'} x1={x0} x2={W - PAD_R} y1={Y(t)} y2={Y(t)} />
-          <text className="c-labr" x={x0 - 8} y={Y(t) + 4}>
-            {g.indexed ? (t === 100 ? '0%' : sgn(t - 100, digits)) : priceTick(t)}
+          <line className={g.indexed && t === 100 ? 'c-grid zero' : 'c-grid'} x1={x0} x2={xr} y1={Y(t)} y2={Y(t)} />
+          <text className="c-lab" x={xr + 8} y={Y(t) + 4}>
+            {g.indexed ? (t === 100 ? '0%' : sgn(t - 100, digits)) : axisPrice(t)}
           </text>
         </g>
       ))}
       {xTicks(sl.dates, X).map(({ j, text }) => (
-        <text key={`x${j}`} className="c-lab" x={X(j)} y={H - 6} textAnchor={X(j) > W - PAD_R - 22 ? 'end' : 'middle'}>
+        <text key={`x${j}`} className="c-lab" x={Math.max((text.length * CH) / 2, X(j))} y={H - 7} textAnchor="middle">
           {text}
         </text>
       ))}
-      <g className="c-volg">
-        <path className="c-vol" d={volume} />
-      </g>
-      <g className="c-mkg">{filings}</g>
+      <path className="c-vol up" d={bars.up} />
+      <path className="c-vol dn" d={bars.dn} />
       {!g.indexed && <polygon className={enter('c-area', over?.enter.price)} points={`${f1(over ? over.main.xa : X(0))},${plotB} ${points} ${f1(endX)},${plotB}`} />}
       {over?.ghosts.map(({ cls, track }) => (
         <path key={`gone-${cls}`} className={`${cls} c-leave`} d={trackPath(track)} />
       ))}
       {g.spy && <path className={enter('ln-spy', over?.enter.spy)} d={over?.spy ? trackPath(over.spy) : linePath(g.spy, g)} />}
-      {g.peers && <path className={enter('ln-peer', over?.enter.peers)} pathLength={1} d={over?.peers ? trackPath(over.peers) : linePath(g.peers, g)} />}
-      <polyline className="c-line" pathLength={1} points={points} />
+      {g.peers && <path className={enter('ln-peer', over?.enter.peers)} d={over?.peers ? trackPath(over.peers) : linePath(g.peers, g)} />}
+      <polyline className="c-line" points={points} />
+      {filings}
       {ends}
       {!g.indexed && sl.trigger !== null && (
         <g className={enter('c-buyg', over?.enter.price)}>
-          <line className="c-buy" x1={x0} x2={x1} y1={Y(sl.trigger)} y2={Y(sl.trigger)} />
-          <text className="c-buyl" x={x0 + 6} y={Y(sl.trigger) - 6}>
+          <line className="c-buy" x1={x0} x2={xr} y1={Y(sl.trigger)} y2={Y(sl.trigger)} />
+          <text className="c-buyl" x={x0 + 8} y={Y(sl.trigger) - 6}>
             Buy trigger {money.format(sl.trigger)}
           </text>
         </g>
       )}
       {fan}
-      <circle cx={endX} cy={endY} r={4} fill="var(--hold)" />
+      {!g.indexed && <Tag x={xr + 2} y={endY} text={axisPrice(sl.close[n - 1])} cls={n < 2 || sl.close[n - 1] >= sl.close[n - 2] ? 'up' : 'dn'} W={W} />}
     </>
   )
 }
 
-// A day's line, dot, volume bar and note, under the pointer.
-function drawHover(sl: ChartSeries, g: Geo, j: number, ticker: string): ReactElement {
-  const { X, Y } = g
-  const x = X(j)
-  const y = Y(g.main[j])
-  const value = g.indexed
-    ? [
-        `${ticker} ${sgn(g.main[j] - 100)}`,
-        g.peers?.[j] != null ? `peers ${sgn((g.peers[j] as number) - 100)}` : null,
-        g.spy?.[j] != null ? `S&P 500 ${sgn((g.spy[j] as number) - 100)}` : null
-      ]
-        .filter(Boolean)
-        .join(', ')
-    : `${money.format(sl.close[j])}  ${sgn(measure(sl.close[0], sl.close[j]).pct)} since ${day(sl.dates[0])}`
-  const lines = [shortDate(sl.dates[j]), value, `Volume ${volumeText(sl.volume[j])}`]
-  const tw = Math.max(150, Math.max(...lines.map((l) => l.length)) * 6.6 + 24)
-  const tx = Math.max(0, x + 12 + tw > g.x1 ? x - 12 - tw : x + 12)
-  const ty = Math.max(TOP, Math.min(y - 30, g.plotB - 66))
+// The day under the pointer: a dashed cross, with the day on the time axis and the pointer's
+// price on the price axis. The line above the chart reads the day out (ReadLine).
+function drawHover(sl: ChartSeries, g: Geo, j: number, py: number): ReactElement {
+  const x = g.X(j)
   const h = g.vmax > 0 ? (sl.volume[j] / g.vmax) * g.volH : 0
+  const value = g.hi - ((py - TOP) / (g.plotB - TOP)) * (g.hi - g.lo)
+  const across = py > TOP && py < g.plotB
   return (
     <g className="c-hovg" aria-hidden="true">
-      {h > 0 && <rect className="c-volhi" x={Math.max(g.x0, x - g.bw / 2)} y={g.volB - h} width={Math.min(g.x1, x + g.bw / 2) - Math.max(g.x0, x - g.bw / 2)} height={h} />}
+      {h > 0 && <rect className="c-volhi" x={x - g.bw / 2} y={g.volB - h} width={g.bw} height={h} />}
       <line className="c-hov" x1={x} x2={x} y1={TOP} y2={g.volH > 0 ? g.volB : g.plotB} />
-      <circle className="c-hdot" cx={x} cy={y} r={5} />
-      <rect className="c-tip" x={tx} y={ty} width={tw} height={62} rx={9} />
-      <text className="c-tips" x={tx + 11} y={ty + 18}>
-        {lines[0]}
-      </text>
-      <text className="c-tipt" x={tx + 11} y={ty + 36}>
-        {lines[1]}
-      </text>
-      <text className="c-tips" x={tx + 11} y={ty + 53}>
-        {lines[2]}
-      </text>
+      {across && <line className="c-hov" x1={g.x0} x2={g.xr} y1={py} y2={py} />}
+      <circle className="c-hdot" cx={x} cy={g.Y(g.main[j])} r={3.5} />
+      <Tag x={x} y={g.H - 11} text={fullDay(sl.dates[j])} cls="plain" centre W={g.W} />
+      {across && <Tag x={g.xr + 2} y={py} text={g.indexed ? sgn(value - 100) : axisPrice(value)} cls="plain" W={g.W} />}
     </g>
   )
 }
 
-// The price and change above the chart: the last close over the range, a hovered day, or a
-// measured stretch. With a compare line on (`total`, the company's line from 100), the change
-// is its total return, as the lines show it.
-function readout(sl: ChartSeries, range: Range, filled: boolean, hover: number | null, span: { a: number; b: number } | null, total: number[] | null) {
+const spanOf = (span: { a: number; b: number }) => ({ a: Math.min(span.a, span.b), b: Math.max(span.a, span.b) })
+// A move between two days: of the price, or with a compare line on (`total`) the total return.
+const moveOf = (sl: ChartSeries, total: number[] | null, a: number, b: number) => (total ? measure(total[a], total[b]) : measure(sl.close[a], sl.close[b]))
+
+// The measured stretch's change, on a tag over it.
+function drawSpan(sl: ChartSeries, g: Geo, span: { a: number; b: number }): ReactElement {
+  const { a, b } = spanOf(span)
+  const days = b - a
+  return (
+    <g className="c-hovg" aria-hidden="true">
+      <Tag x={(g.X(a) + g.X(b)) / 2} y={TOP + 12} text={`${sgn(moveOf(sl, g.indexed ? g.main : null, a, b).pct)} · ${days} ${days === 1 ? 'day' : 'days'}`} cls="sel" centre W={g.xr} />
+    </g>
+  )
+}
+
+// The price and change above the chart: the last close, and the change over the range. With a
+// compare line on (`total`, the company's line from 100), the change is its total return, as the
+// lines show it.
+function headline(sl: ChartSeries, range: Range, filled: boolean, total: number[] | null) {
   const n = sl.dates.length
-  const move = (a: number, b: number) => (total ? measure(total[a], total[b]) : measure(sl.close[a], sl.close[b]))
+  const m = moveOf(sl, total, 0, n - 1)
+  const over = filled && range !== 'All' ? `over ${RANGE_WORDS[range]}` : `since ${fullDay(sl.dates[0])}`
+  return { price: money.format(sl.close[n - 1]), change: `${sgn(m.pct)} ${total ? 'total return ' : ''}${over}`, up: m.pct >= 0 }
+}
+
+// The line under the ranges: the last close, the day pointed at, or the stretch measured.
+function ReadLine({
+  sl,
+  hover,
+  span,
+  total,
+  peers,
+  spy,
+  ticker
+}: {
+  sl: ChartSeries
+  hover: number | null
+  span: { a: number; b: number } | null
+  total: number[] | null
+  peers: (number | null)[] | null
+  spy: (number | null)[] | null
+  ticker: string
+}): ReactElement {
   if (span && span.a !== span.b) {
-    const a = Math.min(span.a, span.b)
-    const b = Math.max(span.a, span.b)
-    const m = move(a, b)
+    const { a, b } = spanOf(span)
+    const m = moveOf(sl, total, a, b)
     const days = b - a
-    return {
-      price: money.format(sl.close[b]),
-      change: total ? `${sgn(m.pct)} total return` : `${signedMoney(m.change)}, ${sgn(m.pct)}`,
-      up: m.change >= 0,
-      note: `from ${shortDate(sl.dates[a])} to ${shortDate(sl.dates[b])}, ${days} trading ${days === 1 ? 'day' : 'days'}`
-    }
+    return (
+      <>
+        <b>
+          {fullDay(sl.dates[a])} to {fullDay(sl.dates[b])}
+        </b>{' '}
+        <em className={m.change >= 0 ? 'up' : 'dn'}>{total ? `${sgn(m.pct)} total return` : `${signedMoney(m.change)}, ${sgn(m.pct)}`}</em>{' '}
+        <small>
+          {days} trading {days === 1 ? 'day' : 'days'}
+        </small>
+      </>
+    )
   }
-  const i = hover ?? n - 1
-  const m = move(0, i)
-  const note =
-    hover !== null
-      ? `on ${shortDate(sl.dates[i])}, since ${shortDate(sl.dates[0])}`
-      : filled && range !== 'All'
-        ? `over ${RANGE_WORDS[range]}, to ${shortDate(sl.dates[n - 1])}`
-        : `since ${shortDate(sl.dates[0])}, to ${shortDate(sl.dates[n - 1])}`
-  return { price: money.format(sl.close[i]), change: total ? `${sgn(m.pct)} total return` : sgn(m.pct), up: m.pct >= 0, note }
+  const j = hover ?? sl.dates.length - 1
+  const before = j > 0 ? measure(sl.close[j - 1], sl.close[j]).pct : null
+  const since = [total ? `${ticker} ${sgn(total[j] - 100)}` : null, peers?.[j] != null ? `peers ${sgn((peers[j] as number) - 100)}` : null, spy?.[j] != null ? `S&P 500 ${sgn((spy[j] as number) - 100)}` : null]
+    .filter(Boolean)
+    .join(', ')
+  return (
+    <>
+      <b>{fullDay(sl.dates[j])}</b> <span>Close</span> <b>{money.format(sl.close[j])}</b>{' '}
+      {hover === null ? (
+        <small className="basis">{total ? 'Total return, with dividends' : 'Adjusted for splits'}</small>
+      ) : (
+        <>
+          {before !== null && <em className={before >= 0 ? 'up' : 'dn'}>{sgn(before, 2)}</em>} <small>Volume {volumeText(sl.volume[j])}</small>{' '}
+          <small>
+            {since || sgn(measure(sl.close[0], sl.close[j]).pct)} since {fullDay(sl.dates[0])}
+          </small>
+        </>
+      )}
+    </>
+  )
 }
 
 // ---------- the pane ----------
 
-export function ChartPane({ reportId, cik, ticker, name, width, split, size, onClose, onSize, switcher, away = false, swap = false, rangeAsk = 0, onHistory, keyNumbers }: ChartPaneProps) {
+export function ChartPane({ reportId, cik, ticker, name, width, split, onClose, switcher, away = false, swap = false, rangeAsk = 0, onHistory, keyNumbers }: ChartPaneProps) {
   const company = cik === null ? `report:${reportId}` : `cik:${cik}`
   // As it was when the pane mounted: a class that came or went later would start, or cut short,
   // the pane's own animation.
@@ -553,16 +597,15 @@ export function ChartPane({ reportId, cik, ticker, name, width, split, size, onC
   const [sizing, setSizing] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [historyLine, setHistoryLine] = useState<string | null>(null)
-  // The draw-in plays as the chart opens, until the first range or toggle change; after that
-  // the lines glide (glide.ts).
-  const [first, setFirst] = useState(true)
+  // A range or toggle change on its way (glide.ts).
   const [glide, setGlide] = useState<Glide | null>(null)
   const glideRef = useRef<Glide | null>(null)
   glideRef.current = glide
   // A range or toggle change is on its way: the next drawing glides to it.
   const pending = useRef(false)
   const lastG = useRef<Geo | null>(null)
-  const [hover, setHover] = useState<number | null>(null)
+  // The day pointed at, and how far down the pointer is.
+  const [hover, setHover] = useState<{ j: number; y: number } | null>(null)
   const [span, setSpan] = useState<{ a: number; b: number } | null>(null)
   const [box, setBox] = useState({ W: 0, H: 0 })
   const measuring = useRef(false)
@@ -685,7 +728,6 @@ export function ChartPane({ reportId, cik, ticker, name, width, split, size, onC
   const restart = () => {
     setHover(null)
     setSpan(null)
-    setFirst(false)
     pending.current = true
   }
 
@@ -781,7 +823,7 @@ export function ChartPane({ reportId, cik, ticker, name, width, split, size, onC
     if (!el) return share
     const top = clientY - el.getBoundingClientRect().top
     const plotH = plotHeight(box.H)
-    return shareFor(volumeHeight(shareFor(box.H - AXIS_H - (top + 6), plotH), plotH, true), plotH)
+    return shareFor(volumeHeight(shareFor(box.H - AXIS_H - (top + GAP / 2), plotH), plotH, true), plotH)
   }
   const keepShare = (next: number) => {
     const plotH = plotHeight(box.H)
@@ -819,13 +861,13 @@ export function ChartPane({ reportId, cik, ticker, name, width, split, size, onC
     if (!g || !el) return null
     const x = clientX - el.getBoundingClientRect().left
     if (!clamp && (x < g.x0 - 12 || x > g.x1 + 12)) return null
-    if (g.n <= 1) return 0
-    return Math.max(0, Math.min(g.n - 1, Math.round(((x - g.x0) / (g.x1 - g.x0)) * (g.n - 1))))
+    return Math.max(0, Math.min(g.n - 1, Math.round(((x - g.x0) / (g.x1 - g.x0)) * g.n - 0.5)))
   }
   const onMove = (e: PointerEvent<HTMLDivElement>) => {
     const j = at(e.clientX, measuring.current)
     if (measuring.current && j !== null) setSpan((s) => (s ? { ...s, b: j } : s))
-    setHover(j)
+    const top = wrap.current?.getBoundingClientRect().top ?? 0
+    setHover(j === null ? null : { j, y: e.clientY - top })
   }
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
@@ -852,18 +894,15 @@ export function ChartPane({ reportId, cik, ticker, name, width, split, size, onC
   const noPeers = !series || series.peers.every((v) => v === null)
   const noSpy = !series || series.spy.every((v) => v === null)
   const served = series ? `Massive’s free plan serves ${yearsServed(series)} for this company.` : ''
-  const read = sl && sl.dates.length > 0 && series ? readout(sl, shown, covers(series, shown), hover, span, g?.indexed ? g.main : null) : null
+  const total = g?.indexed ? g.main : null
+  const head = sl && sl.dates.length > 0 && series ? headline(sl, shown, covers(series, shown), total) : null
 
-  // What the line is. The company's name is in the legend under the chart, so it isn't repeated
-  // here, where the pane's width cut it short.
-  const subtitle = toggles.peers || toggles.spy ? 'Total return, with dividends' : 'Daily close, adjusted for splits'
-  const howTo = split ? 'Hover for a day; drag across to measure; drag the divider to resize.' : 'Hover for a day; drag across to measure.'
+  const howTo = split ? 'Hover for a day; drag across to measure; drag the chart’s edge to resize.' : 'Hover for a day; drag across to measure.'
 
-  const toggle = (k: keyof Toggles, text: string, colour: string, off: boolean, why: string) => (
-    <button className={toggles[k] ? 'tg on' : 'tg'} aria-pressed={toggles[k]} disabled={off} title={off ? why : undefined} onClick={() => flip(k)}>
-      <i style={{ background: colour }} />
+  const toggle = (k: keyof Toggles, text: string, off = false, why = '') => (
+    <Tick on={toggles[k]} off={off} why={why} onFlip={() => flip(k)}>
       {text}
-    </button>
+    </Tick>
   )
 
   let inside: ReactElement | null = null
@@ -894,25 +933,16 @@ export function ChartPane({ reportId, cik, ticker, name, width, split, size, onC
       <svg width={g.W} height={g.H} viewBox={`0 0 ${g.W} ${g.H}`} role="img" aria-label={`${label} daily price, ${shown}`}>
         <defs>
           <linearGradient id="area-g" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" style={{ stopColor: 'var(--c-co)' }} stopOpacity=".18" />
+            <stop offset="0" style={{ stopColor: 'var(--c-co)' }} stopOpacity=".16" />
             <stop offset="1" style={{ stopColor: 'var(--c-co)' }} stopOpacity="0" />
-          </linearGradient>
-          <linearGradient id="fan-g" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0" style={{ stopColor: 'var(--accent2)' }} stopOpacity=".05" />
-            <stop offset="1" style={{ stopColor: 'var(--accent2)' }} stopOpacity=".24" />
           </linearGradient>
         </defs>
         {span && span.a !== span.b && (
-          <g aria-hidden="true">
-            <rect className="c-meas" x={Math.min(g.X(span.a), g.X(span.b))} y={TOP} width={Math.abs(g.X(span.b) - g.X(span.a))} height={g.plotB - TOP} />
-            <line className="c-measl" x1={g.X(span.a)} x2={g.X(span.a)} y1={TOP} y2={g.plotB} />
-            <line className="c-measl" x1={g.X(span.b)} x2={g.X(span.b)} y1={TOP} y2={g.plotB} />
-          </g>
+          <rect aria-hidden="true" className="c-meas" x={Math.min(g.X(span.a), g.X(span.b))} y={TOP} width={Math.abs(g.X(span.b) - g.X(span.a))} height={g.volB - TOP} />
         )}
-        <g className={first ? 'play first' : 'play'}>
-          {body}
-        </g>
-        {hover !== null && hover < g.n && drawHover(sl, g, hover, label)}
+        {body}
+        {span && span.a !== span.b && drawSpan(sl, g, span)}
+        {hover !== null && hover.j < g.n && drawHover(sl, g, hover.j, hover.y)}
       </svg>
     )
 
@@ -922,42 +952,38 @@ export function ChartPane({ reportId, cik, ticker, name, width, split, size, onC
         <div className="cview">
           {switcher}
           <div className="cph">
-            <div className="cpt">
-              <b>{ticker ?? 'Price'}</b>
-              <span title={name ? `${name}: ${subtitle.toLowerCase()}` : subtitle}>{subtitle}</span>
-            </div>
             <div className="cpbig">
+              <b className="cpt">{ticker ?? 'Price'}</b>
               {loading ? (
+                <small>getting the full history…</small>
+              ) : head ? (
                 <>
-                  <b>…</b>
-                  <small>getting the full history</small>
-                </>
-              ) : read ? (
-                <>
-                  <b>{read.price}</b>
-                  <em className={read.up ? 'up' : 'dn'}>{read.change}</em>
-                  <small>{read.note}</small>
+                  <span className="num">{head.price}</span>
+                  <em className={head.up ? 'num up' : 'num dn'}>{head.change}</em>
                 </>
               ) : null}
             </div>
-            <div className="cpctl">
-              <div className="segc" role="group" aria-label="Range">
-                {RANGE_ORDER.map((r) => {
-                  const off = r === '5Y' && short
-                  return (
-                    <button key={r} className={shown === r ? 'on' : ''} aria-pressed={shown === r} disabled={off} title={off ? served : undefined} onClick={() => pick(r)}>
-                      {r}
-                    </button>
-                  )
-                })}
-              </div>
-              {toggle('fan', '12-month range', 'var(--accent2)', !series?.range, 'This report has no 12-month range.')}
-              {toggle('peers', 'Peers', 'var(--c-peer)', noPeers, 'No peer prices are stored for this report.')}
-              {toggle('spy', 'S&P 500', 'var(--c-spy)', noSpy, 'No S&P 500 prices are stored.')}
-              {toggle('volume', 'Volume', 'rgb(var(--accent-rgb) / .45)', false, '')}
-              <PanelSize split={split} size={size} onSize={onSize} onClose={onClose} />
+            <PanelClose onClose={onClose} />
+          </div>
+          <div className="cpctl">
+            <div className="segc" role="group" aria-label="Range">
+              {RANGE_ORDER.map((r) => {
+                const off = r === '5Y' && short
+                return (
+                  <button key={r} className={shown === r ? 'on' : ''} aria-pressed={shown === r} disabled={off} title={off ? served : undefined} onClick={() => pick(r)}>
+                    {r}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="cptg" role="group" aria-label="On the chart">
+              {toggle('fan', '12-month range', !series?.range, 'This report has no 12-month range.')}
+              {toggle('peers', 'Peers', noPeers, 'No peer prices are stored for this report.')}
+              {toggle('spy', 'S&P 500', noSpy, 'No S&P 500 prices are stored.')}
+              {toggle('volume', 'Volume')}
             </div>
           </div>
+          <p className="cpread">{sl && sl.dates.length > 0 && !loading && <ReadLine sl={sl} hover={hover?.j ?? null} span={span} total={total} peers={g?.peers ?? null} spy={g?.spy ?? null} ticker={label} />}</p>
           {long && !loading && historyLine && <p className="cline">{historyLine}</p>}
           {shown === 'All' && short && <p className="cnote5">{served}</p>}
           <div ref={wrap} className="chartwrap" aria-description={howTo} onPointerMove={onMove} onPointerDown={onDown} onPointerUp={onUp} onPointerCancel={onUp} onLostPointerCapture={onUp} onPointerLeave={onLeave}>
@@ -965,7 +991,7 @@ export function ChartPane({ reportId, cik, ticker, name, width, split, size, onC
             {g && sl && !loading && g.volH > 0 && (
               <div
                 className={sizing ? 'hsplit hot' : 'hsplit'}
-                style={{ left: g.x0, width: g.x1 - g.x0, top: g.plotB }}
+                style={{ left: g.x0, width: g.xr - g.x0, top: g.plotB }}
                 role="separator"
                 aria-orientation="horizontal"
                 aria-label="Price and volume heights"

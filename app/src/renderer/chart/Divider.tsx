@@ -1,8 +1,9 @@
 // The divider between the report and the chart (the spec's "The chart → Dragging the divider").
-// It shows a grip line, and while it is dragged a small label reads "Half", "Full", "Narrowest"
-// or "Drag further for full" as it snaps (split.ts). Dragging reports the pointer's position;
-// the report page turns it into the chart's width. A double-click returns to Half. From the
-// keyboard, the arrows move it and Return goes back to Half.
+// It is the line between them: pointed at, only the cursor changes; dragged, or reached with the
+// keyboard, the line takes the accent colour. At the report's limit a small label says that
+// dragging further gives the chart all the room (split.ts). Dragging reports the pointer's
+// position; the report page turns it into the chart's width. A double-click returns to half. From
+// the keyboard, the arrows move it (further with Shift) and Return goes back to half.
 
 import type { KeyboardEvent, PointerEvent } from 'react'
 
@@ -24,6 +25,7 @@ export interface DividerProps {
 }
 
 const STEP = 24
+const LEAP = 96
 
 export function Divider({ label, dragging, width, max, onDrag, onStart, onDrop, onHalf, onStep }: DividerProps) {
   const down = (e: PointerEvent<HTMLDivElement>) => {
@@ -44,7 +46,8 @@ export function Divider({ label, dragging, width, max, onDrag, onStart, onDrop, 
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault()
-      onStep(e.key === 'ArrowLeft' ? STEP : -STEP)
+      const step = e.shiftKey ? LEAP : STEP
+      onStep(e.key === 'ArrowLeft' ? step : -step)
     } else if (e.key === 'Enter') {
       e.preventDefault()
       onHalf()
@@ -61,7 +64,7 @@ export function Divider({ label, dragging, width, max, onDrag, onStart, onDrop, 
       aria-valuenow={Math.round(width)}
       aria-valuetext={label ?? `Chart ${Math.round(width)} pixels wide`}
       tabIndex={0}
-      title="Drag to resize; double-click for half"
+      title="Drag to resize. Double-click to reset."
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
@@ -70,8 +73,9 @@ export function Divider({ label, dragging, width, max, onDrag, onStart, onDrop, 
       onDoubleClick={onHalf}
       onKeyDown={key}
     >
-      <i />
-      <span className={label ? 'snap show' : 'snap'}>{label ?? 'Half'}</span>
+      <span className={label === 'Drag further for full' ? 'snap show' : 'snap'} aria-hidden="true">
+        Drag further for full
+      </span>
     </div>
   )
 }

@@ -21,6 +21,11 @@ const strips = () => [document.querySelector('.sidedrag'), document.querySelecto
 const reachesSidebarButton = () => clickReaches(sidebarButton(), strips())
 const chartButton = () => screen.getByRole('button', { name: /^Chart/ })
 const switchButton = (side: 'Numbers' | 'Text') => within(screen.getByRole('group', { name: 'Beside the chart' })).getByRole('button', { name: side })
+// The chart dragged past the report's limit (here from the keyboard, with Shift) takes all the room.
+const fullChart = () => {
+  for (let i = 0; i < 6; i++) fireEvent.keyDown(screen.getByRole('separator', { name: 'Resize the chart' }), { key: 'ArrowLeft', shiftKey: true })
+  expect(document.querySelector('.rpage')).toHaveClass('full')
+}
 const shownFrame = () => document.querySelector('iframe.report-frame.on')?.getAttribute('title')
 
 describe('the sidebar button', () => {
@@ -154,7 +159,7 @@ describe('the Numbers / Text switch', () => {
     await user.click(chartButton())
     expect(screen.getByRole('group', { name: 'Beside the chart' })).toBeInTheDocument()
     // Full width hides the report, and the switch with it.
-    await user.click(screen.getByRole('button', { name: 'Full' }))
+    fullChart()
     expect(screen.queryByRole('group', { name: 'Beside the chart' })).toBeNull()
   })
 
@@ -223,7 +228,7 @@ describe('the window’s drag areas', () => {
     check('report, find')
     await user.click(chartButton())
     check('report, chart open')
-    await user.click(screen.getByRole('button', { name: 'Full' }))
+    fullChart()
     check('report, chart full')
     setWindowWidth(900)
     check('report, narrow')
@@ -240,7 +245,7 @@ describe('the window’s drag areas', () => {
   test('the report’s top bar takes the pointer on each part, so pointing at one says what it means', async () => {
     const { user } = await renderApp()
     await openReport(user)
-    const parts = Array.from(document.querySelectorAll('.top .rbar > .rbar-line > *'))
+    const parts = Array.from(document.querySelectorAll('.top .rbar > *, .top .rbar-box > span'))
     expect(parts.length).toBeGreaterThan(2)
     expect(parts.filter((p) => !clickReaches(p).reaches).map(name)).toEqual([])
   })

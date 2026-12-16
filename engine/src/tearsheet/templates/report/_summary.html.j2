@@ -22,11 +22,10 @@ the 12-month range runs from {{ fmt("price", n.range.bear) }} to {{ fmt("price",
 {%- endif -%}
 {%- endfor -%}
 <section id="summary" class="view" aria-label="Summary">
-<article class="txt glass">
-<h3>Summary</h3>
+<article class="txt">
 <p class="callline">
 {%- if n.rating -%}
-<b class="{{ n.rating.call|lower }}">{{ n.rating.call }}</b>{% if n.rating.capped %}, capped by a red flag{% endif %}.
+<b class="{{ n.rating.call|lower }}">{{ n.rating.call }}{% if n.rating.capped %}, capped by a red flag{% endif %}.</b>
 {%- if n.score %} {{ r.ticker }} scores in the {{ ordinal(n.score.percentile) }} percentile of its peer group.{% endif %}
 {%- if n.price %} The price is {{ fmt("price", n.price.value) }}{% if n.estimate %} against an estimated value of {{ fmt("price", n.estimate.value) }}{% endif %}{% if n.range %}, and {{ range_text() }}{% endif %}.
 {%- elif n.estimate %} The estimated value is {{ fmt("price", n.estimate.value) }}{% if n.range %}, and {{ range_text() }}{% endif %}.
@@ -48,7 +47,7 @@ The rating is not stored for this report.
 <h4 class="sh">The first point in each section</h4>
 <ol class="kp">
 {%- for s in r.sections if s.sentences %}
-<li><span class="sec">{% if s.number %}{{ s.number }}. {% endif %}{{ s.title }}{% set o = origin_of(s) %}{% if o %} <small class="orig" style="font: 11px var(--ui); color: var(--muted);">{{ o }}</small>{% endif %}</span>{{ claim(s, s.sentences[0], read=true) }}</li>
+<li><span class="sec">{% if s.number %}<span class="no">{{ s.number }}.</span> {% endif %}{{ s.title }}{% set o = origin_of(s) %}{% if o %} <small class="orig">{{ o }}</small>{% endif %}</span>{{ claim(s, s.sentences[0], read=true) }}</li>
 {%- else %}
 <li class="none">No claim passed the checks in this report.</li>
 {%- endfor %}

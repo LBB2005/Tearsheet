@@ -177,6 +177,9 @@ export interface TearsheetApi {
   // Export all data: one Excel file with everything Tearsheet has, to ~/Downloads. Its progress
   // comes on onDownload (with `all`); null if one is already being made.
   exportAll(): Promise<import('../main/downloads').DownloadNote | null>
+  // One saved report as a PDF, a slide deck or an Excel workbook, to ~/Downloads, told on
+  // onDownload in the same way; null if that file is already being made.
+  downloadReport(kind: import('../main/downloads').DownloadKind, reportId: string): Promise<import('../main/downloads').DownloadNote | null>
   flagClaim(claimId: string, note: string): Promise<CallResult<{ review_id: string }>>
   rereadFiling(accession: string): Promise<CallResult<{ deleted: number }>>
   getTools(force?: boolean): Promise<ToolStatus[]>

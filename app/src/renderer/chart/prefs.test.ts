@@ -19,12 +19,12 @@ describe('prefs', () => {
 
   it('keeps the volume’s share of the chart’s height, and falls back on a bad one', () => {
     const s = fake()
-    expect(volumeShare(s)).toBe(0.1)
+    expect(volumeShare(s)).toBe(0.17)
     setVolumeShare(0.234, s)
     expect(volumeShare(s)).toBe(0.234)
     for (const bad of ['2', 'x', '0', '-0.1']) {
       s.m.set('chart.volumeShare', bad)
-      expect(volumeShare(s)).toBe(0.1)
+      expect(volumeShare(s)).toBe(0.17)
     }
   })
 

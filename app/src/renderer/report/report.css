@@ -1,7 +1,6 @@
 /* The report page (pages/Report.tsx) and its toolbar parts, the subtitle's menu of other reports
    and the flag sheet (overlays/FlagSheet.tsx). Class names, colours and spacing follow
-   docs/designs/report-look-c-chart-split.html (.cbtn, .sidesw, .segc, .sheet). Under Reduce
-   motion nothing moves (styles.css). */
+   the Floating design. Under Reduce motion nothing moves (styles.css). */
 
 /* ---------- the page: the report frame, and the chart split while the chart is open ----------
    The split itself (the divider and the chart pane) is in chart/chart.css. */
@@ -21,7 +20,7 @@ iframe.report-frame.on { visibility: inherit; }
    its first picture, and until then the report under it shows through, not an empty box. */
 iframe.report-frame.wait { opacity: 0; pointer-events: none; background: transparent; }
 iframe.report-frame.fadein { animation: fade var(--dur-1) var(--ease-out) both; background: transparent; }
-.rmove { flex: none; margin: 0; padding: 7px 16px; border-bottom: 1px solid var(--edge); font-size: var(--fs-sm); color: var(--text2); }
+.rmain > .rmove { flex: none; margin: 0; padding: 7px 16px; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); color: var(--text2); }
 .rerror { display: flex; align-items: center; gap: 14px; margin: 14px 16px 0; }
 .rerror span { flex: 1; min-width: 0; }
 .rerror b { color: var(--bad-text2); font-weight: calc(600 + var(--wt)); }
@@ -34,57 +33,64 @@ iframe.report-frame.fadein { animation: fade var(--dur-1) var(--ease-out) both; 
 .rmain > .rerror:only-child b { display: block; margin-bottom: 4px; color: var(--text); font-size: var(--fs-lg); }
 /* A narrow window keeps the report beside the chart, as a wide one does (chart/chart.css). */
 
-/* ---------- the toolbar: Refresh, the Chart button and the Numbers / Text switch ---------- */
-/* Refresh and Chart are the shared plain button (styles.css button.plain, at the toolbar's size);
-   only what is theirs is here: the Chart button pressed while the chart is open, and the icons. */
-.top .cbtn.on { border-color: var(--chipline); background: rgb(var(--accent-rgb) / .12); color: var(--accent); }
-.top .cbtn.on:hover { background: rgb(var(--accent-rgb) / .18); }
-.top .cbtn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.7; }
-.sidesw { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; animation: settle-in var(--dur-3) var(--ease-out) backwards; }
+/* ---------- the toolbar's buttons on this page: the Numbers / Text switch, Summary / Full
+   report, the date, Dig deeper, Refresh, Chart and the downloads ---------- */
+/* They are the shared plain button (styles.css button.plain, at the toolbar's size); only what is
+   theirs is here. */
+.top .cbtn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.top .cbtn.icon { width: 28px; padding: 0; color: var(--muted); }
+.top .cbtn.icon:hover, .top .cbtn.icon[aria-expanded="true"] { color: var(--text); background: rgb(var(--text-rgb) / .06); }
+.top .cbtn.icon svg { width: 15px; height: 15px; }
+.rviews { flex: none; border-radius: var(--r-pill); }
+.rviews button { border-radius: var(--r-pill); }
+.rdiv { flex: none; width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
+.sidesw { flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; animation: settle-in var(--dur-3) var(--ease-out) backwards; }
 /* Brought by a resize, it is just there (pages/Report.tsx ReportTools). */
 .sidesw.still { animation: none; }
 
 /* ---------- the top bar (report/ReportBar.tsx): the ticker, the last close and the day's move,
-   then the report's call in one box. It fills the room left of the toolbar's buttons; the hidden
-   ruler holds one copy per level, so the bar can pick the fullest one that fits. ---------- */
-.rbar { flex: 1 1 0; min-width: 0; align-self: stretch; position: relative; display: flex; align-items: center; overflow: hidden; }
-.rbar-line { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; white-space: nowrap; }
-.rbar-ruler { position: absolute; left: 0; top: 0; display: grid; justify-items: start; visibility: hidden; pointer-events: none; }
-.rbar-ruler .rbar-line { flex: none; width: max-content; }
-.rbar-tk { margin: 0; font: var(--fs-lg)/1 var(--ui); font-weight: calc(600 + var(--wt)); letter-spacing: .5px; color: var(--text); }
-.rbar-px { font: var(--fs-xl)/1 var(--ui); font-weight: calc(600 + var(--wt)); letter-spacing: -.2px; color: var(--text); }
-.rbar-mv { font: var(--fs-md) var(--ui); font-weight: calc(500 + var(--wt)); }
-.rbar-when { font-size: var(--fs-md); color: var(--muted); }
+   then the report's call in one rounded box. The room left over sits between it and the buttons. */
+.rbar { flex: none; margin-right: auto; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.rbar-tk { margin: 0; font: var(--fs-lg)/1.5 var(--ui); font-weight: calc(600 + var(--wt)); letter-spacing: -.01em; color: var(--text); }
+.rbar-px, .rbar-mv { font: var(--fs-md) var(--num); letter-spacing: -.01em; }
 .rbar .up { color: var(--up); }
 .rbar .down { color: var(--down); }
 .rbar .flat { color: var(--soft2); }
-.rbar-box { margin-left: auto; flex: none; display: flex; align-items: center; height: 34px; border-radius: var(--r-md); background: rgb(var(--ink) / .045); border: 1px solid var(--line); }
-.rbar-box > span { display: inline-flex; align-items: center; gap: 7px; height: 100%; padding: 0 12px; font-size: var(--fs-md); border-left: 1px solid var(--line); }
-.rbar-box > span:first-child { border-left: 0; }
+.rbar-box { display: flex; align-items: center; height: 32px; margin-left: 6px; padding: 0 2px; border-radius: var(--r-pill); background: var(--card); border: 1px solid var(--line); }
+.rbar-box > span { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; font-size: var(--fs-md); position: relative; }
+.rbar-box > span + span::before { content: ""; position: absolute; left: 0; top: 50%; width: 1px; height: 16px; margin-top: -8px; background: var(--line); }
 .rbar-box small { font: var(--fs-md) var(--ui); font-weight: calc(400 + var(--wt)); color: var(--muted); }
+.rbar-box b, .rbar-base > span, .rbar-rng small { font: var(--fs-md) var(--num); letter-spacing: -.01em; }
 .rbar-box b { font-weight: calc(600 + var(--wt)); color: var(--text); }
 .rbar-rate { --rc: var(--hold); }
 .rbar-rate.buy { --rc: var(--up); }
 .rbar-rate.sell { --rc: var(--down); }
-.rbar-rate::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--rc); box-shadow: 0 0 8px color-mix(in srgb, var(--rc) 60%, transparent); }
-.rbar-box .rbar-rate b { color: var(--rc); }
-.rbar-rng svg { display: block; }
-.rbar-rng .track { fill: rgb(var(--ink) / .12); }
-.rbar-rng .gap.up { fill: rgb(var(--up-rgb) / .45); }
-.rbar-rng .gap.down { fill: rgb(var(--down-rgb) / .45); }
-.rbar-rng .tick { stroke: rgb(var(--text-rgb) / .7); stroke-width: 1.5; }
-.rbar-rng .now { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
-/* Pointing at a part says what it means, so the parts on show take the pointer; the space
-   between them still drags the window. The ruler's hidden copies stay out of it. */
-.top .rbar > .rbar-line > *, .top .rbar > .rbar-line .rbar-box > span { -webkit-app-region: no-drag; }
+.rbar-rate::before { content: ""; width: 8px; height: 8px; margin-right: 1px; border-radius: 50%; background: var(--rc); }
+.rbar-box .rbar-rate b { font-family: var(--ui); color: var(--rc); }
+.rline { position: relative; width: 64px; height: 6px; margin: 0 1px; border-radius: var(--r-xs); background: var(--line); }
+.rline i { position: absolute; }
+.rline .span { top: 0; bottom: 0; border-radius: var(--r-xs); background: linear-gradient(90deg, rgb(var(--down-rgb) / .3), color-mix(in srgb, var(--bar) 45%, transparent), rgb(var(--up-rgb) / .3)); }
+.rline .tick { top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--bar); }
+.rline .now { top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--text); border: 2px solid var(--card); }
+/* One row always: what the toolbar has folded away to fit (report/ReportBar.tsx useFold, bar.ts
+   FOLDS), from the first thing to go to the last. */
+.top[data-fold~="range"] .rbar-rng, .top[data-fold~="labels"] .bl, .top[data-fold~="peers"] .rbar-peers, .top[data-fold~="base"] .rbar-base,
+.top[data-fold~="space"] .rbar-rate small, .top[data-fold~="move"] .rbar-mv, .top[data-fold~="rating"] .rbar-box { display: none; }
+.top[data-fold~="labels"] .cbtn { width: 30px; padding: 0; }
+.top[data-fold~="space"] { gap: 4px; }
+.top[data-fold~="space"] .rdiv { margin: 0 1px; }
+.top[data-fold~="space"] .rviews button { padding: 0 8px; }
+.top[data-fold~="space"] .rbar-box > span { padding: 0 8px; }
+/* Pointing at a part says what it means, so the parts take the pointer; the space between them
+   still drags the window. */
+.top .rbar > *, .top .rbar-box > span { -webkit-app-region: no-drag; }
 
-/* The report's date beside the bar: the menu of the company's other reports when it has some. */
-.top .rdate { all: unset; flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 4px 6px; margin: 0 -2px; border-radius: var(--r-sm); color: var(--soft2); font-size: var(--fs-md); white-space: nowrap; -webkit-app-region: no-drag; transition: background var(--dur-1), color var(--dur-1); }
+/* The report's date: the menu of the company's other reports when it has some. */
+.top .rdate { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: var(--r-sm); color: var(--text); font-size: var(--fs-md); font-weight: calc(500 + var(--wt)); white-space: nowrap; -webkit-app-region: no-drag; transition: background var(--dur-1); }
 .top button.rdate { cursor: pointer; }
-.top button.rdate:hover, .top button.rdate[aria-expanded="true"] { background: rgb(var(--ink) / .06); color: var(--text); }
+.top button.rdate:hover, .top button.rdate[aria-expanded="true"] { background: rgb(var(--text-rgb) / .06); }
 .top .rdate:focus-visible { outline: var(--focus); }
-.top .rdate svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; }
-.top .rdate svg.doc { width: 15px; height: 15px; stroke-width: 1.6; margin-right: 3px; }
+.top .rdate svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---------- the subtitle: a small menu of the company's other reports ---------- */
 .top .ttl .subbtn { all: unset; display: inline-flex; align-items: center; gap: 3px; cursor: pointer; border-radius: var(--r-sm); -webkit-app-region: no-drag; transition: color var(--dur-1); }
@@ -105,15 +111,14 @@ iframe.report-frame.fadein { animation: fade var(--dur-1) var(--ease-out) both; 
 
 /* ---------- the line between the report's two columns (report/NumbersSizer.tsx) ----------
    It lies over the frame at the numbers column's edge, worked out as the page's CSS does it
-   (engine report.html.j2 .nums: clamp(320px, --nums-w, frame - 312px)), so a window resize moves
-   the column and the line together, with no script. 8 px wide, over the page's own 1 px line;
-   pointed at, a little later it shows; dragged or focused, at once. It lies only over the
-   report, below the toolbar, so it never covers an area that drags the window. */
-.nsizer { position: absolute; z-index: 2; top: 0; bottom: 0; left: calc(clamp(320px, var(--nums-w, 548px), 100% - 312px) - 4px); width: 8px; cursor: col-resize; touch-action: none; outline: none; -webkit-app-region: no-drag; }
-.nsizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; border-radius: var(--r-xs); background: transparent; transition: background var(--dur-1); }
-.nsizer:hover::after { background: rgb(var(--accent-rgb) / .45); transition-delay: .15s; }
-.nsizer.on::after { background: rgb(var(--accent-rgb) / .7); transition-delay: 0s; }
-.nsizer:focus-visible::after { background: var(--accent); }
+   (engine report.html.j2 .nums: clamp(300px, --nums-w, frame - 380px)), so a window resize moves
+   the column and the line together, with no script. 10 px wide, over the page's own 1 px line:
+   pointing at it changes only the cursor, and a thin accent line shows while it is dragged or
+   focused. It lies only over the report, below the toolbar, so it never covers an area that drags
+   the window. */
+.nsizer { position: absolute; z-index: 2; top: 0; bottom: 0; left: calc(clamp(300px, var(--nums-w, 420px), 100% - 380px) - 5.5px); width: 10px; cursor: col-resize; touch-action: none; outline: none; -webkit-app-region: no-drag; }
+.nsizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4.5px; width: 1px; background: transparent; }
+.nsizer.on::after, .nsizer:focus-visible::after { background: var(--accent); }
 .nsizer.min { cursor: e-resize; }
 .nsizer.max { cursor: w-resize; }
 .nsizer.min.max { cursor: col-resize; }

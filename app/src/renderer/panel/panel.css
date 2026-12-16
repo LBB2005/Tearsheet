@@ -4,7 +4,7 @@
    nothing moves (styles.css). */
 
 /* The switch back to the price chart, the first line of the pane, above the head. */
-.pswitch { flex: none; align-self: flex-start; max-width: 100%; }
+.pswitch { flex: none; align-self: flex-start; max-width: 100%; margin-bottom: 8px; }
 /* A long table name ends in an ellipsis. Within the pane, so .segc's own reset doesn't undo it. */
 .cpane .pswitch button { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -12,11 +12,11 @@
    does (ViewPane sets --pane-w). */
 .vpane .cpin { width: var(--pane-w); }
 
-/* The readout line, where the price chart shows its price: what the item pointed at says. Two
-   lines are kept for it, so the head never moves as the pointer does. */
-.vread { flex: 1 1 210px; min-width: 210px; max-width: 460px; min-height: 2.9em; font-size: var(--fs-md); line-height: 1.45; color: var(--text);
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.narrowp .vread { min-width: 150px; }
+/* The readout line, where the price chart reads a day out: what the item pointed at says. Two
+   lines are kept for it, so the view never moves as the pointer does. */
+.vpane .vread { flex: none; margin: 0; padding: 8px 0 4px; min-height: 48px; font-size: var(--fs-sm); line-height: 1.45; color: var(--text);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; box-sizing: border-box; }
+.vread small { font-size: inherit; color: var(--muted); }
 
 /* The view's body: what it draws, scrolling when it is taller than the pane. */
 .vbody { flex: 1; min-height: 0; position: relative; overflow: auto; scrollbar-gutter: stable; }

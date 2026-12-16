@@ -1,13 +1,13 @@
 // The report page (the spec's "Pages → 1. Report"). The report itself stays the engine's HTML in
-// a sandboxed frame: its numbers column, its Summary / Full switch and its section links are the
-// engine's (same-page links and CSS, no scripts). Around it, the app adds the toolbar's parts:
-// the company's other reports under the subtitle, the Numbers / Text switch while the chart is
-// open, and the Chart button (⌘3). The chart opens from the right as a split beside the report,
+// a sandboxed frame: its numbers column, its two views and its section links are the engine's
+// (same-page links and CSS, and the one script it allows). Around it, the app adds the toolbar's
+// parts: the Summary / Full report switch (⌘1, ⌘2), the company's other reports under the date, the
+// Numbers / Text switch while the chart is open, the Chart button (⌘3) and the downloads. The chart opens from the right as a split beside the report,
 // with a divider between them (chart/split.ts): the report keeps the rest of the width, and in
 // Full it is hidden until the divider is dragged back. A narrow window keeps the split, and a
 // resize moves it at once, with no glide. The panel shows one view at a time (panel/state.ts):
 // the price chart, or a chart or table a link in the report opened bigger, with the same switch,
-// width buttons and close button. The state lives in report/useReport.ts.
+// and close button. The state lives in report/useReport.ts.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
@@ -18,17 +18,19 @@ import { reportCss, withLook } from '../appearance/report'
 import { useAppearance } from '../appearance/store'
 import { ChartPane } from '../chart/ChartPane'
 import { Divider } from '../chart/Divider'
-import { DIV, fitsBeside, presetSplit, snapWidth, splitWidth, TEXT_MIN, type Preset, type Snap } from '../chart/split'
-import { PanelSize, PanelSwitch } from '../panel/PanelHead'
+import { DIV, fitsBeside, halfSplit, snapWidth, splitWidth, TEXT_MIN, type Snap } from '../chart/split'
+import { PanelClose, PanelSwitch } from '../panel/PanelHead'
 import { viewTitle } from '../panel/titles'
 import { useReportNumbers } from '../panel/useReportNumbers'
 import type { PanelChrome } from '../panel/ViewFrame'
 import { ViewPane } from '../panel/ViewPane'
 import { useTextFrames } from '../report/frames'
+import { openOn, postView, viewSaid } from '../report/frameView'
 import { NumbersSizer, postWidth } from '../report/NumbersSizer'
 import { numbersWidth, widthCss } from '../report/numbersWidth'
 import type { ReportPage } from '../report/useReport'
-import { oneColumn, reportChoice, shownSide } from '../report/view'
+import { oneColumn, reportChoice, shownSide, type View } from '../report/view'
+import { Menu, type MenuPlace } from '../shell/Menu'
 
 import '../report/report.css'
 
@@ -73,8 +75,8 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
   // Everything right of the sidebar: the report page's own width.
   const avail = useWidth(box)
   // The page's width changed in this render: the window or the sidebar was resized. The chart
-  // moves with it at once, as a Mac window's parts do, with no glide (chart.css .resizing). A
-  // width button, Half, an arrow key or a snap still glides the divider.
+  // moves with it at once, as a Mac window's parts do, with no glide (chart.css .resizing). Going
+  // back to half, an arrow key or a snap still glides the divider.
   const lastAvail = useRef(avail)
   const resizing = avail !== lastAvail.current
   useLayoutEffect(() => {
@@ -86,7 +88,7 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
   const dragNow = useRef<{ on: boolean; snap: Snap | null }>({ on: false, snap: null })
 
   // The chart opens at Half, in the space there is.
-  const placed = page.split ?? (chartOpen && avail > 0 ? presetSplit('half', avail) : null)
+  const placed = page.split ?? (chartOpen && avail > 0 ? halfSplit(avail) : null)
   useLayoutEffect(() => {
     if (chartOpen && !page.split && placed) page.setSplit(placed)
   })
@@ -132,12 +134,11 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
     setDrag(null)
     if (snap) page.setSplit({ mode: snap.mode, width: snap.width })
   }
-  const onHalf = () => page.setSplit(presetSplit('half', avail))
+  const onHalf = () => page.setSplit(halfSplit(avail))
   const onStep = (delta: number) => {
     const next = full && delta < 0 ? snapWidth(avail - TEXT_MIN - DIV, avail) : snapWidth(chartW + delta, avail)
     page.setSplit({ mode: next.mode, width: next.width })
   }
-  const onSize = (p: Preset) => page.setSplit(presetSplit(p, avail))
 
   // The divider goes (the chart closing, or no room beside the report) mid-drag: drop the drag,
   // so the shield and the cursor never stick and a stale drag never decides the next opening.
@@ -163,21 +164,40 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
   // Each frame starts at the numbers column's width kept when it was first put in the page, so
   // its page never changes (which would load it again) as the width is dragged later; the line
   // gives it the width by message as it loads and after (report/NumbersSizer.tsx).
-  const startWidth = useRef(new Map<string, number>())
-  const startCss = (key: string) => {
-    let px = startWidth.current.get(key)
-    if (px === undefined) {
-      px = numbersWidth()
-      startWidth.current.set(key, px)
+  // It starts on the view on show then, too, and is asked for another by message (frameView.ts).
+  const starts = useRef(new Map<string, { width: number; view: View }>())
+  const startPage = (key: string, html: string) => {
+    let from = starts.current.get(key)
+    if (from === undefined) {
+      from = { width: numbersWidth(), view: page.view }
+      starts.current.set(key, from)
     }
-    return look + widthCss(px)
+    return withLook(openOn(html, from.view), look + widthCss(from.width))
   }
   const onFrameLoad = (frame: HTMLIFrameElement) => postWidth(frame, numbersWidth())
-  // A frame gone from the page needs no width kept for it.
+  // A frame gone from the page needs nothing kept for it.
   useEffect(() => {
     const keys = new Set(texts.frames.map((f) => f.key))
-    for (const key of startWidth.current.keys()) if (!keys.has(key)) startWidth.current.delete(key)
+    for (const key of starts.current.keys()) if (!keys.has(key)) starts.current.delete(key)
   })
+  // The toolbar's Summary / Full report switch, ⌘1 and ⌘2 go to the report's frame; the frame says
+  // which view it is on as it loads, and when a link in it moves to the other.
+  const textFrame = useRef<HTMLIFrameElement | null>(null)
+  const asksSeen = useRef(page.viewAsks)
+  useEffect(() => {
+    if (asksSeen.current === page.viewAsks) return
+    asksSeen.current = page.viewAsks
+    postView(textFrame.current, page.view)
+  }, [page.viewAsks, page.view])
+  const { viewShown } = page
+  useEffect(() => {
+    const heard = (e: MessageEvent) => {
+      const view = viewSaid(e.data)
+      if (view && textFrame.current && e.source === textFrame.current.contentWindow) viewShown(view)
+    }
+    window.addEventListener('message', heard)
+    return () => window.removeEventListener('message', heard)
+  }, [viewShown])
   // The report shows both its columns: the line between them can be dragged.
   const columns = !one && showing === 'text' && !full && !alone && !chartClosing
 
@@ -195,10 +215,9 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
   })
   const views = useReportNumbers(reportId, away, page.numbersVersion)
   const titleOf = (v: ViewId) => viewTitle(v, views.numbers?.tables ?? null)
-  const size = split ? at.mode : null
   const chrome: PanelChrome = {
     switcher: <PanelSwitch view={panel.view} last={panel.last} title={titleOf} onShow={page.showView} />,
-    size: <PanelSize split={split} size={size} onSize={onSize} onClose={page.toggleChart} />
+    close: <PanelClose onClose={page.toggleChart} />
   }
 
   return (
@@ -209,7 +228,7 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
             <span>
               <b>The report didn’t open.</b> {error}
             </span>
-            <button className="plain" onClick={() => page.show(page.view)}>
+            <button className="plain" onClick={page.retry}>
               Try again
             </button>
           </div>
@@ -219,7 +238,8 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
           <div className="rframe">
             {/* A sandbox: no forms, pop-ups or top-level navigation (Technical Plan §12), and no
                 scripts but the one the engine's page allows by its hash, which takes the numbers
-                column's width from this window (report/numbersWidth.ts). The numbers frame, one
+                column's width and the view from this window (report/numbersWidth.ts,
+                report/frameView.ts). The numbers frame, one
                 column only, runs none. The text and numbers frames are the same report, with Text
                 or Numbers as its one column beside the chart; the one not on show stays loaded, at
                 the same size, so it keeps its place. While another text frame loads, the one on
@@ -232,11 +252,14 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
               return (
                 <iframe
                   key={f.key}
+                  ref={(el) => {
+                    if (asked && el) textFrame.current = el
+                  }}
                   className={`report-frame${on}${phase}`}
                   aria-hidden={showing !== 'text' || !asked}
                   title="Report"
                   sandbox="allow-scripts"
-                  srcDoc={withLook(f.html, startCss(f.key))}
+                  srcDoc={startPage(f.key, f.html)}
                   onLoad={(e) => {
                     onFrameLoad(e.currentTarget)
                     if (asked) texts.loaded(f.key)
@@ -282,9 +305,7 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
           name={named?.name ?? null}
           width={paneW}
           split={split}
-          size={size}
           onClose={page.toggleChart}
-          onSize={onSize}
           switcher={chrome.switcher}
           away={away}
           swap={openBefore.current}
@@ -319,8 +340,8 @@ function SideSwitch({ page, still }: { page: ReportPage; still: boolean }) {
   const pick = (side: 'numbers' | 'text') => () => page.setSide(side)
   return (
     <span className={quiet ? 'sidesw still' : 'sidesw'} role="group" aria-label="Beside the chart">
-      Beside the chart
-      <span className="segc">
+      <span className="bl">Beside the chart</span>
+      <span className="segt">
         <button className={page.side === 'numbers' ? 'on' : ''} aria-pressed={page.side === 'numbers'} onClick={pick('numbers')}>
           Numbers
         </button>
@@ -334,24 +355,76 @@ function SideSwitch({ page, still }: { page: ReportPage; still: boolean }) {
 
 const REFRESH_ICON = (
   <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M20 12a8 8 0 1 1-2.34-5.66" />
-    <path d="M20 4v5h-5" />
+    <path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5" />
+    <path d="M20 4v4.5h-4.5" />
+    <path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.5" />
+    <path d="M4 20v-4.5h4.5" />
   </svg>
 )
 
-// Dig deeper's icon: a magnifier over a line.
+// Dig deeper's icon: a spark.
 const DIG_ICON = (
   <svg viewBox="0 0 24 24" aria-hidden="true">
-    <circle cx="10.5" cy="10.5" r="6" />
-    <path d="M15 15l5 5" />
-    <path d="M7.5 12l2-2 1.5 1.5 2.5-3" />
+    <path d="M12 3.5l2.1 6.4 6.4 2.1-6.4 2.1L12 20.5l-2.1-6.4L3.5 12l6.4-2.1z" />
   </svg>
 )
 
+const DOWNLOAD_ICON = (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 4v10.5" />
+    <path d="M7.5 10.5L12 15l4.5-4.5" />
+    <path d="M5 20h14" />
+  </svg>
+)
+
+const VIEWS: [View, string, string][] = [
+  ['summary', 'Summary', '⌘1'],
+  ['full', 'Full report', '⌘2']
+]
+
+// The download button and its menu: the saved report as a PDF, a slide deck or an Excel workbook
+// (main/downloads.ts), the same three files as the links at the end of the report.
+function Downloads({ reportId }: { reportId: string }) {
+  const [at, setAt] = useState<MenuPlace | null>(null)
+  const get = (kind: 'pdf' | 'pptx' | 'xlsx') => () => void window.tearsheet.downloadReport(kind, reportId)
+  return (
+    <>
+      <button
+        className="plain cbtn icon"
+        aria-label="Download this report"
+        title="Download this report"
+        aria-haspopup="menu"
+        aria-expanded={at !== null}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect()
+          setAt((open) => (open ? null : { left: r.right - 200, top: r.bottom + 6 }))
+        }}
+      >
+        {DOWNLOAD_ICON}
+      </button>
+      {at && (
+        <Menu
+          label="Download"
+          at={at}
+          onClose={() => setAt(null)}
+          entries={[
+            { kind: 'heading', label: 'Download' },
+            { kind: 'item', label: 'PDF', onSelect: get('pdf') },
+            { kind: 'item', label: 'Slide deck', onSelect: get('pptx') },
+            { kind: 'item', label: 'Excel workbook', onSelect: get('xlsx') }
+          ]}
+        />
+      )}
+    </>
+  )
+}
+
 // The toolbar's right side on the report page: the Numbers / Text switch while the chart is open
-// beside the report, Dig deeper (today's picture of the stock: pages/Dig.tsx), Refresh (a new
-// report on this company, after a confirm: shell/refresh.ts) and the Chart button.
-export function ReportTools({ page, wide, onRefresh, onDig }: { page: ReportPage; wide: boolean; onRefresh?: () => void; onDig?: () => void }) {
+// beside the report, the Summary / Full report switch, the report's date with the company's other
+// reports (`date`), Dig deeper (today's picture of the stock: pages/Dig.tsx), Refresh (a new
+// report on this company, after a confirm: shell/refresh.ts), the Chart button and the downloads.
+// The words on the buttons fold away when the toolbar runs out of room (report/bar.ts FOLDS).
+export function ReportTools({ page, wide, date, onRefresh, onDig }: { page: ReportPage; wide: boolean; date?: ReactNode; onRefresh?: () => void; onDig?: () => void }) {
   // The switch settles in when the chart brings it (opening, or leaving Full). A resize that
   // brings it (the window widened past 1,100 px, or the report narrowed to one column) shows it
   // at once, as the rest of the window moves at once.
@@ -363,21 +436,34 @@ export function ReportTools({ page, wide, onRefresh, onDig }: { page: ReportPage
   return (
     <>
       {page.chartOpen && wide && page.split?.mode !== 'full' && page.oneColumn && <SideSwitch page={page} still={byResize} />}
+      {page.report && (
+        <span className="segt rviews" role="group" aria-label="What the report shows">
+          {VIEWS.map(([view, label, keys]) => (
+            <button key={view} className={page.view === view ? 'on' : ''} aria-pressed={page.view === view} title={`${label} (${keys})`} onClick={() => page.show(view)}>
+              {label}
+            </button>
+          ))}
+        </span>
+      )}
+      <span className="rdiv" aria-hidden="true" />
+      {date}
       {onDig && (
-        <button className="plain cbtn" aria-label="Dig deeper" title="Today’s picture of this stock: its sector, market, peers, analysts, insiders and news" onClick={onDig}>
+        <button className="plain cbtn" aria-label="Dig deeper" title="Dig deeper: today’s picture of this stock, its sector, market, peers, analysts, insiders and news" onClick={onDig}>
           {DIG_ICON}
-          {wide && 'Dig deeper'}
+          <span className="bl">Dig deeper</span>
         </button>
       )}
       {onRefresh && (
-        <button className="plain cbtn" aria-label="Refresh" title="Write a new report on this company. You’re asked first." onClick={onRefresh}>
+        <button className="plain cbtn" aria-label="Refresh" title="Refresh: write a new report on this company. You’re asked first." onClick={onRefresh}>
           {REFRESH_ICON}
-          {wide && 'Refresh'}
+          <span className="bl">Refresh</span>
         </button>
       )}
-      <button className={page.chartOpen ? 'plain cbtn on' : 'plain cbtn'} aria-pressed={page.chartOpen} title="Open or close the chart (⌘3)" onClick={page.toggleChart}>
-        {CHART_ICON}Chart
+      <button className="plain cbtn" aria-label="Chart" aria-pressed={page.chartOpen} title="Open or close the chart (⌘3)" onClick={page.toggleChart}>
+        {CHART_ICON}
+        <span className="bl">Chart</span>
       </button>
+      {page.report && <Downloads reportId={page.report.report_id} />}
     </>
   )
 }

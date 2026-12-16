@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { MethodItem } from '../../shared/protocol'
 import { money } from '../report/bar'
 import { ViewFrame, type ViewProps } from '../panel/ViewFrame'
+import { Tick } from '../panel/Tick'
 import { viewTitle } from '../panel/titles'
 import { canShow, methodsScale, type MethodsState } from './methods'
 import { pickKey } from './pick'
@@ -40,16 +41,10 @@ export function Methods({ chrome, numbers, ticker, item, state, setState }: View
   else if (pointed?.kind === 'price') readout = numbers.price?.readout ?? readout
 
   const toggle = (key: keyof MethodsState, label: string, swatch: string, what: string) => (
-    <button
-      className={state[key] && stored[key] ? 'tg on' : 'tg'}
-      aria-pressed={state[key] && stored[key]}
-      disabled={!stored[key]}
-      title={stored[key] ? undefined : `${what} isn’t stored for this report.`}
-      onClick={() => setState({ ...state, [key]: !state[key] })}
-    >
-      <i style={{ background: swatch }} />
+    <Tick on={state[key]} off={!stored[key]} why={`${what} isn’t stored for this report.`} onFlip={() => setState({ ...state, [key]: !state[key] })}>
+      <i className="sw" style={{ background: swatch }} />
       {label}
-    </button>
+    </Tick>
   )
   const controls = (
     <>

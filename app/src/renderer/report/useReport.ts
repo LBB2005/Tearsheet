@@ -34,8 +34,9 @@ export interface ReportPage {
   // out by the frame's own width (view.ts), so the chart opening, closing or resizing never
   // loads it again, and the reader keeps their place.
   report: ReportResult | null
-  // Names the text frame's load: a new one (another report or view, ⌘1 / ⌘2) replaces the
-  // frame. The window crossing 1,100 px doesn't: the report lays itself out by its own width.
+  // Names the text frame's load: a new one (another report, or Try again) replaces the frame.
+  // Another view doesn't (frameView.ts), nor the window crossing 1,100 px: the report lays itself
+  // out by its own width.
   textKey: string
   // The same report with Numbers as its one column, loaded the first time the switch picks it
   // (without the entrance motion), so switching never reloads either frame and each keeps its
@@ -50,7 +51,10 @@ export interface ReportPage {
   error: string | null
   // The open report's row in list_reports, for the toolbar while the report itself loads.
   listed: ReportSummary | null
+  // The view on show, and a count of the times one was asked for (the toolbar's switch, ⌘1 and
+  // ⌘2), which the page passes on to the frame.
   view: View
+  viewAsks: number
   side: Side
   // The chart is open beside the report, or on its way out (`chartClosing`).
   chartOpen: boolean
@@ -66,8 +70,12 @@ export interface ReportPage {
   numbersVersion: number
   others: ReportSummary[]
   flag: FlagRequest | null
-  // ⌘1 and ⌘2: reload the frame with that view, even if the frame's own switch moved away.
+  // The toolbar's switch, ⌘1 and ⌘2: goes to that view, in the frame already there.
   show: (view: View) => void
+  // The frame's page says it is on that view (a link in it moved there).
+  viewShown: (view: View) => void
+  // Loads the report again, after it didn't open.
+  retry: () => void
   setSide: (side: Side) => void
   toggleChart: () => void
   // A link in the frame: opens the panel on that view, or switches it there, without touching the
@@ -116,7 +124,8 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
   const [error, setError] = useState<string | null>(null)
   // Each report opens on its Summary; the view chosen applies to that report only.
   const [chosen, setChosen] = useState<{ reportId: string | null; view: View }>({ reportId: null, view: 'summary' })
-  // Counts ⌘1 / ⌘2 presses, so pressing one always reloads.
+  const [viewAsks, setViewAsks] = useState(0)
+  // Counts Try again presses, so pressing it always loads the report again.
   const [asked, setAsked] = useState(0)
   const [side, setSide] = useState<Side>('text')
   const [chart, setChart] = useState<'closed' | 'open' | 'closing'>('closed')
@@ -141,14 +150,15 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
 
   const chartOpen = chart !== 'closed'
   const view: View = chosen.reportId === reportId ? chosen.view : 'summary'
-  const opts = renderOptions({ view, side: 'text', motion: true })
+  const viewNow = useRef(view)
+  viewNow.current = view
   const report = loaded && loaded.report_id === reportId ? loaded : null
 
   // The last load asked for, and the last one shown: only the newest answer counts, and coming
   // back to the page doesn't reload a report already showing as asked.
   const latest = useRef(0)
   const shownKey = useRef('')
-  const key = JSON.stringify([reportId, opts.view, asked])
+  const key = JSON.stringify([reportId, asked])
 
   useEffect(() => {
     if (!active || !reportId) return
@@ -170,12 +180,12 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
       setError(problem)
     }
     // The report's own entrance plays the first time it is ever opened (motion.ts), not each time
-    // it loads again (another view, coming back to it).
-    window.tearsheet.getReport(reportId, { ...opts, motion: reportEntrance(reportId) }).then(
+    // it loads again.
+    window.tearsheet.getReport(reportId, renderOptions({ view: viewNow.current, side: 'text', motion: reportEntrance(reportId) })).then(
       (r) => (r.ok && r.result ? done(r.result, null) : done(null, r.error?.message || 'Tearsheet’s engine didn’t answer.')),
       (e: unknown) => done(null, e instanceof Error ? e.message : 'Tearsheet’s engine didn’t answer.')
     )
-  }, [active, reportId, key, opts.view])
+  }, [active, reportId, key])
 
   // The numbers frame, the first time the switch picks Numbers for the text frame on show. A
   // failed load leaves the text on show; picking Numbers again tries again.
@@ -187,7 +197,7 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
     if (numbersDoc?.key === key || numbersAsk.current === key) return
     numbersAsk.current = key
     const ask = key
-    window.tearsheet.getReport(reportId, renderOptions({ view, side: 'numbers', motion: false })).then(
+    window.tearsheet.getReport(reportId, renderOptions({ view: viewNow.current, side: 'numbers', motion: false })).then(
       (r) => {
         if (r.ok && r.result) {
           setNumbersReady(false)
@@ -198,7 +208,7 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
         numbersAsk.current = ''
       }
     )
-  }, [active, reportId, side, chartOpen, report, textKey, key, numbersDoc, view, wide])
+  }, [active, reportId, side, chartOpen, report, textKey, key, numbersDoc, wide])
 
   // The company's reports, for the subtitle's menu of its other reports.
   useEffect(() => {
@@ -255,13 +265,15 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
     []
   )
 
+  const viewShown = useCallback((next: View) => setChosen((now) => (now.reportId === reportId && now.view === next ? now : { reportId, view: next })), [reportId])
   const show = useCallback(
     (next: View) => {
-      setChosen({ reportId, view: next })
-      setAsked((n) => n + 1)
+      viewShown(next)
+      setViewAsks((n) => n + 1)
     },
-    [reportId]
+    [viewShown]
   )
+  const retry = useCallback(() => setAsked((n) => n + 1), [])
   // ⌘3 and the Chart button. Opening starts the Numbers / Text switch on Text every time, and
   // places the chart afresh; closing lets the split slide away before the report gets its
   // columns back.
@@ -338,6 +350,7 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
     error,
     listed: list.find((r) => r.report_id === reportId) ?? null,
     view,
+    viewAsks,
     side,
     chartOpen,
     chartClosing: chart === 'closing',
@@ -348,6 +361,8 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
     others: report ? otherReports(company, report.cik, report.report_id) : [],
     flag,
     show,
+    viewShown,
+    retry,
     setSide,
     toggleChart,
     openView,

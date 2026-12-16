@@ -275,6 +275,12 @@ async function createWindow(): Promise<void> {
   ipcMain.handle('tearsheet:saveCsv', (_event, name: unknown, text: unknown) => downloads.saveCsv(name, text))
   // Export all data (File → Export All Data…, or the log's Export): its progress comes as notes.
   ipcMain.handle('tearsheet:exportAll', () => downloads.startAll())
+  // The report toolbar's download menu: the same files as the links at the end of a report, and
+  // the same check on the format and the report's id (navigation.ts).
+  ipcMain.handle('tearsheet:downloadReport', (_event, kind: unknown, reportId: unknown) => {
+    const action = navigationAction(`tearsheet://download/${encodeURIComponent(String(kind))}/${encodeURIComponent(String(reportId))}`)
+    return action.kind === 'download' ? downloads.start(action.format, action.reportId) : null
+  })
   ipcMain.handle('tearsheet:showDownload', (_event, path: unknown) => {
     if (!downloads.isSaved(path)) return false
     shell.showItemInFolder(path)

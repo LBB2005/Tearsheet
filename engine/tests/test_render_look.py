@@ -25,10 +25,12 @@ def test_no_colour_is_typed_into_a_rule():
     assert LITERAL.findall(re.sub(r"/\*.*?\*/", "", REST, flags=re.S)) == []
 
 
-def test_the_svg_gradients_use_the_names_too():
-    defs = TEMPLATE[TEMPLATE.index("</style>") :]
-    assert re.findall(r'stop-color="#', defs) == []
-    assert "stop-color: var(--accent)" in defs
+def test_the_drawings_type_no_colour_of_their_own():
+    """The charts and the ring take their colours from the stylesheet's names."""
+    parts = [TEMPLATE[TEMPLATE.index("</style>") :]]
+    parts += [f.read_text() for f in (Path(render.__file__).parent / "templates/report").iterdir()]
+    for part in parts:
+        assert re.findall(r'(?:stop-color|fill|stroke)(?:="|:\s*)(?:#|rgba?\()', part) == []
 
 
 def test_every_name_used_is_declared():

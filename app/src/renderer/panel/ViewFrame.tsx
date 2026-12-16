@@ -1,6 +1,6 @@
 // The layout every bigger view shares, in the price chart's own classes (chart/chart.css), so a
-// view looks and behaves like the chart beside it: the switch, then the head with the name, the
-// readout line and the controls (the view's own, then the width and close buttons), then the body.
+// view looks and behaves like the chart beside it: the switch, then the head with the name and the
+// close button, the view's own controls, the line that reads things out, and the body.
 
 import type { ReactElement, ReactNode } from 'react'
 
@@ -12,7 +12,7 @@ import './panel.css'
 // The panel's shared parts, built once by pages/Report.tsx (PanelHead.tsx).
 export interface PanelChrome {
   switcher: ReactNode
-  size: ReactNode
+  close: ReactNode
 }
 
 // What a view's pane is given. Its state lives in the report's ViewMemory, so it comes back as it
@@ -49,16 +49,14 @@ export function ViewFrame({
     <div className="cpin">
       {chrome.switcher}
       <div className="cph">
-        <div className="cpt">
-          <b>{title}</b>
-          {subtitle && <span title={subtitle}>{subtitle}</span>}
+        <div className="cpbig">
+          <b className="cpt">{title}</b>
+          {subtitle && <small title={subtitle}>{subtitle}</small>}
         </div>
-        <div className="vread">{readout}</div>
-        <div className="cpctl">
-          {controls}
-          {chrome.size}
-        </div>
+        {chrome.close}
       </div>
+      {controls && <div className="cpctl">{controls}</div>}
+      <p className="vread">{readout || <small>Point at anything here to read it out.</small>}</p>
       <div className="vbody">{children}</div>
     </div>
   )

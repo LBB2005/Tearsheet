@@ -4,12 +4,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import type { CompanyRow, ReportBar } from '../../shared/protocol'
-import { dayMove, DROPS, fitLevel, gap, LEVELS, listBar, ordinal, peersNote, rangeMarks, ratingNote, shows } from './bar'
-import { BarLine } from './ReportBar'
+import type { CompanyRow, ReportBar as BarNumbers } from '../../shared/protocol'
+import { dayMove, FOLDS, foldToFit, gap, listBar, ordinal, peersNote, rangeMarks, ratingNote } from './bar'
+import { ReportBar } from './ReportBar'
 
 // Nvidia's report of Nov 5, with the close of Nov 6 (the stored numbers).
-const NVDA: ReportBar = {
+const NVDA: BarNumbers = {
   close: 186.64,
   close_date: '2026-11-06',
   previous_close: 183.23,
@@ -21,7 +21,8 @@ const NVDA: ReportBar = {
   peers: 40
 }
 
-const line = (bar: ReportBar, level: number) => renderToStaticMarkup(createElement(BarLine, { ticker: 'NVDA', name: 'NVIDIA CORP', bar, level, heading: true }))
+const drawn = (bar: BarNumbers) => renderToStaticMarkup(createElement(ReportBar, { ticker: 'NVDA', name: 'NVIDIA CORP', bar }))
+const css = readFileSync(new URL('./report.css', import.meta.url), 'utf8')
 
 describe('dayMove', () => {
   it('gives the move from the close before in dollars and %', () => {
@@ -84,38 +85,42 @@ describe('the notes on pointing at a part', () => {
 })
 
 describe('fitting the bar to the toolbar', () => {
-  it('drops parts in order, the rating and the day’s move last', () => {
-    expect(DROPS).toEqual(['date', 'peers', 'range', 'dollars', 'capped', 'base', 'rating', 'move'])
-    expect(LEVELS).toBe(9)
-    expect(shows(0, 'date')).toBe(true)
-    expect(shows(1, 'date')).toBe(false)
-    expect(shows(1, 'peers')).toBe(true)
-    expect(shows(6, 'base')).toBe(false)
-    expect(shows(6, 'rating')).toBe(true)
-    expect(shows(8, 'move')).toBe(false)
+  it('folds the range first, then the buttons’ words, and the day’s move and the rating last', () => {
+    expect(FOLDS).toEqual(['range', 'labels', 'peers', 'base', 'space', 'move', 'rating'])
   })
 
-  it('picks the fullest level that fits, and the last one when none does', () => {
-    const widths = [900, 820, 700, 600, 540, 500, 420]
-    expect(fitLevel(widths, 1000)).toBe(0)
-    expect(fitLevel(widths, 820)).toBe(1)
-    expect(fitLevel(widths, 819.5)).toBe(2)
-    expect(fitLevel(widths, 300)).toBe(6)
-    expect(fitLevel([], 300)).toBe(0)
+  it('takes the fewest steps that fit, and every one when none does', () => {
+    // How wide the toolbar is with each number of steps taken.
+    const widths = [900, 820, 700, 600, 540, 500, 420, 380]
+    const steps = (room: number) => {
+      const tried: number[] = []
+      const k = foldToFit(
+        (n) => tried.push(n),
+        () => widths[tried[tried.length - 1]] <= room
+      )
+      // The last one tried is the one left on the page.
+      expect(tried[tried.length - 1]).toBe(k)
+      return k
+    }
+    expect(steps(1000)).toBe(0)
+    expect(steps(820)).toBe(1)
+    expect(steps(819)).toBe(2)
+    expect(steps(400)).toBe(7)
+    expect(steps(200)).toBe(FOLDS.length)
   })
 
-  it('rounds a fractional width up, so a part never pokes out by a pixel', () => {
-    expect(fitLevel([820.2, 700], 820)).toBe(1)
+  it('has a rule for every step, and none that hides the ticker or the price', () => {
+    for (const fold of FOLDS) expect(css, fold).toContain(`[data-fold~="${fold}"]`)
+    for (const rule of css.match(/[^}]*data-fold[^}]*\}/g) ?? []) expect(rule).not.toMatch(/rbar-(tk|px)[^}]*display: none/)
   })
 })
 
 describe('the bar', () => {
-  it('shows everything when there is room', () => {
-    const html = line(NVDA, 0)
+  it('shows the price and the day’s move, then the report’s call', () => {
+    const html = drawn(NVDA)
     expect(html).toContain('<h1 class="rbar-tk" title="NVIDIA CORP" aria-label="NVDA, NVIDIA CORP">NVDA</h1>')
     expect(html).toContain('$186.64')
     expect(html).toContain('+$3.41 (+1.9%)')
-    expect(html).toContain('Nov 6 close')
     expect(html).toContain('<b>Hold</b><small>capped</small>')
     expect(html).toContain('$233.70')
     expect(html).toContain('+25.2%')
@@ -124,43 +129,22 @@ describe('the bar', () => {
     expect(html).toContain('<b>74th</b>')
   })
 
-  it('keeps the ticker, the price, the move in % and the rating while it can', () => {
-    const html = line(NVDA, 6)
-    expect(html).toContain('NVDA')
-    expect(html).toContain('$186.64')
-    expect(html).toContain('>+1.9%<')
-    expect(html).toContain('<b>Hold</b>')
-    for (const gone of ['+$3.41', 'Nov 6 close', 'capped', '$233.70', '$420', '74th']) expect(html).not.toContain(gone)
-  })
-
-  it('keeps the ticker and the price when there is next to no room, with no empty box', () => {
-    const html = line(NVDA, LEVELS - 1)
-    expect(html).toContain('NVDA')
-    expect(html).toContain('$186.64')
-    expect(html).not.toContain('rbar-mv')
-    expect(html).not.toContain('rbar-box')
-  })
-
   it('says what each part means when you point at it', () => {
-    const html = line(NVDA, 0)
+    const html = drawn(NVDA)
     expect(html).toContain('title="Close on Nov 6"')
     expect(html).toContain('title="Change from the close before, $183.23"')
     expect(html).toContain('title="Capped at Hold by a red flag: risk-factor change"')
     expect(html).toContain('title="12-month range: bear $130.16, base $233.70, bull $419.62. The dot is the last close."')
   })
 
-  it('leaves out what it does not know', () => {
-    const html = line({ ...NVDA, previous_close: null, range: null, percentile: null }, 0)
+  it('leaves out what it does not know, with no empty box', () => {
+    const html = drawn({ ...NVDA, previous_close: null, range: null, percentile: null })
     expect(html).not.toContain('rbar-mv')
     expect(html).not.toContain('rbar-base')
     expect(html).not.toContain('rbar-rng')
     expect(html).not.toContain('rbar-peers')
     expect(html).toContain('<b>Hold</b>')
-  })
-
-  it('has no heading in the ruler’s hidden copies', () => {
-    const html = renderToStaticMarkup(createElement(BarLine, { ticker: 'NVDA', name: 'NVIDIA CORP', bar: NVDA, level: 0 }))
-    expect(html).not.toContain('<h1')
+    expect(drawn({ ...NVDA, rating: null, range: null, percentile: null })).not.toContain('rbar-box')
   })
 })
 
@@ -169,7 +153,7 @@ describe('listBar', () => {
 
   it('starts from the sidebar’s last close and the list’s rating while the report loads', () => {
     expect(listBar(row, 'Hold')).toEqual({ ...NVDA, previous_close: null, capped: false, red_flags: [], range: null, percentile: null, peers: null })
-    expect(line(listBar(row, 'Hold'), 0)).toContain('$186.64')
+    expect(drawn(listBar(row, 'Hold'))).toContain('$186.64')
   })
 
   it('ignores a rating it does not know, and works with no row at all', () => {
@@ -179,16 +163,10 @@ describe('listBar', () => {
 })
 
 // The toolbar drags the window, and Chromium only lets a part take the pointer (and so show what
-// it means) when it is no-drag. The ruler's hidden copies must not punch no-drag holes.
+// it means) when it is no-drag.
 describe('the bar and the window drag', () => {
-  const css = readFileSync(new URL('./report.css', import.meta.url), 'utf8')
-
-  it('lets the parts on show take the pointer', () => {
-    expect(css).toMatch(/\.top \.rbar > \.rbar-line > \*, \.top \.rbar > \.rbar-line \.rbar-box > span \{ -webkit-app-region: no-drag; \}/)
+  it('lets its parts take the pointer', () => {
+    expect(css).toMatch(/\.top \.rbar > \*, \.top \.rbar-box > span \{ -webkit-app-region: no-drag; \}/)
     expect(css).toMatch(/\.top \.rdate \{[^}]*-webkit-app-region: no-drag/)
-  })
-
-  it('gives the ruler no drag rule of its own', () => {
-    for (const rule of css.match(/[^}]*-webkit-app-region[^}]*\}/g) ?? []) expect(rule).not.toContain('rbar-ruler')
   })
 })

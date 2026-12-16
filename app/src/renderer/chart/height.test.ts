@@ -4,7 +4,7 @@ import { PRICE_MIN, SHARE_DEFAULT, shareFor, VOL_MIN, volumeHeight } from './hei
 
 describe('volumeHeight', () => {
   it('gives the volume its share of the plot', () => {
-    expect(SHARE_DEFAULT).toBe(0.1)
+    expect(SHARE_DEFAULT).toBe(0.17)
     expect(volumeHeight(0.1, 500, true)).toBe(50)
   })
 

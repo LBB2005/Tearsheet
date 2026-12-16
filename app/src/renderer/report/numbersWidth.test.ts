@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 
 import { describe, expect, test } from 'vitest'
 
+import { viewMessage } from './frameView'
 import {
   dragWidth,
   keepable,
@@ -50,7 +51,7 @@ const pyNumber = (name: string) => Number(new RegExp(`^${name} = (\\d+)$`, 'm').
 // render.FRAME_SCRIPT, its string pieces joined as Python joins them.
 function frameScript(): string {
   const block = /^FRAME_SCRIPT = \(\n([\s\S]*?)\n\)$/m.exec(RENDER)?.[1] ?? ''
-  return [...block.matchAll(/^\s*'([^']*)'$/gm)].map((m) => m[1]).join('')
+  return [...block.matchAll(/^\s*(?:'([^']*)'|"([^"]*)")$/gm)].map((m) => m[1] ?? m[2]).join('')
 }
 
 describe('the numbers column’s width, kept', () => {
@@ -102,9 +103,9 @@ describe('the width shown in a report of a given width', () => {
   })
 
   test('a drag moves it by how far the pointer went, inside the limits', () => {
-    expect(dragWidth(548, 600, 700, 1400)).toBe(648)
-    expect(dragWidth(548, 600, 2000, 1400)).toBe(1400 - TEXT_MIN)
-    expect(dragWidth(548, 600, 0, 1400)).toBe(NUMBERS_MIN)
+    expect(dragWidth(420, 600, 700, 1400)).toBe(520)
+    expect(dragWidth(420, 600, 2000, 1400)).toBe(1400 - TEXT_MIN)
+    expect(dragWidth(420, 600, 0, 1400)).toBe(NUMBERS_MIN)
   })
 
   test('the keys step it, go to either end, or back to the usual width', () => {
@@ -132,14 +133,17 @@ describe('the app and the engine agree', () => {
     expect(pyNumber('NUMBERS_TEXT_MIN')).toBe(TEXT_MIN)
     // The line over the frame works out the column's edge as the page does.
     const css = read('./report.css')
-    expect(css).toContain(`left: calc(clamp(${NUMBERS_MIN}px, var(--nums-w, ${NUMBERS_DEFAULT}px), 100% - ${TEXT_MIN}px) - 4px)`)
+    expect(css).toContain(`left: calc(clamp(${NUMBERS_MIN}px, var(--nums-w, ${NUMBERS_DEFAULT}px), 100% - ${TEXT_MIN}px) - 5.5px)`)
   })
 
   test('on the one script a report page runs, which the window’s policy names by its hash', () => {
     const script = frameScript()
-    expect(script).toContain('e.source===parent')
+    expect(script).toContain('if(e.source!==parent||!e.data)return;')
     expect(script).toContain(`e.data.${Object.keys(widthMessage(1))[0]}`)
     expect(script).toContain('"--nums-w"')
+    // The view asked for and the view it says it is on, as frameView.ts has them.
+    expect(script).toContain(`e.data.${Object.keys(viewMessage('full'))[0]}`)
+    expect(script).toContain('parent.postMessage({tearsheetReportView:')
     const hash = `sha256-${createHash('sha256').update(script, 'utf8').digest('base64')}`
     const policy = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(read('../index.html'))?.[1] ?? ''
     const scripts = /script-src ([^;]+)/.exec(policy)?.[1].split(' ')

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react'
 
 import type { FactorItem } from '../../shared/protocol'
 import { ViewFrame, type ViewProps } from '../panel/ViewFrame'
+import { Tick } from '../panel/Tick'
 import { viewTitle } from '../panel/titles'
 import { sortFactors, type FactorSort, type FactorsState } from './factors'
 import { pickIndex } from './pick'
@@ -44,10 +45,9 @@ export function Factors({ chrome, numbers, ticker, item, state, setState }: View
           </button>
         ))}
       </div>
-      <button className={state.median ? 'tg on' : 'tg'} aria-pressed={state.median} onClick={() => setState({ ...state, median: !state.median })}>
-        <i style={{ background: 'var(--muted)' }} />
+      <Tick on={state.median} onFlip={() => setState({ ...state, median: !state.median })}>
         Peer median
-      </button>
+      </Tick>
     </>
   )
 

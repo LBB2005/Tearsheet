@@ -77,8 +77,7 @@ def test_without_analystdb_the_report_is_exactly_as_before():
 def test_the_panel_shows_the_firms_sides_and_targets():
     panel = panel_html(page(ok_panel()))
     text = words(panel)
-    assert text.startswith("Analyst ratings analystdb, as of 6 Nov 2026")
-    assert "<b>38</b>" in panel
+    assert text.startswith("Analyst ratings 38 firms, analystdb, as of 6 Nov 2026")
     for part in ("32 Buy", "6 Hold", "0 Sell", "Average target $587.92", "Median $625.00"):
         assert part in text, part
     assert "High $800.00" in text and "Low $265.00" in text
@@ -87,10 +86,19 @@ def test_the_panel_shows_the_firms_sides_and_targets():
     )
 
 
-def test_the_panel_sits_last_in_the_numbers_column():
+def test_the_panel_sits_after_the_past_year_and_before_the_red_flags():
     html = page(ok_panel())
-    assert html.index("Peer ratings and checks") < html.index('id="analysts"')
-    assert html.index('id="analysts"') < html.index("</aside>")
+    places = [
+        html.index(part)
+        for part in (
+            "Total return, past 12 months",
+            'id="analysts"',
+            "<span>Red flags</span>",
+            "<span>Peer ratings</span>",
+            "</aside>",
+        )
+    ]
+    assert places == sorted(places)
 
 
 def test_every_part_of_the_panel_opens_the_analyst_view():
@@ -102,13 +110,14 @@ def test_every_part_of_the_panel_opens_the_analyst_view():
         "tearsheet://open/analysts/sell",
         "tearsheet://open/analysts/firms",
     }
-    # The peer ratings ring above it still opens its own view.
+    # The peer ratings bar below it still opens its own view.
     assert "tearsheet://open/rings/buy" in hrefs(html)
 
 
-def test_a_side_no_firm_takes_has_no_slice_but_keeps_its_line():
+def test_a_side_no_firm_takes_has_no_segment_but_keeps_its_words():
     panel = panel_html(page(ok_panel()))
-    assert 'class="dn-seg dn-sell"' not in panel and 'class="dn-seg dn-buy"' in panel
+    assert 'class="s-sell"' not in panel and 'class="s-buy"' in panel
+    assert 'class="s-none"' in panel
     assert "0 Sell" in words(panel)
 
 
@@ -173,7 +182,7 @@ def test_when_analystdb_has_none_for_the_company_the_panel_is_one_quiet_line():
     panel = panel_html(page(analysts))
     assert words(panel) == analysts["note"]
     assert "tearsheet://open/analysts" not in panel
-    assert 'class="aquiet"' in panel
+    assert panel.count("<p") == 1 and 'class="split"' not in panel
 
 
 def test_the_not_available_line_is_hidden_only_while_the_panel_shows():

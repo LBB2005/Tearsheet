@@ -117,6 +117,8 @@ contextBridge.exposeInMainWorld('tearsheet', {
   saveCsv: (name: string, text: string) => ipcRenderer.invoke('tearsheet:saveCsv', name, text),
   // Export all data: one Excel file of every company, saved to ~/Downloads (main/downloads.ts).
   exportAll: () => ipcRenderer.invoke('tearsheet:exportAll'),
+  // The report toolbar's download menu: one saved report as a file (main/downloads.ts).
+  downloadReport: (kind: 'pdf' | 'pptx' | 'xlsx', reportId: string) => ipcRenderer.invoke('tearsheet:downloadReport', kind, reportId),
   flagClaim: (claimId: string, note: string) => call('flagClaim', { claim_id: claimId, note }),
   rereadFiling: (accession: string) => call('rereadFiling', { accession }),
   getTools: (force = false) => ipcRenderer.invoke('tearsheet:getTools', force),
