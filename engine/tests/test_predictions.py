@@ -177,6 +177,9 @@ def test_summary_extras_name_the_company_report_and_price(database):
         "report_id": "rep-1",
         "price": 11.0,
         "price_date": "2026-10-30",
+        # Made at 4pm New York on the 27th, before that day's close was in: priced at the 26th's.
+        "report_price": 10.0,
+        "report_price_date": "2026-10-26",
     }
     assert _counts(conn) == before
 
@@ -188,7 +191,43 @@ def test_todays_price_is_put_back_into_the_predictions_shares(database):
     _log_page_db(conn, split=True)
     row = conn.execute("SELECT * FROM predictions").fetchone()
     # A 2-for-1 split after the prediction: 11 in today's shares is 22 in the prediction's.
-    assert summary_extras(conn, row)["price"] == 22.0
+    extras = summary_extras(conn, row)
+    assert extras["price"] == 22.0
+    # The close it was priced at is from before the split, so it is already in those shares.
+    assert extras["report_price"] == 10.0
+
+
+@pytest.mark.parametrize("split_on", [None, "2026-10-27", "2026-10-29"])
+def test_the_move_since_the_report_is_the_sidebars(database, split_on):
+    """The log's price over its report price, less one, is companies.since_report, also with a
+    split between that close and the run, or after the run."""
+    from tearsheet.companies import since_report
+    from tearsheet.data.prices import PriceStore
+    from tearsheet.predictions import summary_extras
+    from tests.test_charts import _actions
+
+    conn = database.conn
+    _log_page_db(conn)
+    if split_on:
+        _actions(conn, 1, [(split_on, "split", 2.0)])
+    row = conn.execute("SELECT * FROM predictions").fetchone()
+    extras = summary_extras(conn, row)
+    store = PriceStore(conn)
+    sidebar = since_report(store, 1, row["run_at"], store.latest_close(1))
+    assert round(extras["price"] / extras["report_price"] - 1, 4) == sidebar
+    if split_on == "2026-10-27":
+        # Split on the day it was made: 10 before it is 5 in the prediction's shares.
+        assert extras["report_price"] == 5.0
+
+
+def test_a_prediction_on_another_share_class_has_no_report_price(database):
+    from tearsheet.predictions import summary_extras
+
+    conn = database.conn
+    _log_page_db(conn)
+    row = dict(conn.execute("SELECT * FROM predictions").fetchone()) | {"share_class": "B"}
+    extras = summary_extras(conn, row)
+    assert extras["report_price"] is None and extras["report_price_date"] is None
 
 
 def test_summary_extras_without_company_report_or_prices(database):
@@ -202,6 +241,7 @@ def test_summary_extras_without_company_report_or_prices(database):
     extras = summary_extras(conn, row)
     assert extras["name"] is None and extras["report_id"] is None
     assert extras["price"] is None and extras["price_date"] is None
+    assert extras["report_price"] is None and extras["report_price_date"] is None
 
 
 def test_compare_prices_gives_each_line_on_spys_days(database):
@@ -238,6 +278,7 @@ def test_the_log_methods_answer_on_the_protocol(tmp_path):
     [row] = listed["result"]
     PredictionSummary.model_validate(row)
     assert row["sector"] == "Energy" and row["price"] == 11.0 and row["report_id"] == "rep-1"
+    assert row["report_price"] == 10.0 and row["report_price_date"] == "2026-10-26"
     PredictionPrices.model_validate(prices["result"])
     assert bad["error"]["code"] == -32602
     h.server.close()

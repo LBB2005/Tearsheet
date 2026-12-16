@@ -865,6 +865,10 @@ class PredictionSummary(Strict):
     report_id: str | None = None
     price: float | None = None
     price_date: str | None = None
+    # The close the report was priced at (companies.report_close), also in the prediction's
+    # shares, and its day: the log's move since the report is `price` over this, less one.
+    report_price: float | None = None
+    report_price_date: str | None = None
 
 
 class PriceLine(Strict):
