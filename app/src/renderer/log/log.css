@@ -1,151 +1,275 @@
-/* The prediction log (pages/Log.tsx), version B of the redesign
-   (docs/superpowers/specs/2026-11-08-prediction-log-page-design.md): a filter column, good-pick
-   cards, the table with its bear-to-bull bars, and the compare chart. The shared panels, pills,
-   fields, sliders and labels are in styles.css; every colour, size, corner and time is one of its
-   names, so each look and light mode work. Everything is scoped under .logv. */
+/* The prediction log (pages/Log.tsx) in the Floating design: flat on the main sheet, so hairlines
+   part its sections and rows and nothing sits in a box. The switches, the flat lists, the accent
+   rule and the ratings as words are in styles.css (.segc, .hair, .pickrow, .rate); every colour,
+   size, corner and time is one of its names, so each look and light mode work. Everything is scoped
+   under .logv, which the Watchlist also puts round the chart (log/CompareChart.tsx). */
 
-.logv { max-width: 1240px; }
-.logv .split { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
-.logv .side { flex: 1 1 220px; max-width: 270px; display: grid; gap: 2px; }
-.logv .main { flex: 999 1 560px; min-width: 0; display: grid; gap: 14px; }
+.logv { max-width: none; }
 .logv .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.logv .up, .logv .gr.hit { color: var(--up); }
+.logv .down, .logv .gr.miss { color: var(--down); }
+.logv .flat { color: var(--muted); }
+.logv .move { font-weight: calc(650 + var(--wt)); }
+.logv .r { text-align: right; }
 
 /* the states before the log is in */
 .logv .loading.fine { gap: 10px; }
 .logv .lfail { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 
-/* the filter column */
-.logv .fs { border: 0; margin: 0; padding: 10px 2px 8px; min-width: 0; border-top: 1px solid var(--line); }
-.logv .fs:first-child { border-top: 0; padding-top: 2px; }
-.logv .fs legend { padding: 0; margin-bottom: 6px; color: var(--muted); }
-.logv .ck { display: flex; align-items: center; gap: 9px; padding: 3px 0; font-size: var(--fs-md); cursor: pointer; }
-.logv .ck span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.logv .ck em { margin-left: auto; font-style: normal; color: var(--faint2); font-size: var(--fs-sm); }
-.logv .ck.inline { padding: 0; font-size: var(--fs-sm); color: var(--muted); font-weight: calc(400 + var(--wt)); }
-.logv input[type=checkbox], .logv input[type=radio] { width: 15px; height: 15px; margin: 0; flex: none; }
-.logv input[type=range] { width: 100%; margin: 2px 0 0; }
-.logv .chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-.logv .chip { all: unset; cursor: pointer; font-size: var(--fs-sm); line-height: 1.5; padding: 3px 10px; border-radius: var(--r-pill); border: 1px solid var(--line); color: var(--text2); white-space: nowrap; transition: background var(--dur-1); }
-.logv .chip:hover { background: rgb(var(--ink) / .07); }
-.logv .chip.on { color: var(--accent-text); border-color: var(--chipline); background: rgb(var(--accent-rgb) / .12); }
-.logv .chip:focus-visible, .logv .link:focus-visible, .logv .pcard:focus-visible, .logv .open:focus-visible, .logv .x:focus-visible { outline: var(--focus); outline-offset: 2px; }
-.logv .rl { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 8px; margin: 8px 0 0; font-size: var(--fs-sm); color: var(--muted); }
-.logv .rl.buy { display: flex; }
-.logv .lead { margin: 0 0 6px; font-size: var(--fs-sm); color: var(--muted); }
-.logv .chips .chip { min-width: 14px; text-align: center; }
-.logv .rl b { color: var(--text); font-weight: calc(600 + var(--wt)); }
-.logv .rl input { grid-column: 1 / -1; }
-.logv .rl i, .logv .sq i { display: inline-block; width: 9px; height: 9px; border-radius: var(--r-xs); background: rgb(var(--ink) / .13); margin-right: 5px; vertical-align: 0; }
-.logv .rl i.on, .logv .sq i.on { background: var(--accent); }
-.logv .sq i { margin-right: 3px; }
-.logv .link { all: unset; cursor: pointer; color: var(--accent-fg); font-size: var(--fs-sm); }
+/* what the log can and can't say */
+.logv .lbanner { display: flex; gap: 14px; padding: 4px 0 4px 12px; border-left: 2px solid var(--accent); line-height: 20px; }
+.logv .lbanner svg { flex: none; width: 14px; height: 14px; margin-top: 3px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.logv .lbanner b { font-weight: calc(600 + var(--wt)); }
+
+/* The filter column beside the rest, with a hairline between them the whole way down. */
+.logv .split { display: grid; grid-template-columns: 260px minmax(0, 1fr); }
+.logv .lside { min-width: 0; padding-right: 24px; border-right: 1px solid var(--line); }
+.logv .main { min-width: 0; padding-left: 28px; container: lmain / inline-size; }
+
+/* sections and their heads */
+.logv .lsec { min-width: 0; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+.logv .main > * + * { margin-top: 26px; }
+.logv .main > :last-child, .logv > .lsec { border-bottom: 0; padding-bottom: 0; }
+.logv .lh { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 6px 20px; margin-bottom: 10px; }
+.logv h3, .logv h4 { margin: 0; font-family: var(--ui); font-size: var(--fs-md); line-height: 20px; font-weight: calc(600 + var(--wt)); }
+.logv h4 { font-size: var(--fs-sm); }
+.logv h3 .sp { margin-left: 8px; vertical-align: -2px; }
+.logv .lsub { font-size: var(--fs-sm); line-height: 18px; color: var(--muted); }
+.logv .lsub b { color: var(--text); font-weight: calc(600 + var(--wt)); }
+.logv .foot { padding: 10px 10px 0; }
+.logv .gline { margin: 0 0 8px; font-size: var(--fs-sm); color: var(--muted); }
+.logv .link { all: unset; cursor: pointer; color: var(--accent-fg); display: inline-flex; align-items: center; gap: 6px; border-radius: var(--r-xs); }
 .logv .link:hover { text-decoration: underline; }
 .logv .link:disabled { color: var(--faint2); cursor: default; text-decoration: none; }
-.logv .side > .link { margin-top: 8px; justify-self: start; }
+.logv .link:focus-visible, .logv .tk:focus-visible, .logv .pickr:focus-visible, .logv .mx button:focus-visible, .logv .x:focus-visible { outline: var(--focus); outline-offset: 2px; }
+.logv input[type=checkbox] { display: block; width: 15px; height: 15px; margin: 0; flex: none; }
 
-/* headers */
-.logv .p h4 .acts { display: inline-flex; gap: 8px; flex-wrap: wrap; }
-.logv .p h4 .btn2 { padding: 4px 11px; font-size: var(--fs-sm); }
-.logv .p h4 em.rule { font-style: normal; color: var(--faint2); margin-left: 6px; }
-.logv .p h4 .sp { margin-left: 8px; vertical-align: -2px; }
-.logv .sortby { margin-left: 12px; display: inline-flex; align-items: center; gap: 6px; }
-.logv .sortby .small .pop { min-width: 0; min-height: 24px; padding-top: 2px; padding-bottom: 2px; font-size: var(--fs-sm); }
-.logv .gline { margin: -2px 0 6px; font-size: var(--fs-sm); color: var(--muted); }
-.logv .fine b, .logv .ngy b { color: var(--text); }
-.logv .ngy { margin: 0 0 6px; font-size: var(--fs-sm); color: var(--muted); }
+/* A ticker. With a report it is a button that opens it. */
+.logv .tk { font-weight: calc(700 + var(--wt)); letter-spacing: .02em; color: var(--text); }
+.logv button.tk { all: unset; font-weight: calc(700 + var(--wt)); letter-spacing: .02em; cursor: pointer; border-radius: var(--r-xs); }
+.logv button.tk:hover { text-decoration: underline; }
 
-/* good-pick cards */
-.logv .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-.logv .pcard { all: unset; box-sizing: border-box; cursor: pointer; display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--panel); min-width: 0; transition: background var(--dur-1), border-color var(--dur-1); }
-.logv .pcard:hover { background: rgb(var(--ink) / .07); }
-.logv .pcard.good { border-color: rgb(var(--accent-rgb) / .28); }
-.logv .pcard.on { border-color: var(--accent); background: rgb(var(--accent-rgb) / .08); }
-.logv .pcard:disabled { cursor: default; opacity: .6; }
-.logv .pcard .pchead, .logv .pcard .foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--muted); }
-.logv .pcard .pchead .tk { color: var(--text); font-size: var(--fs-md); font-weight: calc(600 + var(--wt)); letter-spacing: .3px; }
-.logv .pcard .big { font-size: var(--fs-xl); line-height: 1.2; font-weight: calc(600 + var(--wt)); }
-.logv .link.more { margin-top: 10px; }
-.logv .up { color: var(--up); }
-.logv .down { color: var(--down); }
+/* ---------- the left column ---------- */
+.logv .lbox { margin: 0; padding: 0 0 18px; border: 0; min-width: 0; }
+.logv .lbox + .lbox { padding-top: 18px; border-top: 1px solid var(--line); }
+.logv .lbox:last-child { padding-bottom: 0; }
+.logv .lside fieldset { margin: 0; border: 0; min-width: 0; }
+.logv .opts > fieldset { padding: 0 0 14px; break-inside: avoid; }
+.logv .lside legend { padding: 0; margin-bottom: 4px; }
+.logv .segc.full { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 12px; }
+.logv .lside .eyebrow { margin-top: 10px; color: var(--muted); }
+.logv .lside legend.eyebrow, .logv .rule > .eyebrow { margin-top: 0; }
+.logv .lside .lh { margin: 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.logv .gapt { padding-top: 8px; }
+.logv .rk, .logv .ot { all: unset; box-sizing: border-box; width: 100%; display: grid; align-items: center; cursor: pointer; transition: box-shadow var(--dur-1); }
+.logv .rk { grid-template-columns: 52px 1fr auto; gap: 8px; padding: 6px 8px; }
+.logv .ot { grid-template-columns: 1fr 54px 44px; gap: 2px 12px; padding: 7px 8px; }
+.logv .rk:disabled, .logv .ot:disabled { cursor: default; }
+.logv .rk:hover, .logv .ot:hover { box-shadow: inset 2px 0 0 rgb(var(--accent-rgb) / .35); }
+.logv .rk:focus-visible, .logv .ot:focus-visible { outline: var(--focus); outline-offset: -2px; }
+.logv .rk b:first-child, .logv .ot b { font-weight: calc(700 + var(--wt)); letter-spacing: .02em; }
+.logv .rk > .mono:not(.move) { font-size: var(--fs-sm); color: var(--muted); }
+.logv .ot > .mono { text-align: right; font-size: var(--fs-sm); }
+.logv .ot .of { grid-column: 1 / -1; color: var(--muted); }
+.logv .rkf { display: flex; justify-content: space-between; align-items: center; padding: 10px 8px 0; border-top: 1px solid var(--line); }
+.logv .due { display: grid; gap: 4px; padding: 10px 0 12px; border-bottom: 1px solid var(--line); }
+.logv .due > b { font-size: var(--fs-lg); line-height: 20px; font-weight: calc(650 + var(--wt)); }
+/* How far along: the wait for the first grade, and a price on its way to the base case. */
+.logv .meter { display: block; height: 4px; background: var(--track); }
+.logv .meter i { display: block; height: 100%; background: var(--accent); }
+.logv .meter.up i { background: var(--up); }
+.logv .meter.down i { background: var(--down); }
+.logv .meter.flat i { background: var(--edge); }
 
-/* The table: a grid, not an auto-sized table. Header and rows share one column template, so no row
-   waits on the others to size itself, and a row out of view skips layout and paint
-   (content-visibility), which keeps a window resize cheap with hundreds of rows. Rows are two short
-   lines at most. The header stays at the top of the page while it scrolls (nothing between it and
-   the page scrolls). Narrower, the Peer column goes first, then the Checks squares. */
-.logv .tablep { container-type: inline-size; }
-.logv .ltable { --cols: 22px 54px minmax(96px, 1fr) 52px 70px 38px 132px 52px 100px 24px; font-size: var(--fs-sm); }
-.logv .lrow { display: grid; grid-template-columns: var(--cols); column-gap: 6px; align-items: center; padding: 7px 4px; border-bottom: 1px solid var(--line); }
-.logv [role="rowgroup"]:last-child > .lrow { content-visibility: auto; contain-intrinsic-size: auto 46px; }
-.logv [role="rowgroup"]:last-child > .lrow:last-child { border-bottom: 0; }
-.logv [role="rowgroup"]:last-child > .lrow:hover { background: rgb(var(--ink) / .025); }
-.logv .lrow.on { background: rgb(var(--accent-rgb) / .05); }
+/* the consensus */
+.logv .rule > .segc { margin: 2px 0 4px; }
+.logv .chk { display: grid; grid-template-columns: 12px 1fr; align-items: center; gap: 0 8px; padding-top: 8px; font-size: var(--fs-sm); line-height: 18px; }
+.logv .chk svg { width: 12px; height: 12px; fill: none; stroke: var(--up); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.logv .chk b { font-weight: calc(650 + var(--wt)); }
+.logv .chk input { grid-column: 1 / -1; width: 100%; }
+
+/* Each filter is a tick box or a radio button drawn as a flat row: the row is its label, so the box
+   itself stays for the keyboard and a screen reader, out of sight. */
+.logv .opt { position: relative; display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: var(--fs-sm); line-height: 19px; cursor: pointer; }
+.logv .opt input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
+.logv .opt span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.logv .opt em { margin-left: auto; font-style: normal; color: var(--muted); }
+.logv .opt.on, .logv .opt.on em { color: var(--accent-fg); font-weight: calc(600 + var(--wt)); }
+.logv .opt:has(input:focus-visible) { outline: var(--focus); outline-offset: -2px; }
+.logv .opts > .link { padding-left: 8px; font-size: var(--fs-sm); }
+
+/* ---------- the scoreboard and the matrix ---------- */
+.logv .ftab { width: 100%; border-collapse: collapse; }
+.logv .ftab th { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; font: var(--fs-sm)/18px var(--ui); font-weight: calc(600 + var(--wt)); color: var(--muted); white-space: nowrap; }
+.logv .ftab th.r { text-align: right; }
+.logv .ftab th.c { text-align: center; }
+.logv .ftab td { padding: 8px 10px; border-bottom: 1px solid var(--line); line-height: 20px; white-space: nowrap; }
+.logv .score tbody tr { cursor: pointer; }
+.logv .score td:first-child { transition: box-shadow var(--dur-1); }
+.logv .score tr:hover td:first-child { box-shadow: inset 2px 0 0 rgb(var(--accent-rgb) / .35); }
+.logv .score tr.on td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+.logv .score tr.on .pickr b { color: var(--accent-fg); }
+.logv .score .tot > td { font-weight: calc(600 + var(--wt)); }
+.logv .pickr { all: unset; cursor: pointer; border-radius: var(--r-xs); }
+.logv .score .end .tk { color: var(--accent-fg); font-weight: calc(500 + var(--wt)); }
+.logv .score .end .move { font-size: var(--fs-sm); font-weight: inherit; }
+.logv .updn { display: inline-flex; align-items: center; gap: 10px; font-size: var(--fs-sm); color: var(--muted); }
+.logv .tot .updn { color: var(--text); }
+.logv .share { display: block; width: 90px; height: 4px; background: rgb(var(--down-rgb) / .12); }
+.logv .share.none { background: var(--line); }
+.logv .share i { display: block; height: 100%; background: linear-gradient(90deg, rgb(var(--up-rgb) / .5), var(--up)); }
+
+/* Flush squares: the further the average has moved, the stronger the tint (--k). */
+.logv .mx th.c, .logv .mx .cell { width: 104px; }
+.logv .mx .cell { padding: 0; text-align: center; background: color-mix(in srgb, var(--card) calc(100% - var(--k, 0%) * .4), var(--tint, var(--card))); }
+.logv .mx .cell.up { --tint: var(--up); color: var(--text); }
+.logv .mx .cell.down { --tint: var(--down); color: var(--text); }
+.logv .mx .cell.flat { color: var(--text); background: none; }
+.logv .mx .cell.none { background: none; color: var(--muted); }
+.logv .mx button { all: unset; box-sizing: border-box; display: grid; place-content: center; width: 100%; height: 46px; cursor: pointer; line-height: 14px; }
+.logv .mx button:hover { box-shadow: inset 0 0 0 1.5px rgb(var(--text-rgb) / .35); }
+.logv .mx button.on { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.logv .mx button:focus-visible { outline-offset: -2px; }
+.logv .mx button .move { color: var(--text); }
+.logv .mx button span { font-size: var(--fs-xs); color: var(--muted); }
+
+/* ---------- the list ---------- */
+/* Export and Grade what is due by the title; under them the list's two switches, one at each end. */
+.logv .acts { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: var(--fs-sm); line-height: 18px; }
+.logv .lsw { flex: 1 0 100%; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 28px; }
+.logv .chev { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.logv .ltable { --cols: 132px 64px minmax(80px, 1fr) 72px 172px; --gap: 16px; }
+.logv .moves.withg { --cols: 132px 64px minmax(80px, 1fr) 72px 92px 172px; }
+.logv .checks { --cols: 16px 56px minmax(96px, 1fr) 44px 72px 36px 150px 50px 112px; --gap: 14px; }
+.logv .lrow { display: grid; grid-template-columns: var(--cols); column-gap: var(--gap); align-items: center; min-height: 42px; padding: 0 10px; }
 .logv .lrow > * { min-width: 0; }
-.logv .lhead { position: sticky; top: -26px; z-index: 2; margin: 0 -14px; padding: 0 14px; background: linear-gradient(var(--panel), var(--panel)), var(--base); }
-.logv .lhead .lrow { padding-top: 6px; padding-bottom: 6px; color: var(--muted); font-weight: calc(500 + var(--wt)); align-items: end; }
-.logv .lrow .r { text-align: right; }
-.logv .lrow .tk { font-weight: calc(600 + var(--wt)); letter-spacing: .3px; font-size: var(--fs-md); }
-.logv .lrow.good .tk { color: var(--accent-text); }
-.logv .co, .logv .ng { display: flex; flex-direction: column; }
-.logv .co .nm, .logv .co .sub, .logv .ng .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.logv .co .sub, .logv .ng .sub { font-size: var(--fs-xs); color: var(--muted); }
-.logv .ng .ngl { display: flex; flex-wrap: wrap; gap: 2px 4px; align-items: center; white-space: nowrap; }
-.logv .ng .due { color: var(--text2); }
-.logv .ng .pill { padding: 0 6px; }
-.logv .cks { white-space: nowrap; }
-.logv .cks .star { color: var(--accent); }
-.logv .upv { font-weight: calc(600 + var(--wt)); }
-.logv .pb span { display: block; color: var(--muted); font-size: var(--fs-xs); }
-.logv .ticks { position: relative; display: block; height: 16px; }
-.logv .ticks span { position: absolute; transform: translateX(-50%); font-size: var(--fs-xs); font-weight: calc(400 + var(--wt)); white-space: nowrap; }
+.logv .lrows > * + * { border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
+.logv .lrows > .lrow { content-visibility: auto; contain-intrinsic-size: auto 42px; }
+.logv .lrows > .opens { cursor: pointer; }
+.logv .lrow:has(button.tk:focus-visible) { outline: var(--focus); outline-offset: -2px; }
+.logv .lrow button.tk:focus-visible { outline: none; }
+.logv .lhead { min-height: 0; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); line-height: 18px; color: var(--muted); }
+.logv .axis { display: flex; justify-content: space-between; }
+.logv .axis span { flex: 1; text-align: center; white-space: nowrap; }
+.logv .axis span:first-child { text-align: left; }
+.logv .axis span:last-child { text-align: right; }
+.logv .c-co { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.logv .ot .rate { margin-left: 4px; }
+.logv .c-tick { margin-left: auto; }
+.logv .c-tick input { opacity: 0; transition: opacity var(--dur-1); }
+.logv .lrow:hover .c-tick input, .logv .c-tick input:focus-visible, .logv .c-tick input:checked { opacity: 1; }
+.logv .lrows .c-made { font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
+/* A day is written once for the rows made on it; pointing at a row shows its own. */
+.logv .lrows .rep { opacity: 0; transition: opacity var(--dur-1); }
+.logv .lrow:hover .rep, .logv .lrow:focus-within .rep { opacity: .7; }
+.logv .c-gr { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.logv .gr { font-size: var(--fs-sm); white-space: nowrap; }
+.logv .gr.hit, .logv .gr.miss { font-weight: calc(600 + var(--wt)); }
+.logv .gr.none { color: var(--muted); }
+.logv .tn { white-space: nowrap; color: var(--muted); }
+.logv .tn i { margin: 0 6px; font-style: normal; opacity: .7; }
+.logv .tn .now { color: var(--text); }
+.logv .lgap, .logv .lmore { padding: 10px; }
+.logv .lmore { display: flex; align-items: center; gap: 14px; border-top: 1px solid var(--line); padding-bottom: 0; }
+
+/* The bar around the report price: quarter marks, a line at the report price, and a dot where the
+   price is now. */
+.logv .mbar { position: relative; display: block; height: 6px; background: linear-gradient(var(--line2), var(--line2)) 25% 0 / 1px 100% no-repeat, linear-gradient(var(--line2), var(--line2)) 75% 0 / 1px 100% no-repeat, rgb(var(--ink) / .05); }
+.logv .mbar::before { content: ""; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 1px; background: var(--line2); }
+.logv .mbar i { position: absolute; top: 0; height: 100%; --c: var(--edge); }
+.logv .mbar i.up { --c: var(--up); background: linear-gradient(90deg, rgb(var(--up-rgb) / .22), var(--up)); }
+.logv .mbar i.down { --c: var(--down); background: linear-gradient(270deg, rgb(var(--down-rgb) / .22), var(--down)); }
+.logv .mbar i::after { content: ""; position: absolute; top: -1px; right: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.logv .mbar i.down::after { right: auto; left: -4px; }
+
+/* the checks, the peers and the bear-to-bull bar */
+.logv .c-name, .logv .c-next { display: grid; line-height: 17px; }
+.logv .c-name > span, .logv .c-next > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.logv .checks .sub { display: block; font-size: var(--fs-xs); line-height: 15px; color: var(--muted); }
+.logv .checks .c-next { font-size: var(--fs-sm); }
+.logv .c-next > span:first-child { display: flex; flex-wrap: wrap; gap: 0 6px; }
+.logv .checks .lrow:not(.lhead) { min-height: 46px; padding-top: 4px; padding-bottom: 4px; }
+.logv .checks .c-peer, .logv .checks .upv { font-size: var(--fs-sm); line-height: 16px; }
+.logv .c-checks { white-space: nowrap; }
+.logv .sq i { display: inline-block; width: 8px; height: 8px; margin-right: 3px; background: rgb(var(--ink) / .13); }
+.logv .sq i.on { background: var(--accent); }
+.logv .star { margin-left: 2px; color: var(--accent-fg); }
+.logv .ticks { position: relative; display: block; height: 18px; font-size: var(--fs-xs); }
+.logv .ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .logv .bar { display: block; }
 .logv .bar .track { position: relative; display: block; height: 16px; }
 .logv .bar .today { position: absolute; top: -3px; bottom: -3px; width: 1px; background: rgb(var(--text-rgb) / .35); }
-.logv .bar .range { position: absolute; top: 5px; height: 6px; border-radius: var(--r-xs); background: linear-gradient(90deg, rgb(var(--down-rgb) / .55), rgb(var(--hold-rgb) / .35) 50%, rgb(var(--up-rgb) / .55)); }
-.logv .bar .base { position: absolute; top: 0; width: 3px; height: 16px; margin-left: -1.5px; border-radius: var(--r-xs); background: var(--text); }
+.logv .bar .range { position: absolute; top: 5px; height: 6px; background: linear-gradient(90deg, rgb(var(--down-rgb) / .55), rgb(var(--hold-rgb) / .35) 50%, rgb(var(--up-rgb) / .55)); }
+.logv .bar .base { position: absolute; top: 1px; width: 3px; height: 14px; margin-left: -1.5px; background: var(--text); }
 /* The base case's price, under its own mark. */
-.logv .bar .ends { position: relative; display: block; height: 15px; font-size: var(--fs-xs); color: var(--muted); }
+.logv .bar .ends { position: relative; display: block; height: 14px; font-size: var(--fs-xs); line-height: 14px; color: var(--muted); }
 .logv .bar .ends span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
 .logv .nobar { font-size: var(--fs-sm); color: var(--faint2); }
-.logv .open { all: unset; cursor: pointer; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--r-sm); color: var(--icon); transition: background var(--dur-1), color var(--dur-1); }
-.logv .open:hover { background: rgb(var(--ink) / .07); color: var(--text); }
-.logv .open svg { fill: none; stroke: currentColor; stroke-width: 1.6; }
 
-@container (max-width: 704px) {
-  .logv .ltable { --cols: 22px 54px minmax(90px, 1fr) 52px 70px 128px 52px 100px 24px; }
-  .logv .ltable .c-peer { display: none; }
-}
-@container (max-width: 650px) {
-  .logv .ltable { --cols: 22px 54px minmax(90px, 1fr) 52px 128px 52px 100px 24px; }
-  .logv .ltable .c-checks { display: none; }
-}
-@container (max-width: 520px) {
-  .logv .ltable { --cols: 22px 54px minmax(80px, 1fr) 52px 52px 100px 24px; }
-  .logv .ltable .c-bar { display: none; }
-}
+/* ---------- the good picks ---------- */
+.logv .lall { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--muted); cursor: pointer; }
+.logv .goods { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 20px; }
+.logv .pcard { all: unset; box-sizing: border-box; min-width: 0; display: grid; gap: 3px; padding: 10px; border-top: 1px solid var(--line); cursor: pointer; transition: box-shadow var(--dur-1); }
+.logv .pcard:hover { box-shadow: inset 2px 0 0 rgb(var(--accent-rgb) / .35); }
+.logv .pcard.on { box-shadow: inset 2px 0 0 var(--accent); }
+.logv .pcard:focus-visible { outline: var(--focus); outline-offset: -2px; }
+.logv .pcard:disabled { cursor: default; opacity: .6; }
+.logv .pl { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.logv .big { font-size: var(--fs-lg); line-height: 22px; }
 
-/* the compare chart */
+/* ---------- the compare chart ---------- */
 .logv .compare .cplot { display: block; width: 100%; height: auto; transition: opacity var(--dur-2); }
 .logv .compare.stale .cplot, .logv .compare.stale .legend { opacity: .45; }
 .logv .compare .gy { stroke: rgb(var(--ink) / .07); }
 .logv .compare .gz { stroke: rgb(var(--ink) / .24); }
-.logv .compare .gl { fill: var(--muted); font-size: var(--fs-xs); }
+.logv .compare .gl { fill: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); }
 .logv .compare path { fill: none; stroke-linejoin: round; }
 .logv .compare path.line { stroke-width: 2.2; }
 .logv .compare path.spy { stroke-width: 1.5; stroke-dasharray: 4 4; }
 /* A message where the chart goes takes the chart's own height, so nothing below jumps. */
-.logv .compare .cempty { margin: 0; width: 100%; aspect-ratio: 786 / 234; padding: 0 12%; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--muted); }
-.logv .legend { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: var(--fs-sm); }
+.logv .compare .cempty { margin: 0; width: 100%; box-sizing: border-box; aspect-ratio: 786 / 234; padding: 0 12%; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--muted); }
+.logv .legend { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: var(--fs-sm); }
 .logv .legend li { display: inline-flex; align-items: center; gap: 6px; }
-.logv .legend i { width: 12px; height: 3px; border-radius: var(--r-xs); background: currentColor; }
-.logv .legend i.spy { height: 0; border-radius: 0; background: none; border-top: 2px dashed currentColor; }
+.logv .legend i { width: 12px; height: 3px; background: currentColor; }
+.logv .legend i.spy { height: 0; background: none; border-top: 2px dashed currentColor; }
 .logv .x { all: unset; cursor: pointer; color: var(--faint2); padding: 0 3px; border-radius: var(--r-xs); }
 .logv .x:hover { color: var(--text); }
 
-/* Below 794px (220 + 14 + 560) the filter column wraps above the table. It then takes the whole
-   width and flows into columns; at 270px wide it left the right side blank and pushed the
-   predictions 1,100px down (UI sweep, 15 Nov 2026). */
-@container (max-width: 793px) {
-  .logv .side { max-width: none; display: block; columns: 3 200px; column-gap: 24px; }
-  .logv .side > * { break-inside: avoid; }
+/* ---------- narrower ----------
+   By the room there is, not the window's width, as the sidebar comes and goes. In a row the prices
+   go first, then the day made; in the other face the peers, then the checks, then the bar. */
+@container lmain (max-width: 840px) {
+  .logv .checks { --cols: 16px 56px minmax(96px, 1fr) 44px 72px 146px 50px 106px; --gap: 10px; }
+  .logv .c-peer { display: none; }
+  .logv .moves.withg { --cols: 124px 58px minmax(80px, 1fr) 72px 92px; }
+  .logv .withg .c-tn { display: none; }
+}
+@container lmain (max-width: 690px) {
+  .logv .moves { --cols: 124px 58px minmax(80px, 1fr) 72px; --gap: 12px; }
+  .logv .c-tn { display: none; }
+  .logv .checks { --cols: 16px 56px minmax(96px, 1fr) 44px 146px 50px 106px; }
+  .logv .c-checks { display: none; }
+  .logv .share { display: none; }
+}
+@container lmain (max-width: 600px) {
+  .logv .checks { --cols: 16px 52px minmax(80px, 1fr) 44px 54px 104px; }
+  .logv .c-range { display: none; }
+  .logv .ftab th, .logv .ftab td:not(.cell) { padding-left: 6px; padding-right: 6px; }
+  .logv .ftab td:not(.cell) { white-space: normal; }
+  .logv .mx th.c, .logv .mx .cell { width: 78px; }
+  .logv .goods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container lmain (max-width: 480px) {
+  .logv .moves, .logv .moves.withg { --cols: 124px minmax(80px, 1fr) 72px; }
+  .logv .moves .c-made, .logv .moves .c-gr { display: none; }
+}
+
+/* The filter column goes above the rest, the whole width and in columns, so the predictions don't
+   start a thousand pixels down (UI sweep, 15 Nov 2026). */
+@container (max-width: 790px) {
+  .logv .split { grid-template-columns: minmax(0, 1fr); }
+  .logv .lside { padding: 0 0 18px; margin-bottom: 26px; border-right: 0; border-bottom: 1px solid var(--line); columns: 3 200px; column-gap: 28px; }
+  .logv .lside > .lbox:not(.opts) { break-inside: avoid; }
+  .logv .lbox + .lbox { padding-top: 0; border-top: 0; }
+  .logv .main { padding-left: 0; }
 }

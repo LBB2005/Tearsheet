@@ -328,10 +328,12 @@ describe('the prediction log', () => {
   test('lists the logged reports and grades what is due', async () => {
     const { user } = await renderApp()
     await user.click(sidebar().getByRole('button', { name: /Prediction log/ }))
-    const row = (await screen.findByRole('cell', { name: 'AAPL' })).closest('[role="row"]') as HTMLElement
+    await screen.findByRole('cell', { name: 'AAPL' })
+    await user.click(screen.getByRole('button', { name: 'Checks and grades' }))
+    const row = screen.getByRole('cell', { name: 'AAPL' }).closest('[role="row"]') as HTMLElement
     expect(within(row).getByText('Buy')).toBeInTheDocument()
     expect(within(row).getByText('$250.00')).toBeInTheDocument()
-    // The row's arrow opens its report.
+    // The row's ticker opens its report.
     expect(within(row).getByRole('button', { name: 'Open the AAPL report' })).toBeInTheDocument()
     expect(toolbarTitle()).toBe('Prediction log1 logged, 0 graded')
     expect(screen.getByText('Nothing graded yet')).toBeInTheDocument()

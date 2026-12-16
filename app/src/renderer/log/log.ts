@@ -1,13 +1,13 @@
 // Pure logic for the prediction log (pages/Log.tsx, the spec's "Prediction log"): each
-// prediction's grades in plain words, the three tiles, the toolbar's line, and what "Grade what
-// is due" says when it finishes. Only real predictions and real grades are described; there are
+// prediction's grades in plain words, the next grade to come, the toolbar's line, and what "Grade
+// what is due" says when it finishes. Only real predictions and real grades are described; there are
 // no examples.
 
 import type { CallResult } from '../../preload/api'
 import type { Grade, GradeResult, PredictionSummary } from '../../shared/protocol'
 import { addMonths, HORIZONS, isoDay } from '../home/since'
 import { shortDate } from '../nav'
-import type { Tone } from '../settings/settings'
+import { moveText } from './since'
 
 // Each horizon's grade under the newest grading rules (older versions stay in the database).
 export function latest(grades: Grade[]): Grade[] {
@@ -18,9 +18,6 @@ export function latest(grades: Grade[]): Grade[] {
   }
   return [...by.values()].sort((a, b) => a.horizon_months - b.horizon_months)
 }
-
-// "+4.1%", "−2.7%" (a true minus, as the report writes it).
-const pct = (v: number) => `${v < 0 ? '−' : '+'}${Math.abs(v * 100).toFixed(1)}%`
 
 export interface GradedHorizon {
   months: number
@@ -34,7 +31,7 @@ export interface GradedHorizon {
 
 function describe(g: Grade): GradedHorizon {
   const verdict = g.hit === null ? 'none' : g.hit ? 'hit' : 'miss'
-  const detail = [g.excess === null ? '' : `${pct(g.excess)} vs peers`, g.inside_range === null ? '' : g.inside_range ? 'inside the range' : 'outside the range'].filter(Boolean).join(', ')
+  const detail = [g.excess === null ? '' : `${moveText(g.excess)} vs peers`, g.inside_range === null ? '' : g.inside_range ? 'inside the range' : 'outside the range'].filter(Boolean).join(', ')
   return { months: g.horizon_months, label: `${g.horizon_months} months`, verdict, text: verdict === 'none' ? 'no peer data' : verdict, detail }
 }
 
@@ -62,31 +59,47 @@ export function nextGrade(p: PredictionSummary, now: Date = new Date()): { month
   return { months: next.months, when: next.due < isoDay(now) ? 'due now' : shortDate(next.due, now) }
 }
 
-export interface LogTile {
-  big: string
-  text: string
+// The next grade to come in over these predictions: its day, how far along the wait is for the
+// prediction it belongs to, and how many are due that day. Null once every grade is in.
+export interface FirstGrade {
+  months: number
+  // "Feb 7, 2027", or "Due now" until a day gone by is graded.
+  when: string
+  waited: number
+  days: number
+  count: number
 }
 
-const LOGGED = 'each company’s first full report in any 30 days is logged'
+const dayNumber = (iso: string) => Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))) / 86_400_000
 
-export function logTiles(predictions: PredictionSummary[], now: Date = new Date()): LogTile[] {
-  const n = predictions.length
+export function firstGrade(predictions: PredictionSummary[], now: Date = new Date()): FirstGrade | null {
+  const waiting = predictions.flatMap((p) => ungraded(p).map((g) => ({ ...g, made: p.run_at.slice(0, 10) })))
+  const first = waiting.reduce<(typeof waiting)[number] | null>((a, b) => (a === null || b.due < a.due ? b : a), null)
+  if (!first) return null
+  const days = dayNumber(first.due) - dayNumber(first.made)
+  return {
+    months: first.months,
+    when: first.due < isoDay(now) ? 'Due now' : shortDate(first.due, now),
+    waited: Math.max(0, Math.min(days, dayNumber(isoDay(now)) - dayNumber(first.made))),
+    days,
+    count: waiting.filter((g) => g.due === first.due).length
+  }
+}
+
+// The line under the scoreboard: how the grades stand, in the bold part, and what comes next.
+export function gradesLine(predictions: PredictionSummary[], now: Date = new Date()): { bold: string; rest: string } {
   const grades = predictions.flatMap((p) => latest(p.grades))
   const withPeers = grades.filter((g) => g.hit !== null)
-  const hits = withPeers.filter((g) => g.hit === true).length
-  let graded: LogTile
+  const first = firstGrade(predictions, now)
   if (grades.length > 0) {
-    const so = `${grades.length === 1 ? 'grade' : 'grades'} so far`
-    graded = { big: String(grades.length), text: withPeers.length ? `${so}; ${hits} of ${withPeers.length} hits against the peers` : `${so}; none had peer data` }
-  } else {
-    const first = predictions.flatMap(ungraded).reduce<string | null>((a, b) => (a === null || b.due < a ? b.due : a), null)
-    graded = { big: '0', text: first ? `graded so far; the first is ${dueText(first, now)}` : 'graded so far' }
+    const hits = withPeers.filter((g) => g.hit === true).length
+    return {
+      bold: `${grades.length} ${grades.length === 1 ? 'grade' : 'grades'} so far`,
+      rest: withPeers.length ? `${hits} of ${withPeers.length} ${withPeers.length === 1 ? 'was a hit' : 'were hits'} against the peers.` : grades.length === 1 ? 'it had no peer data.' : 'none had peer data.'
+    }
   }
-  return [
-    { big: String(n), text: `${n === 1 ? 'prediction' : 'predictions'} logged; ${LOGGED}` },
-    graded,
-    { big: '3, 6, 12', text: 'months: when each logged prediction is graded' }
-  ]
+  const next = !first ? '' : first.when === 'Due now' ? 'the first is due now. ' : `the first is due ${first.when}. `
+  return { bold: 'Nothing graded yet', rest: `${next}Each prediction is graded at 3, 6 and 12 months: a hit or a miss against the peers, and whether the price ended inside the range.` }
 }
 
 // The toolbar's line under "Prediction log".
@@ -111,7 +124,7 @@ export function gradedLine(reply: CallResult<GradeResult> | null): string {
   return `Grading didn’t finish. ${message}`
 }
 
-// The rating's pill: green Buy, amber Hold, red Sell.
-export function ratingTone(rating: string): Tone {
-  return rating === 'Buy' ? 'ok' : rating === 'Hold' ? 'hold' : rating === 'Sell' ? 'bad' : 'off'
+// The rating's colour as a word (styles.css .rate): green Buy, amber Hold, red Sell.
+export function rateClass(rating: string): string {
+  return rating === 'Buy' || rating === 'Hold' || rating === 'Sell' ? `rate ${rating.toLowerCase()}` : 'rate'
 }
