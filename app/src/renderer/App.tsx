@@ -123,6 +123,8 @@ export function App() {
   const [digTake, setDigTake] = useState<TakeTool | null>(null)
   // The Settings topic shown. It stays put between visits, and the toolbar names it.
   const [settingsTopic, setSettingsTopic] = useState<Topic>('general')
+  // The profile menu's "Keyboard shortcuts" lands on that part of About and help, once.
+  const [settingsSpot, setSettingsSpot] = useState<'shortcuts' | null>(null)
   // The safety chip's popover in the toolbar, after setup.
   const [chipOpen, setChipOpen] = useState(false)
   // "The button is on" (first-run design item 29): asked of the main process once at start, so
@@ -788,6 +790,8 @@ export function App() {
         }}
         topic={settingsTopic}
         onTopic={setSettingsTopic}
+        spot={settingsSpot}
+        onSpotShown={() => setSettingsSpot(null)}
         onNotify={notify}
       />
     )
@@ -873,12 +877,18 @@ export function App() {
           status={status}
           profile={{
             onPicture: () => setPicking(true),
-            onSettings: () => go('settings'),
+            onSettings: () => {
+              setSideOver(false)
+              go('settings')
+            },
             onShortcuts: () => {
+              setSideOver(false)
               setSettingsTopic('about')
+              setSettingsSpot('shortcuts')
               go('settings')
             },
             onHelp: () => {
+              setSideOver(false)
               setSettingsTopic('about')
               go('settings')
             }

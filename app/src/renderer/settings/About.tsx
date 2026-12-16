@@ -1,15 +1,16 @@
 // Settings → About and help (docs/launch/launch-readiness.md, M7-M9): the version numbers a
-// person can quote, Send feedback, and the short help a stranger needs: what Tearsheet is, its
-// terms of use, what it keeps private, how to uninstall it, and the notices it must show (FRED's
+// person can quote, the keyboard shortcuts (shortcuts.ts; the profile menu's "Keyboard shortcuts"
+// lands on them), Send feedback, and the short help a stranger needs: what Tearsheet is, its terms of use, what it keeps private, how to uninstall it, and the notices it must show (FRED's
 // own sentence and a link to FRED's terms). Like Appearance, it needs nothing from the engine.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { AboutInfo } from '../../main/about'
 import { FEEDBACK_EMAIL } from '../../shared/feedback'
 import { ADVICE_SHORT } from '../../shared/wording'
 import { useUpdateStatus } from '../shell/UpdateBanner'
-import { Label, PopUp } from './General'
+import { Label, Switch } from './General'
+import { SHORTCUTS } from './shortcuts'
 
 // FRED's terms ask every application that uses its API to show this sentence, and a link to the
 // terms, to its users.
@@ -37,8 +38,7 @@ export const UPDATES_OFF = 'Off: Tearsheet never asks. New versions are on the R
 function UpdatesRow() {
   const [status, setStatus] = useUpdateStatus()
   const on = status?.check ?? true
-  const pick = (value: string) => {
-    const check = value === 'on'
+  const pick = (check: boolean) => {
     if (status) setStatus({ check, update: check ? status.update : null })
     window.tearsheet.setUpdateCheck(check).then(
       (s) => setStatus(s),
@@ -48,20 +48,50 @@ function UpdatesRow() {
   return (
     <div className="sline">
       <Label id="set-updates" title="Check for updates" help={on ? UPDATES_ON : UPDATES_OFF} />
-      <PopUp
-        labelledBy="set-updates"
-        value={on ? 'on' : 'off'}
-        options={[
-          ['on', 'On'],
-          ['off', 'Off']
-        ]}
-        onChange={pick}
-      />
+      <Switch labelledBy="set-updates" on={on} onChange={pick} />
     </div>
   )
 }
 
-export function AboutPage({ onPrivacy }: { onPrivacy: () => void }) {
+// Every shortcut, in its groups. The profile menu's "Keyboard shortcuts" scrolls to it and puts
+// the focus on it (`spot`), once.
+function Shortcuts({ spot, onShown }: { spot: boolean; onShown?: () => void }) {
+  const el = useRef<HTMLElement>(null)
+  const shown = useRef(onShown)
+  shown.current = onShown
+  useEffect(() => {
+    if (!spot) return
+    el.current?.scrollIntoView?.({ block: 'start' })
+    el.current?.focus({ preventScroll: true })
+    shown.current?.()
+  }, [spot])
+  return (
+    <section className="skeys" ref={el} tabIndex={-1} aria-labelledby="set-shortcuts">
+      <h3 id="set-shortcuts">Keyboard shortcuts</h3>
+      <div className="skgrid">
+        {SHORTCUTS.map(({ title, rows }) => (
+          <div key={title}>
+            <h4>{title}</h4>
+            <dl>
+              {rows.map(({ does, keys }) => (
+                <div key={does}>
+                  <dt>{does}</dt>
+                  <dd>
+                    {keys.map((k) => (
+                      <kbd key={k}>{k}</kbd>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+export function AboutPage({ onPrivacy, spot, onSpotShown }: { onPrivacy: () => void; spot?: 'shortcuts' | null; onSpotShown?: () => void }) {
   const [info, setInfo] = useState<AboutInfo | null>(null)
   // Copy diagnostics' answer, shown beside its button until the next press.
   const [copied, setCopied] = useState<'copied' | 'failed' | null>(null)
@@ -82,12 +112,18 @@ export function AboutPage({ onPrivacy }: { onPrivacy: () => void }) {
       live = false
     }
   }, [])
-  const version = info ? `Tearsheet ${info.app}${info.engine ? ` · engine ${info.engine}` : ''}` : 'Tearsheet'
 
   return (
     <>
       <h2 className="sh2">About and help</h2>
-      <p className="slead">{version}</p>
+      <div className="sgrp">
+        {/* The line under it is kept while the versions are read, so nothing below moves. */}
+        <div className="sline">
+          <Label title={info ? `Tearsheet ${info.app}` : 'Tearsheet'} help={info ? `Engine ${info.engine ?? 'not running'}, macOS ${info.macos}, Electron ${info.electron}.` : '\u00a0'} />
+        </div>
+        <UpdatesRow />
+      </div>
+      <Shortcuts spot={spot === 'shortcuts'} onShown={onSpotShown} />
       <div className="sgrp">
         <div className="sline">
           <Label title="Send feedback" help={`Opens a new email to ${FEEDBACK_EMAIL} in your Mail app, with these version numbers filled in. Nothing is sent until you send it.`} />
@@ -109,12 +145,6 @@ export function AboutPage({ onPrivacy }: { onPrivacy: () => void }) {
             Copy diagnostics
           </button>
         </div>
-        <UpdatesRow />
-        {info && (
-          <div className="sline">
-            <Label title="Versions" help={`Tearsheet ${info.app}, engine ${info.engine ?? 'not running'}, macOS ${info.macos}, Electron ${info.electron}.`} />
-          </div>
-        )}
       </div>
       <div className="sgrp">
         <div className="sline col">

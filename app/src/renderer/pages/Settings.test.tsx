@@ -483,13 +483,35 @@ describe('About and help', () => {
     const { user } = await openSettings()
     await user.click(topic('About and help'))
     expect(pageHeading()).toHaveTextContent('About and help')
-    expect(await screen.findByText('Tearsheet 0.1.0 · engine 0.1.0')).toBeInTheDocument()
-    expect(screen.getByText(/Tearsheet 0.1.0, engine 0.1.0, macOS 26.1, Electron 33.2.0/)).toBeInTheDocument()
+    expect(await screen.findByText('Tearsheet 0.1.0')).toBeInTheDocument()
+    expect(screen.getByText('Engine 0.1.0, macOS 26.1, Electron 33.2.0.')).toBeInTheDocument()
     expect(screen.getByText(/not personalised investment advice/)).toBeInTheDocument()
     expect(screen.getByText(/provided as is, with no warranty/)).toBeInTheDocument()
     expect(screen.getByText(/sends nothing to its author/)).toBeInTheDocument()
     expect(screen.getByText(/~\/Library\/Application Support\/Tearsheet/)).toBeInTheDocument()
     expect(screen.getByText('This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.')).toBeInTheDocument()
+  })
+
+  test('the profile menu’s Keyboard shortcuts opens the list with the focus on it, and only that time', async () => {
+    const { user } = await renderApp()
+    const pick = async (name: string) => {
+      await user.click(document.querySelector('.me4')!)
+      await user.click(await screen.findByRole('menuitem', { name }))
+    }
+    await pick('Keyboard shortcuts')
+    const list = await screen.findByRole('region', { name: 'Keyboard shortcuts' })
+    await waitFor(() => expect(list).toHaveFocus())
+    expect(pageHeading()).toHaveTextContent('About and help')
+    expect(within(list).getByText('New report', { selector: 'dt' }).nextElementSibling).toHaveTextContent('⌘N')
+    expect(within(list).getByText('Full report').nextElementSibling).toHaveTextContent('⌘2')
+    // Picked again while the page is open, it lands there again.
+    topic('About and help').focus()
+    await pick('Keyboard shortcuts')
+    await waitFor(() => expect(list).toHaveFocus())
+    // Help opens the same page from its top.
+    menu('settings')
+    await pick('Help')
+    expect(await screen.findByRole('region', { name: 'Keyboard shortcuts' })).not.toHaveFocus()
   })
 
   test('Send feedback opens Mail through main, FRED’s terms open in the browser, and Open Privacy goes to Privacy', async () => {
