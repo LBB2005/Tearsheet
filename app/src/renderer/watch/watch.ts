@@ -1,12 +1,12 @@
-// The Watchlist page's pure logic (pages/Watch.tsx draws it): which rows a list holds, the smart
-// lists, the grouping under All watched, the "need a look" strip, the rows' range bars and the
-// CSV. Every number comes from the engine (get_watchlist, engine watchlist.py); this only picks,
-// orders and formats.
+// The Watchlist page's pure logic (pages/Watch.tsx draws it): which rows a list holds and in what
+// order, the smart lists, the grouping under All watched, the "need a look" line, moves since the
+// report in words, the compare table's range bars and the CSV. Every number comes from the engine
+// (get_watchlist, engine watchlist.py); this only picks, orders and formats.
 
 import type { LinePlan, WatchList, WatchPage, WatchReason, WatchRow } from '../../shared/protocol'
 import { dayOf } from '../dig/dig'
 import { skipGroups, slotsOpen } from '../home/line'
-import { dayText } from '../nav'
+import { dayText, localDay } from '../nav'
 
 // An engine sentence with its dates as the app writes them: "the 7 Nov 2026 report" reads "the
 // Nov 7 report" (nav.ts dayText), so the strip and the panel match the rest of the window.
@@ -79,9 +79,63 @@ export function groups(page: WatchPage): Group[] {
   return out.filter((g) => g.rows.length > 0)
 }
 
-// The strip over the list: the rows that need a look, those with unseen alerts first, then by
+// ---------- the order ----------
+
+// The two orders the list can be shown in: the best move since the report first down to the worst,
+// or the newest report first. Companies with no report have neither, and come last.
+export type WatchOrder = 'move' | 'date'
+
+export function inOrder(rows: WatchRow[], order: WatchOrder): WatchRow[] {
+  const move = (r: WatchRow) => r.since_report ?? -Infinity
+  const day = (r: WatchRow) => r.levels?.report_date ?? ''
+  const byMove = (a: WatchRow, b: WatchRow) => (move(a) === move(b) ? 0 : move(b) - move(a))
+  return [...rows].sort((a, b) => (order === 'date' && day(a) !== day(b) ? (day(a) < day(b) ? 1 : -1) : byMove(a, b)))
+}
+
+// ---------- moves in words ----------
+
+// A move as a percent, never with a sign on a zero: what would read "+0.0%" or "−0.0%" is "0.0%".
+export function movePct(v: number | null | undefined, digits = 1): string {
+  if (v === null || v === undefined) return '—'
+  const size = Math.abs(v * 100).toFixed(digits)
+  return `${Number(size) === 0 ? '' : v < 0 ? '−' : '+'}${size}%`
+}
+
+// Which way that move reads: up, down, or flat when it shows as zero; nothing without a number.
+export function moveTone(v: number | null | undefined, digits = 1): 'up' | 'down' | 'flat' | '' {
+  if (v === null || v === undefined) return ''
+  return Number(Math.abs(v * 100).toFixed(digits)) === 0 ? 'flat' : v < 0 ? 'down' : 'up'
+}
+
+// How long ago a report's day was, by the calendar: "today", "1 day ago", "14 days ago".
+export function ageWords(iso: string, now: Date = new Date()): string {
+  const day = localDay(iso)
+  if (!day) return ''
+  const n = Math.max(0, Math.round((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.UTC(day[0], day[1] - 1, day[2])) / 86_400_000))
+  return n === 0 ? 'today' : n === 1 ? '1 day ago' : `${n} days ago`
+}
+
+// Both ends of the list's bars: the largest move on show, rounded up to a whole percent so the
+// axis says exactly what a full bar is, and never under 8% so small moves look small.
+export function barEnd(rows: WatchRow[]): number {
+  return Math.max(8, Math.ceil(Math.max(0, ...rows.map((r) => Math.abs(r.since_report ?? 0))) * 100 - 1e-9)) / 100
+}
+
+// The companies up, down and flat since their report (none without one), the biggest move first.
+export function upAndDown(rows: WatchRow[]): { up: WatchRow[]; down: WatchRow[]; flat: WatchRow[] } {
+  const sorted = inOrder(rows, 'move')
+  const of = (t: string) => sorted.filter((r) => moveTone(r.since_report) === t)
+  return { up: of('up'), down: of('down').reverse(), flat: of('flat') }
+}
+
+// The line over the list: the rows that need a look, those with unseen alerts first, then by
 // how urgent their first reason is.
-export function attention(rows: WatchRow[]): { row: WatchRow; reason: WatchReason | null }[] {
+export interface Look {
+  row: WatchRow
+  reason: WatchReason | null
+}
+
+export function attention(rows: WatchRow[]): Look[] {
   const rank = (r: WatchRow) => {
     const top = topReason(r)
     const k = top ? LOOK_KINDS.indexOf(top.kind) : LOOK_KINDS.length
@@ -93,6 +147,25 @@ export function attention(rows: WatchRow[]): { row: WatchRow; reason: WatchReaso
     .filter((r) => (seen.has(r.cik) ? false : (seen.add(r.cik), true)))
     .sort((a, b) => rank(a) - rank(b))
     .map((row) => ({ row, reason: topReason(row) }))
+}
+
+// An engine sentence as the needs-a-look line says it after the ticker: "DAL closed at $82.95,
+// below the bear case of $98.45". Only the first sentence, up to its second figure; the whole text
+// is on hover and in the company's panel.
+export function asClause(text: string): string {
+  const first = text.split(/\. (?=[A-Z])/)[0].split(/ and (?=[\d.]+% (?:below|above) )/)[0].replace(/\.$/, '')
+  return first.charAt(0).toLowerCase() + first.slice(1)
+}
+
+// The line's parts: the companies that need a look for the same reason share one sentence, and the
+// ones with only a new alert (null) come last.
+export function byReason(looks: Look[], now: Date = new Date()): { text: string | null; looks: Look[] }[] {
+  const parts = new Map<string | null, Look[]>()
+  for (const l of looks) {
+    const text = l.reason ? asClause(readable(l.reason.text, now)) : null
+    parts.set(text, [...(parts.get(text) ?? []), l])
+  }
+  return [...parts].map(([text, looks]) => ({ text, looks })).sort((a, b) => Number(a.text === null) - Number(b.text === null))
 }
 
 // The average move since the report over the rows that have one, or null.
@@ -112,11 +185,11 @@ export function toTake(rows: WatchRow[], now: Date = new Date()): WatchRow[] {
   return rows.filter((r) => !seen.has(r.cik) && (seen.add(r.cik), r.levels !== null && r.take_queued === null && (r.take_at === null || new Date(r.take_at).getTime() < since)))
 }
 
-// A row's take chip: in the take line, or the newest take's day (the reader's own).
-export function takeChip(r: WatchRow, now: Date = new Date()): string | null {
-  if (r.take_queued === 'writing') return 'Writing'
-  if (r.take_queued === 'waiting') return 'Next'
-  return r.take_at ? dayOf(r.take_at, now) : null
+// A row's line about its AI take: in the take line, or the newest take's day (the reader's own).
+export function takeWords(r: WatchRow, now: Date = new Date()): string | null {
+  if (r.take_queued === 'writing') return 'Writing a take'
+  if (r.take_queued === 'waiting') return 'Take waiting'
+  return r.take_at ? `Take ${dayOf(r.take_at, now)}` : null
 }
 
 // The rows "Queue" would plan: every company not already in the line, once each. One with a
@@ -155,7 +228,8 @@ export interface BarSpot {
   then: number | null
 }
 
-// Where the low, base, high, the price now and the price at the report sit on a row's bar.
+// Where the low, base, high, the price now and the price at the report sit on a company's range bar
+// in the compare table.
 export function barSpot(row: WatchRow): BarSpot | null {
   const lv = row.levels
   if (!lv || lv.bear === null || lv.bull === null || lv.base === null || row.price === null || !(lv.bear > 0) || !(lv.bull > lv.bear)) return null
@@ -197,6 +271,7 @@ const local = (): Store | null => {
 
 const LIST_KEY = 'watch.list'
 const PICK_KEY = 'watch.cik'
+const ORDER_KEY = 'watch.order'
 
 export function loadKey(store: Store | null = local()): ListKey {
   try {
@@ -229,6 +304,22 @@ export function loadPick(store: Store | null = local()): number | null {
 export function savePick(cik: number, store: Store | null = local()): void {
   try {
     store?.setItem(PICK_KEY, String(cik))
+  } catch {
+    // As above.
+  }
+}
+
+export function loadOrder(store: Store | null = local()): WatchOrder {
+  try {
+    return store?.getItem(ORDER_KEY) === 'date' ? 'date' : 'move'
+  } catch {
+    return 'move'
+  }
+}
+
+export function saveOrder(order: WatchOrder, store: Store | null = local()): void {
+  try {
+    store?.setItem(ORDER_KEY, order)
   } catch {
     // As above.
   }
