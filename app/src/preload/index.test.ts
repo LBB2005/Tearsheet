@@ -94,6 +94,7 @@ describe('the calls', () => {
     ['addToLine', [['JPM'], { existing: 'update', sections: ['business'] }], ['tearsheet:call', 'addToLine', { queries: ['JPM'], existing: 'update', sections: ['business'] }]],
     ['addToLine', [['JPM']], ['tearsheet:call', 'addToLine', { queries: ['JPM'] }]],
     ['addToLine', [['JPM', 'O'], { existing: 'leave' }], ['tearsheet:call', 'addToLine', { queries: ['JPM', 'O'], existing: 'leave' }]],
+    ['addToLine', [['JPM'], { existing: 'update', startAt: '2026-12-15T23:00:00-05:00' }], ['tearsheet:call', 'addToLine', { queries: ['JPM'], existing: 'update', start_at: '2026-12-15T23:00:00-05:00' }]],
     ['getLine', [], ['tearsheet:call', 'getLine', {}]],
     ['removeFromLine', ['O'], ['tearsheet:call', 'removeFromLine', { ticker: 'O' }]],
     ['clearLine', [], ['tearsheet:call', 'clearLine', {}]],

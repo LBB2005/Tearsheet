@@ -16,6 +16,9 @@ from tearsheet import config
 from tearsheet.ai.client import AIUsageLimit, RawAnswer
 from tearsheet.batch import (
     REOPENED,
+    RESET_MARGIN,
+    SAFETY_CHECK_STOPPED,
+    SCHEDULED,
     SETTING,
     USAGE_HIGH,
     USAGE_WEEK,
@@ -516,7 +519,7 @@ def test_a_line_paused_by_a_stopped_report_keeps_its_resume():
 
 
 def test_a_pause_from_outside_the_line_needs_a_report_waiting_and_no_pause_set():
-    from tearsheet.batch import SAFETY_CHECK_STOPPED, SAFETY_CHECK_UNFINISHED
+    from tearsheet.batch import SAFETY_CHECK_UNFINISHED
 
     empty = ReportLine()
     assert not empty.pause(SAFETY_CHECK_STOPPED, "You stopped the safety check.")
@@ -726,11 +729,13 @@ def test_cancel_all_stops_the_report_and_empties_the_line(tmp_path, fake_list):
 
     removed, cleared = run(go())
     assert [i["ticker"] for i in removed["result"]["waiting"]] == ["T2"]
-    assert {k: v for k, v in cleared["result"].items() if k != "typical"} == {
+    cleared["result"].pop("typical")
+    assert cleared["result"] == {
         "waiting": [],
         "writing": None,
         "finished": [],
         "paused": None,
+        "usage_resets_at": None,
     }
     assert h.notes("report_ready") == []  # T1 was stopped; T2 never started
     assert _line_notes(h)[-1]["finished"] == []
@@ -1074,6 +1079,333 @@ def test_cancel_all_ends_a_wait(tmp_path, fake_list):
     h.server.close()
 
 
+# --- a line set to start later ------------------------------------------------------------------
+
+TONIGHT = datetime(2026, 11, 5, 4, 0, tzinfo=UTC)  # three hours after NOW
+
+
+def _saved(tmp_path, line: ReportLine) -> None:
+    """Tearsheet closed with this line."""
+    h = Harness(tmp_path)
+    config.Settings(h.server.db.conn).set_internal(SETTING, line.dumps())
+    h.server.close()
+
+
+def _scheduled(*tickers: str, at: datetime = TONIGHT) -> ReportLine:
+    line = ReportLine()
+    line.add([Entry(t, f"Company {t[1:]}", 1000 + int(t[1:]), True) for t in tickers])
+    assert line.schedule(at, NOW)
+    return line
+
+
+def test_a_schedule_needs_a_report_waiting_a_time_to_come_and_no_pause():
+    assert not ReportLine().schedule(TONIGHT, NOW)
+    line = _line_of(2)
+    assert not line.schedule(NOW, NOW) and line.paused is None
+    assert line.schedule(TONIGHT, NOW)
+    assert (line.paused.code, line.paused.wait_until) == (SCHEDULED, TONIGHT.isoformat())
+    limited = _line_of(2)
+    assert limited.pause(SAFETY_CHECK_STOPPED, "You stopped the safety check.")
+    assert not limited.schedule(TONIGHT, NOW)
+    assert limited.paused.code == SAFETY_CHECK_STOPPED
+
+
+def test_taking_the_last_company_out_of_a_scheduled_line_ends_its_schedule():
+    line = _scheduled("T1", "T2")
+    assert line.remove("T1") and line.paused.code == SCHEDULED
+    assert line.remove("T2") and line.paused is None and line.idle()
+
+
+def test_a_schedule_survives_a_quit_until_its_time_has_passed():
+    line = _scheduled("T1", "T2")
+    back = ReportLine.loads(line.dumps(), now=TONIGHT - timedelta(minutes=1))
+    assert (back.paused.code, back.paused.wait_until) == (SCHEDULED, TONIGHT.isoformat())
+    late = ReportLine.loads(line.dumps(), now=TONIGHT)
+    assert late.paused.code == REOPENED and late.paused.wait_until is None
+    assert late.paused.message == "2 reports were set to start while Tearsheet was closed."
+    assert [e.ticker for e in late.waiting] == ["T1", "T2"]
+
+
+def test_a_scheduled_line_starts_by_itself_at_its_time(tmp_path, fake_list):
+    h = Harness(tmp_path)
+    clock = _fast_clock(h)
+    started: list[datetime] = []
+
+    async def go():
+        await h.server.start()
+        added = await h.call(
+            "add_to_line", {"queries": ["T1", "T2"], "start_at": TONIGHT.isoformat()}
+        )
+        begin = h.server._begin_report
+
+        async def noted(*args, **kwargs):
+            started.append(clock[0])
+            return await begin(*args, **kwargs)
+
+        h.server._begin_report = noted
+        await _settle(h)
+        return added
+
+    added = run(go())
+    paused = added["result"]["line"]["paused"]
+    assert (paused["code"], paused["wait_until"]) == (SCHEDULED, TONIGHT.isoformat())
+    assert len(started) == 2 and started[0] >= TONIGHT
+    final = _line_notes(h)[-1]
+    assert final["paused"] is None
+    assert [(i["ticker"], i["outcome"]) for i in final["finished"]] == [
+        ("T1", "ready"),
+        ("T2", "ready"),
+    ]
+    h.server.close()
+
+
+def test_start_now_starts_a_scheduled_line_early(tmp_path, fake_list):
+    h = Harness(tmp_path)  # its clock stands still at NOW
+
+    async def go():
+        await h.server.start()
+        await h.call("add_to_line", {"queries": ["T1"], "start_at": TONIGHT.isoformat()})
+        await h.server.wait_for_line()
+        nothing_ran = h.notes("report_ready")
+        wake = h.server.line_wake
+        await h.call("carry_on_line", {}, id_=2)
+        await h.server.wait_for_line()
+        return nothing_ran, wake
+
+    nothing_ran, wake = run(go())
+    assert nothing_ran == []
+    assert wake.cancelled() and h.server.line_wake is None
+    assert [i["outcome"] for i in _line_notes(h)[-1]["finished"]] == ["ready"]
+    h.server.close()
+
+
+def test_cancel_all_clears_a_schedule(tmp_path, fake_list):
+    h = Harness(tmp_path)
+
+    async def go():
+        await h.server.start()
+        await h.call("add_to_line", {"queries": ["T1"], "start_at": TONIGHT.isoformat()})
+        wake = h.server.line_wake
+        cleared = await h.call("clear_line", {}, id_=2)
+        await asyncio.sleep(0)
+        return wake, cleared["result"]
+
+    wake, cleared = run(go())
+    assert wake.cancelled() and h.server.line_wake is None
+    assert cleared["paused"] is None and cleared["waiting"] == []
+    assert h.notes("report_ready") == []
+    h.server.close()
+
+
+def test_a_schedule_starts_by_itself_after_tearsheet_opens_again(tmp_path, fake_list):
+    _saved(tmp_path, _scheduled("T1"))
+    h = Harness(tmp_path)
+    clock = _fast_clock(h)
+
+    async def go():
+        await h.server.start()
+        reopened = await h.call("get_line", {})
+        await _settle(h)
+        return reopened["result"]
+
+    reopened = run(go())
+    assert (reopened["paused"]["code"], reopened["paused"]["wait_until"]) == (
+        SCHEDULED,
+        TONIGHT.isoformat(),
+    )
+    assert clock[0] >= TONIGHT
+    assert [i["outcome"] for i in _line_notes(h)[-1]["finished"]] == ["ready"]
+    h.server.close()
+
+
+def test_adding_to_a_scheduled_line_keeps_its_time_and_a_new_time_moves_it(tmp_path, fake_list):
+    h = Harness(tmp_path)
+    later = TONIGHT + timedelta(hours=2)
+
+    async def go():
+        await h.server.start()
+        await h.call("add_to_line", {"queries": ["T1"], "start_at": TONIGHT.isoformat()})
+        kept = await h.call("add_to_line", {"queries": ["T2"]}, id_=2)
+        moved = await h.call(
+            "add_to_line", {"queries": ["T3"], "start_at": later.isoformat()}, id_=3
+        )
+        await h.server.wait_for_line()
+        return kept["result"]["line"], moved["result"]["line"]
+
+    kept, moved = run(go())
+    assert kept["paused"]["wait_until"] == TONIGHT.isoformat()
+    assert [i["ticker"] for i in kept["waiting"]] == ["T1", "T2"]
+    assert (moved["paused"]["code"], moved["paused"]["wait_until"]) == (
+        SCHEDULED,
+        later.isoformat(),
+    )
+    assert h.notes("report_ready") == []
+    h.server.close()
+
+
+def test_a_start_time_already_past_starts_now(tmp_path, fake_list):
+    h = Harness(tmp_path)
+
+    async def go():
+        await h.server.start()
+        past = (NOW - timedelta(hours=1)).isoformat()
+        await h.call("add_to_line", {"queries": ["T1"], "start_at": past})
+        await h.server.wait_for_line()
+
+    run(go())
+    assert all(n["paused"] is None for n in _line_notes(h))
+    assert [i["outcome"] for i in _line_notes(h)[-1]["finished"]] == ["ready"]
+    h.server.close()
+
+
+def test_a_start_time_without_its_zone_is_refused(tmp_path, fake_list):
+    h = Harness(tmp_path)
+
+    async def go():
+        await h.server.start()
+        return await h.call("add_to_line", {"queries": ["T1"], "start_at": "2026-11-05T04:00:00"})
+
+    assert "error" in run(go())
+    assert h.server.line.idle()
+    h.server.close()
+
+
+def test_a_line_already_going_takes_new_companies_without_waiting(tmp_path, fake_list):
+    h = Harness(tmp_path, delay_s=0.01)
+
+    async def go():
+        await h.server.start()
+        await h.call("add_to_line", {"queries": ["T1"]})
+        await _writing(h)
+        added = await h.call(
+            "add_to_line", {"queries": ["T2"], "start_at": TONIGHT.isoformat()}, id_=2
+        )
+        await h.server.wait_for_line()
+        return added["result"]["line"]
+
+    added = run(go())
+    assert added["paused"] is None
+    assert [(i["ticker"], i["outcome"]) for i in _line_notes(h)[-1]["finished"]] == [
+        ("T1", "ready"),
+        ("T2", "ready"),
+    ]
+    h.server.close()
+
+
+def test_a_start_time_for_a_line_left_from_last_time_holds_all_of_it(tmp_path, fake_list):
+    _saved(tmp_path, _line_of(1))
+    h = Harness(tmp_path)
+
+    async def go():
+        await h.server.start()
+        added = await h.call("add_to_line", {"queries": ["T5"], "start_at": TONIGHT.isoformat()})
+        await h.server.wait_for_line()
+        return added["result"]["line"]
+
+    line = run(go())
+    assert line["paused"]["code"] == SCHEDULED
+    assert [i["ticker"] for i in line["waiting"]] == ["T0", "T5"]
+    assert h.notes("report_ready") == []
+    h.server.close()
+
+
+def test_a_start_time_never_hides_a_problem(tmp_path, fake_list):
+    def limited(request):
+        if request.task == "narrate":
+            return AIUsageLimit("You've hit your limit. Resets 3am")
+        return clean_ai(request)
+
+    h = Harness(tmp_path, ai_default=limited)
+
+    async def go():
+        await h.server.start()
+        await h.call("add_to_line", {"queries": ["T0"]})
+        await h.server.wait_for_line()
+        added = await h.call(
+            "add_to_line", {"queries": ["T1"], "start_at": TONIGHT.isoformat()}, id_=2
+        )
+        return added["result"]["line"]
+
+    assert run(go())["paused"]["code"] == "USAGE_LIMIT"
+    h.server.close()
+
+
+def test_the_line_says_when_the_plans_5_hour_window_resets(tmp_path, fake_list):
+    """For the app's "When usage resets": RESET_MARGIN past the reset the tool last gave, kept
+    when Tearsheet closes, and gone once it has passed."""
+    reset = datetime(2026, 11, 5, 3, 0, tzinfo=UTC)
+    info = {"type": "five_hour", "utilization": 0.3, "resets_at": int(reset.timestamp())}
+    h = Harness(tmp_path, ai_default=_with_usage(info))
+
+    async def go():
+        await h.server.start()
+        before = await h.call("get_line", {})
+        await h.call("run_report", {"query": "T0"}, id_=2)
+        await h.finish()
+        after = await h.call("get_line", {}, id_=3)
+        return before["result"], after["result"]
+
+    before, after = run(go())
+    assert before["usage_resets_at"] is None
+    assert after["usage_resets_at"] == (reset + RESET_MARGIN).isoformat()
+    h.server.close()
+
+    again = Harness(tmp_path)
+
+    async def read():
+        await again.server.start()
+        kept = await again.call("get_line", {})
+        again.server.now = lambda: reset
+        gone = await again.call("get_line", {}, id_=2)
+        return kept["result"], gone["result"]
+
+    kept, gone = run(read())
+    assert kept["usage_resets_at"] == after["usage_resets_at"]
+    assert gone["usage_resets_at"] is None
+    again.server.close()
+
+
+def test_a_usage_limits_reset_is_known_too(tmp_path, fake_list):
+    def limited(request):
+        if request.task == "narrate":
+            return AIUsageLimit("Limit.", reset_at="2026-11-05T03:00:00+00:00")
+        return clean_ai(request)
+
+    h = Harness(tmp_path, ai_default=limited)
+
+    async def go():
+        await h.server.start()
+        await h.call("run_report", {"query": "T0"})
+        await h.finish()
+        return (await h.call("get_line", {}, id_=2))["result"]
+
+    assert run(go())["usage_resets_at"] == "2026-11-05T03:02:00+00:00"
+    h.server.close()
+
+
+def test_quick_adds_the_watchlist_and_peers_without_a_report(tmp_path, fake_list):
+    h = Harness(tmp_path)
+
+    async def go():
+        await h.server.start()
+        before = await h.call("line_groups", {})
+        await h.call("add_to_watchlist", {"queries": ["T12", "T3"]}, id_=2)
+        await h.call("run_report", {"query": "T0"}, id_=3)
+        await h.finish()
+        after = await h.call("line_groups", {}, id_=4)
+        watched = await h.call("plan_line", {"group": "watchlist"}, id_=5)
+        peers = await h.call("plan_line", {"group": "peers"}, id_=6)
+        return before["result"], after["result"], watched["result"], peers["result"]
+
+    before, after, watched, peers = run(go())
+    assert (before["watchlist"], before["peers"]) == (0, 0)
+    # T0's sector is T0 to T9: the nine others are its peers, none with a report.
+    assert (after["watchlist"], after["peers"]) == (2, 9)
+    assert [i["ticker"] for i in watched["items"]] == ["T3", "T12"]  # largest weight first
+    assert [i["ticker"] for i in peers["items"]] == [f"T{i}" for i in range(1, 10)]
+    h.server.close()
+
+
 # --- the quick adds, and leaving out companies with a report, through the engine ----------------
 
 
@@ -1099,6 +1431,8 @@ def test_quick_adds_the_whole_list_a_sector_or_the_rest(tmp_path, fake_list):
         "rest": 20,
         "sectors": [{"name": "Industrials", "count": 10}, {"name": "Utilities", "count": 10}],
         "out_of_date": 0,
+        "watchlist": 0,
+        "peers": 0,
     }
     assert after["result"]["rest"] == 19  # T0 has a finished report now
     # FakeData writes no news or trends: T0's report has sections no version wrote.

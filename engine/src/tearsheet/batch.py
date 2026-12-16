@@ -21,7 +21,11 @@ until the limit resets (`wait_until`, from the reset time the tool gave, or an h
 none), then resumes the stopped report and goes on. Liam's plan is also kept from running out
 between reports: past 80% of its 5-hour window the line waits for that window to reset, so Liam
 keeps the last 20%; past 80% of its weekly window the line asks him before it goes on, once a
-week. A wait never survives a quit: the line comes back paused.
+week. Such a wait never survives a quit: the line comes back paused.
+
+A line can also be set to start later (`schedule`, Liam, 15 Dec 2026): it is paused as SCHEDULED
+until its time, then starts by itself. That wait is Liam's own, so it does survive a quit, unless
+its time passed while Tearsheet was closed.
 """
 
 from __future__ import annotations
@@ -53,6 +57,8 @@ PAUSE_CODES = frozenset(
 )
 # The pause a line comes back with when Tearsheet opens again.
 REOPENED = "REOPENED"
+# Liam chose when the line starts (schedule): it waits until then.
+SCHEDULED = "SCHEDULED"
 # No internet: OFFLINE_AFTER reports in a row couldn't reach SEC, Massive or FRED at all. The
 # line waits OFFLINE_WAIT, then writes those companies again and goes on, instead of failing
 # every company left.
@@ -139,8 +145,8 @@ class Pause:
     fix_command: str | None = None
     # The stopped report that Resume carries on with, if there is one.
     run_id: str | None = None
-    # When the line carries on by itself (ISO, UTC): a usage limit's reset, or the 5-hour
-    # window's. None: it waits for Liam.
+    # When the line carries on by itself (ISO, UTC): a usage limit's reset, the 5-hour window's,
+    # or the time Liam chose. None: it waits for Liam.
     wait_until: str | None = None
     # The plan's usage behind a USAGE_HIGH or USAGE_WEEK pause, 0 to 1; None when the tool only
     # warned, without a number.
@@ -741,6 +747,19 @@ class ReportLine:
         self.paused = Pause(code, message)
         return True
 
+    def schedule(self, at: datetime, now: datetime) -> bool:
+        """Hold the companies waiting until `at`, when the line starts by itself (wake); carry_on
+        starts it sooner. Nothing changes when the time is already past, no report is waiting, or
+        a pause is set, so a schedule never hides a problem. Says whether the line was held."""
+        if not self.waiting or self.paused is not None or at <= now:
+            return False
+        self.paused = Pause(
+            SCHEDULED,
+            "The line starts at the time you chose.",
+            wait_until=at.astimezone(UTC).isoformat(),
+        )
+        return True
+
     def carry_on(self, now: datetime | None = None) -> None:
         """Go on with the companies still waiting (after Tearsheet opened again, or past a
         stopped report without resuming it). Past the weekly 80%, the yes holds until the week
@@ -799,6 +818,8 @@ class ReportLine:
     def remove(self, ticker: str) -> bool:
         before = len(self.waiting)
         self.waiting = [e for e in self.waiting if e.ticker != ticker]
+        if not self.waiting and self.paused is not None and self.paused.code == SCHEDULED:
+            self.paused = None  # nothing is left to start
         return len(self.waiting) < before
 
     def clear(self) -> None:
@@ -830,11 +851,13 @@ class ReportLine:
         )
 
     @classmethod
-    def loads(cls, text: str | None) -> ReportLine:
+    def loads(cls, text: str | None, *, now: datetime | None = None) -> ReportLine:
         """The line as it was when Tearsheet closed. A report being written then goes first in
         the line, resumed where it stopped (or started again if its run can't be resumed); a
         line with anything waiting comes back paused, and a wait for a usage limit to reset
-        waits for Liam instead."""
+        waits for Liam instead. A line set to start later keeps its time while that is still to
+        come (`now`); one whose time passed while Tearsheet was closed waits for Liam, so reports
+        meant for the night don't start in the morning by themselves."""
         try:
             data = json.loads(text) if text else {}
         except ValueError:
@@ -854,7 +877,13 @@ class ReportLine:
             finished=[_entry(e) for e in data.get("finished") or []],
             week_ok_until=data.get("week_ok_until"),
         )
-        if paused and not writing:
+        if paused and waiting and paused.get("code") == SCHEDULED:
+            kept = _pause(paused)
+            if _gone(kept.wait_until, now or datetime.now(UTC)):
+                n = _plural(len(waiting), "report was", "reports were")
+                kept = Pause(REOPENED, f"{n} set to start while Tearsheet was closed.")
+            line.paused = kept
+        elif paused and not writing:
             line.paused = _pause({**paused, "wait_until": None})
         else:
             line.paused = Pause(

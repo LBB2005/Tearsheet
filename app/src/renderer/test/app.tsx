@@ -1,7 +1,7 @@
 // Starts the whole app, as main.tsx does, on the fake bridge (bridge.ts), and waits until it has
 // opened on its first page.
 
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect } from 'vitest'
 
@@ -50,6 +50,14 @@ export async function renderApp(opts: { setupDone?: boolean; advanceTimers?: (ms
 export const win = () => document.querySelector('.win') as HTMLElement
 
 export const sidebarButton = () => screen.getByRole('button', { name: /the sidebar$/ })
+
+// Write a report on one company from the New report page: typed, picked from the list, and started
+// with the plan's button.
+export async function writeReport(user: User, ticker = 'NVDA') {
+  await user.type(screen.getByRole('combobox', { name: 'Look up a company' }), ticker.toLowerCase().slice(0, 2))
+  await user.click(await within(screen.getByRole('listbox', { name: 'Companies' })).findByRole('option', { name: new RegExp(ticker) }))
+  await user.click(await screen.findByRole('button', { name: /^(Write|Update) 1 report$|^Add 1 to the line$/ }))
+}
 
 // Open a company's report from the sidebar and wait for it to load.
 export async function openReport(user: User, ticker = 'AAPL') {

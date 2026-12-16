@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { CompanyRow, Grade, PredictionSummary } from '../../shared/protocol'
-import { greeting, shortName, sinceLines, type SinceInput } from './since'
+import { shortName, sinceLines, type SinceInput } from './since'
 
 const NOW = new Date(2026, 10, 6, 9, 30) // Fri Nov 6, 2026, the morning after the Nov 5 close
 
@@ -213,22 +213,6 @@ describe('shortName', () => {
     expect(shortName('Walt Disney Company (The)')).toBe('Walt Disney Company (The)')
     expect(shortName('The Hershey Company')).toBe('The Hershey Company')
     expect(shortName('Inc.')).toBe('Inc.')
-  })
-})
-
-describe('greeting', () => {
-  it('welcomes a new user, whatever the time', () => {
-    expect(greeting(new Date(2026, 10, 6, 9), true)).toBe('Welcome to Tearsheet')
-    expect(greeting(new Date(2026, 10, 6, 20), true)).toBe('Welcome to Tearsheet')
-  })
-
-  it('says good morning before 12, good afternoon before 18, and good evening after', () => {
-    expect(greeting(new Date(2026, 10, 6, 0, 0), false)).toBe('Good morning')
-    expect(greeting(new Date(2026, 10, 6, 11, 59), false)).toBe('Good morning')
-    expect(greeting(new Date(2026, 10, 6, 12, 0), false)).toBe('Good afternoon')
-    expect(greeting(new Date(2026, 10, 6, 17, 59), false)).toBe('Good afternoon')
-    expect(greeting(new Date(2026, 10, 6, 18, 0), false)).toBe('Good evening')
-    expect(greeting(new Date(2026, 10, 6, 23, 59), false)).toBe('Good evening')
   })
 })
 

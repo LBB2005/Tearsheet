@@ -1,17 +1,20 @@
-// The home page (New report): the look-up field, the companies to try or reopen, the problems at
-// the top, and what happens once a report starts: the run view, its steps, Cancel and Resume, and
-// the report opening when it is ready. Also the look-up box (⌘K) on the other pages.
+// The New report page, which is the home page: the big box and its list, the plan that opens under
+// it, the companies to try or reopen, the problems under the box, and what happens once a report
+// starts: the run view, its steps, Cancel and Resume, and the report opening when it is ready. Also
+// the look-up box (⌘K) on the other pages. (home/Composer.test.tsx has the box on its own.)
 
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, test, vi } from 'vitest'
 
 import { FAILURES } from '../../shared/install'
 import type { LineItem, LinePlan } from '../../shared/protocol'
-import { renderApp, win } from '../test/app'
+import { renderApp, win, writeReport } from '../test/app'
 import { bridge, emit, endInstall, fail, inState, line, LINE_GROUPS, lineItem, menu, ok, progress, settings, TOOLS } from '../test/bridge'
 
 const field = () => screen.getByRole('combobox', { name: 'Look up a company' })
 const hits = () => within(screen.getByRole('listbox', { name: 'Companies' }))
+const plan = () => within(screen.getByRole('group', { name: 'The plan' }))
+const companies = () => within(screen.getByRole('list', { name: 'Companies to write' }))
 const toolbarTitle = () => document.querySelector('.top .ttl')?.textContent
 
 describe('the look-up field', () => {
@@ -37,7 +40,7 @@ describe('the look-up field', () => {
     expect(field()).toHaveValue('')
   })
 
-  test('Return starts a report on the company picked, and the run view takes the page', async () => {
+  test('Return adds the company picked, and ⌘↩ writes it: the run view takes the page', async () => {
     const { user } = await renderApp()
     bridge.searchCompanies.mockResolvedValue(ok([
       { ticker: 'NVDA', name: 'NVIDIA Corp', sector: null, cik: 1045810, report_id: null, report_date: null },
@@ -49,10 +52,17 @@ describe('the look-up field', () => {
     expect(hits().getByRole('option', { name: /NFLX/ })).toHaveAttribute('aria-selected', 'true')
     await user.keyboard('{ArrowDown}{ArrowUp}{ArrowUp}{ArrowUp}')
     expect(hits().getByRole('option', { name: /NFLX/ })).toHaveAttribute('aria-selected', 'true')
+    bridge.planLine.mockResolvedValueOnce(ok({ items: [lineItem('NFLX')], skipped: [], line: line() }))
     await user.keyboard('{Enter}')
+    expect(await companies().findByText('NFLX')).toBeInTheDocument()
+    expect(field()).toHaveValue('')
+    expect(field()).toHaveFocus()
+    expect(bridge.runReport).not.toHaveBeenCalled()
+    await screen.findByRole('button', { name: 'Write 1 report' })
+    await user.keyboard('{Meta>}{Enter}{/Meta}')
     expect(bridge.runReport).toHaveBeenCalledWith('NFLX')
     expect(await screen.findByRole('region', { name: 'Report progress' })).toBeInTheDocument()
-    expect(toolbarTitle()).toBe('NFLXWriting the report, about 5 min left')
+    expect(toolbarTitle()).toBe('New reportThe report line is running')
   })
 
   test('the list stays on screen while the next answer comes, and closes when the field loses the cursor', async () => {
@@ -68,27 +78,28 @@ describe('the look-up field', () => {
     await act(async () => answer(ok([])))
     expect(screen.getByRole('listbox', { name: 'Companies' })).toBe(box)
     // Elsewhere: it closes, and comes back with the cursor.
-    await user.click(screen.getByRole('heading', { name: 'Which company today?' }))
+    await user.click(screen.getByRole('heading', { level: 2, name: 'New report' }))
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(field()).toHaveAttribute('aria-expanded', 'false')
     await user.click(field())
     expect(screen.getByRole('listbox', { name: 'Companies' })).toBeInTheDocument()
   })
 
-  test('Return pressed before the look-up answers starts the first company it finds', async () => {
+  test('Return pressed before the look-up answers adds the first company it finds', async () => {
     const { user } = await renderApp()
     await user.type(field(), 'nvd')
     await screen.findByRole('listbox', { name: 'Companies' })
     let answer: (v: Awaited<ReturnType<typeof bridge.searchCompanies>>) => void = () => undefined
     bridge.searchCompanies.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
     await user.type(field(), 'a{Enter}')
-    expect(bridge.runReport).not.toHaveBeenCalled()
+    expect(bridge.planLine).not.toHaveBeenCalled()
     await act(async () => answer(ok([{ ticker: 'NVDA', name: 'NVIDIA Corp', sector: null, cik: 1045810, report_id: null, report_date: null }])))
     // Only the answer for the text Return was pressed on counts.
-    await waitFor(() => expect(bridge.runReport).toHaveBeenCalledWith('NVDA'))
+    expect(await companies().findByText('NVIDIA Corp')).toBeInTheDocument()
+    expect(bridge.planLine).toHaveBeenCalledWith(['NVDA'], expect.anything())
   })
 
-  test('a Return cancelled with Esc starts nothing later, when the same text is typed again', async () => {
+  test('a Return cancelled with Esc adds nothing later, when the same text is typed again', async () => {
     const { user } = await renderApp()
     await user.type(field(), 'nvd')
     await screen.findByRole('listbox', { name: 'Companies' })
@@ -96,21 +107,21 @@ describe('the look-up field', () => {
     bridge.searchCompanies.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
     await user.type(field(), 'a{Enter}{Escape}')
     await act(async () => answer(ok([{ ticker: 'NVDA', name: 'NVIDIA Corp', sector: null, cik: 1045810, report_id: null, report_date: null }])))
-    expect(bridge.runReport).not.toHaveBeenCalled()
+    expect(bridge.planLine).not.toHaveBeenCalled()
     // Later, typed again just to look at it.
     await user.type(field(), 'nvda')
     await screen.findByRole('listbox', { name: 'Companies' })
     await act(async () => new Promise((r) => setTimeout(r, 50)))
-    expect(bridge.runReport).not.toHaveBeenCalled()
+    expect(bridge.planLine).not.toHaveBeenCalled()
   })
 
-  test('a report that doesn’t start says why in the field’s place', async () => {
+  test('a report that doesn’t start says why under the box, and the company stays in it', async () => {
     const { user } = await renderApp()
     bridge.runReport.mockResolvedValue(fail('busy', 'GRADING_IN_PROGRESS'))
-    await user.type(field(), 'a')
-    await user.click(await hits().findByRole('option', { name: /AAPL/ }))
+    await writeReport(user, 'AAPL')
     expect(await screen.findByRole('alert')).toHaveTextContent('Tearsheet is grading past predictions first. Try again in a few minutes.')
     expect(screen.queryByRole('listbox')).toBeNull()
+    expect(companies().getByText('AAPL')).toBeInTheDocument()
     await user.type(field(), 'p')
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -127,18 +138,34 @@ describe('below the field', () => {
   test('a new user is offered four companies to try', async () => {
     bridge.listCompanies.mockResolvedValue(ok([]))
     const { user } = await renderApp()
-    expect(await screen.findByText('Try')).toBeInTheDocument()
-    expect(screen.getByText('Your reports will show here.')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Costco' }))
+    const tries = within(await screen.findByRole('group', { name: 'Try' }))
+    expect(screen.getByText(/^Your first report takes about 20 minutes\./)).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Or start from' })).toBeNull()
+    bridge.planLine.mockResolvedValueOnce(ok({ items: [lineItem('COST')], skipped: [], line: line() }))
+    await user.click(tries.getByRole('button', { name: 'Costco' }))
+    await user.click(await screen.findByRole('button', { name: 'Write 1 report' }))
     expect(bridge.runReport).toHaveBeenCalledWith('COST')
   })
 
   test('a returning user gets their recent companies, which open their reports', async () => {
     const { user } = await renderApp()
-    const recent = screen.getByText('Recent').parentElement as HTMLElement
+    const recent = screen.getByRole('region', { name: 'Recent' })
     await user.click(within(recent).getByRole('button', { name: /MSFT/ }))
     expect(win()).toHaveClass('on-report')
     await waitFor(() => expect(bridge.getReport).toHaveBeenCalledWith('r-msft-1', expect.objectContaining({ view: 'summary' })))
+  })
+
+  test('the five stages, Recent and Since show under an empty box, and give way to the plan', async () => {
+    const { user } = await renderApp()
+    const stages = screen.getByRole('list', { name: 'What a report goes through' })
+    expect(within(stages).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['1Gather the data', '2Score and range', '3Read the filings', '4Write the sections', '5Check every claim'])
+    await user.type(field(), 'nvda,')
+    expect(screen.queryByRole('list', { name: 'What a report goes through' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Recent' })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Or start from' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(screen.getByRole('list', { name: 'What a report goes through' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Recent' })).toBeInTheDocument()
   })
 
   test('“Since you were last here” offers to add a missing FRED key, with FRED’s notice and terms', async () => {
@@ -156,7 +183,6 @@ describe('below the field', () => {
 })
 
 describe('several companies with a report', () => {
-  const card = () => within(screen.getByRole('group', { name: 'Several reports' }))
   // Update entries as the engine plans them: whatever is out of date at their turn.
   const update = (ticker: string, over: Partial<LineItem> = {}) => lineItem(ticker, { kind: 'update', sections: null, statuses: [], calls: 4, calls_max: 4, official: false, ...over })
   const UPDATES: LinePlan = {
@@ -173,36 +199,46 @@ describe('several companies with a report', () => {
     bridge.planLine.mockImplementationOnce(() => new Promise((resolve) => (answer = (plan) => resolve(ok(plan)))))
     return (plan: LinePlan) => act(async () => answer(plan))
   }
+  // A list pasted whole is checked once, as one.
+  const paste = async (user: Awaited<ReturnType<typeof renderApp>>['user'], text = 'nvda, msft, jpm') => {
+    await user.click(field())
+    await user.paste(text)
+  }
+  // The plan's tiles as they read: "2 updates", "3 min about", "8 AI calls".
+  const tiles = () => Array.from(document.querySelectorAll('.ptiles > div')).map((d) => Array.from(d.children).map((c) => c.textContent).join(' '))
+  const choice = () => within(plan().getByRole('radiogroup', { name: 'Companies with a report' }))
+  const left = () => within(plan().getByRole('group', { name: 'Left out' }))
 
-  test('the plan card offers update, full or leave out, update first', async () => {
+  test('the plan offers update, full or leave out, update first', async () => {
     bridge.planLine.mockResolvedValue(ok(UPDATES))
     const { user } = await renderApp()
-    await user.type(field(), 'nvda, msft, jpm{Enter}')
+    await paste(user)
     expect(bridge.planLine).toHaveBeenLastCalledWith(['nvda', 'msft', 'jpm'], { group: undefined, sector: undefined, existing: 'update' })
-    expect(await card().findByText('Update 2 reports, one after another?')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Update 2 reports' })).toBeEnabled()
     // Two updates of 4 calls, with no typical report yet: 2 × (60 s + 4 × 4 s) = 152 s.
-    expect(card().getByText(/^2 updates, 1 up to date\. About 8 AI calls, about 3 min\. None will be official predictions; the next 2 open Dec 8/)).toBeInTheDocument()
-    expect(within(card().getByRole('group', { name: 'Left out' })).getByText('1 company is up to date')).toBeInTheDocument()
-    const choice = () => within(card().getByRole('radiogroup', { name: 'Companies with a report' }))
-    expect(choice().getAllByRole('radio').map((r) => r.closest('label')?.textContent)).toEqual(['Update what’s out of date', 'Write full reports', 'Leave out'])
+    expect(tiles()).toEqual(['2 updates', '3 min about', '8 AI calls'])
+    expect(plan().getByText(/^None will be official predictions; the next 2 open Dec 8/)).toBeInTheDocument()
+    expect(left().getByText('is up to date', { exact: false })).toHaveTextContent('JPM is up to date')
+    expect(choice().getAllByRole('radio').map((r) => r.textContent)).toEqual(['Update what’s out of date', 'Write full reports', 'Leave out'])
     expect(choice().getByRole('radio', { name: 'Update what’s out of date' })).toBeChecked()
 
     // Each choice asks the engine again.
     bridge.planLine.mockResolvedValue(ok(FULL))
     await user.click(choice().getByRole('radio', { name: 'Write full reports' }))
     expect(bridge.planLine).toHaveBeenLastCalledWith(['nvda', 'msft', 'jpm'], { group: undefined, sector: undefined, existing: 'full' })
-    expect(await card().findByText('Write 3 reports, one after another?')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Write 3 reports' })).toBeInTheDocument()
     expect(choice().getByRole('radio', { name: 'Write full reports' })).toBeChecked()
     bridge.planLine.mockResolvedValue(ok(LEAVE))
     await user.click(choice().getByRole('radio', { name: 'Leave out' }))
     expect(bridge.planLine).toHaveBeenLastCalledWith(['nvda', 'msft', 'jpm'], { group: undefined, sector: undefined, existing: 'leave' })
-    expect(await card().findByText('None of these can be written')).toBeInTheDocument()
-    expect(within(card().getByRole('group', { name: 'Left out' })).getByText('3 companies have a report')).toBeInTheDocument()
+    expect(await plan().findByText('None of these can be written')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Write the reports' })).toBeDisabled()
+    expect(left().getAllByText(/has a report from Nov 2/)).toHaveLength(3)
 
-    // Start sends the choice, so the line writes what the card said.
+    // The button sends the choice, so the line writes what the plan said.
     bridge.planLine.mockResolvedValue(ok(UPDATES))
     await user.click(choice().getByRole('radio', { name: 'Update what’s out of date' }))
-    await user.click(await card().findByRole('button', { name: 'Start 2 reports' }))
+    await user.click(await screen.findByRole('button', { name: 'Update 2 reports' }))
     expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA', 'MSFT'], { existing: 'update' })
   })
 
@@ -211,88 +247,108 @@ describe('several companies with a report', () => {
     const MIXED: LinePlan = { ...UPDATES, items: [...UPDATES.items, lineItem('LULU', { kind: 'full', official: false })] }
     bridge.planLine.mockResolvedValue(ok(MIXED))
     const { user } = await renderApp()
-    await user.type(field(), 'nvda, msft, lulu{Enter}')
-    expect(await card().findByText('Update 2 and write 1 report, one after another?')).toBeInTheDocument()
-    expect(card().getByText(/^2 updates, 1 full report, 1 up to date\./)).toBeInTheDocument()
-    await user.click(card().getByRole('button', { name: 'Start 3 reports' }))
+    await paste(user, 'nvda, msft, lulu')
+    const start = await screen.findByRole('button', { name: 'Write 3 reports' })
+    expect(tiles()[0]).toBe('3 reports, 2 of them updates')
+    await user.click(start)
     expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA', 'MSFT', 'LULU'], { existing: 'update' })
   })
 
-  test('the choice goes back to Update once the card is put away', async () => {
+  test('the choice goes back to Update once the box is cleared', async () => {
     bridge.planLine.mockResolvedValue(ok(UPDATES))
     const { user } = await renderApp()
-    await user.type(field(), 'nvda, msft, jpm{Enter}')
+    await paste(user)
     bridge.planLine.mockResolvedValue(ok(FULL))
-    await user.click(await card().findByRole('radio', { name: 'Write full reports' }))
-    await waitFor(() => expect(card().getByRole('radio', { name: 'Write full reports' })).toBeChecked())
-    await user.click(card().getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByRole('group', { name: 'Several reports' })).toBeNull()
+    await user.click(await plan().findByRole('radio', { name: 'Write full reports' }))
+    await screen.findByRole('button', { name: 'Write 3 reports' })
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(screen.queryByRole('group', { name: 'The plan' })).toBeNull()
+    expect(field()).toHaveFocus()
     bridge.planLine.mockResolvedValue(ok(UPDATES))
-    await user.keyboard('{Enter}')
+    await paste(user)
     expect(bridge.planLine).toHaveBeenLastCalledWith(['nvda', 'msft', 'jpm'], { group: undefined, sector: undefined, existing: 'update' })
-    expect(await card().findByRole('radio', { name: 'Update what’s out of date' })).toBeChecked()
+    expect(await plan().findByRole('radio', { name: 'Update what’s out of date' })).toBeChecked()
   })
 
-  test('a choice whose check fails says why', async () => {
+  test('a choice whose check fails says why, and the plan stays as it was', async () => {
     bridge.planLine.mockResolvedValueOnce(ok(UPDATES))
     const { user } = await renderApp()
-    await user.type(field(), 'nvda, msft, jpm{Enter}')
+    await paste(user)
     bridge.planLine.mockResolvedValueOnce(fail('SEC isn’t answering right now, so the plan couldn’t be checked. Try again later.'))
-    await user.click(await card().findByRole('radio', { name: 'Leave out' }))
+    await user.click(await plan().findByRole('radio', { name: 'Leave out' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('SEC isn’t answering right now')
+    expect(choice().getByRole('radio', { name: 'Update what’s out of date' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Update 2 reports' })).toBeEnabled()
+  })
+
+  test('Write it anyway asks for a full report on a company left out, and keeps the rest', async () => {
+    bridge.planLine.mockResolvedValueOnce(ok(UPDATES))
+    const { user } = await renderApp()
+    await paste(user)
+    bridge.planLine.mockResolvedValueOnce(ok({ items: [lineItem('JPM', { kind: 'full', official: false })], skipped: [], line: line(), next_slots: [] }))
+    await user.click(await plan().findByRole('button', { name: 'Write JPM anyway' }))
+    expect(bridge.planLine).toHaveBeenLastCalledWith(['JPM'], { group: undefined, sector: undefined, existing: 'full' })
+    await user.click(await screen.findByRole('button', { name: 'Write 3 reports' }))
+    // Each goes as it was planned: the updates, then the full report.
+    expect(bridge.addToLine.mock.calls).toEqual([
+      [['NVDA', 'MSFT'], { existing: 'update' }],
+      [['JPM'], { existing: 'full' }]
+    ])
   })
 
   test('the Out of date chip asks for the out_of_date group', async () => {
     bridge.lineGroups.mockResolvedValue(ok({ ...LINE_GROUPS, out_of_date: 42 }))
     bridge.planLine.mockResolvedValue(ok(UPDATES))
     const { user } = await renderApp()
-    const adds = within(await screen.findByRole('group', { name: 'Add a group' }))
-    await user.click(adds.getByRole('button', { name: /Out of date\s*42/ }))
+    const starts = within(await screen.findByRole('group', { name: 'Or start from' }))
+    await user.click(starts.getByRole('button', { name: /Out of date\s*42/ }))
     expect(bridge.planLine).toHaveBeenLastCalledWith([], { group: 'out_of_date', sector: undefined, existing: 'update' })
-    expect(await card().findByText('Update 2 reports, one after another?')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Update 2 reports' })).toBeInTheDocument()
     // It only ever updates, so there is no choice to make.
-    expect(card().queryByRole('radiogroup')).toBeNull()
-    await user.click(card().getByRole('button', { name: 'Start 2 reports' }))
+    expect(plan().queryByRole('radiogroup', { name: 'Companies with a report' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Update 2 reports' }))
     expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA', 'MSFT'], { existing: 'update' })
   })
 
   test('the Out of date chip is left off when nothing is out of date', async () => {
     bridge.lineGroups.mockResolvedValue(ok({ ...LINE_GROUPS, out_of_date: 0 }))
     await renderApp()
-    const adds = within(await screen.findByRole('group', { name: 'Add a group' }))
-    expect(adds.getByRole('button', { name: /All S&P 500/ })).toBeInTheDocument()
-    expect(adds.queryByRole('button', { name: /Out of date/ })).toBeNull()
+    const starts = within(await screen.findByRole('group', { name: 'Or start from' }))
+    expect(starts.getByRole('button', { name: /All S&P 500/ })).toBeInTheDocument()
+    expect(starts.queryByRole('button', { name: /Out of date/ })).toBeNull()
   })
 
-  test('the card shows progress while the plan checks', async () => {
+  test('the plan shows progress while it checks', async () => {
     const { user } = await renderApp()
-    // The first check: before there is a card, the line under the field counts.
     let answer = held()
-    await user.click(within(await screen.findByRole('group', { name: 'Add a group' })).getByRole('button', { name: /All S&P 500/ }))
-    expect(await screen.findByText('Checking…')).toBeInTheDocument()
+    await user.click(within(await screen.findByRole('group', { name: 'Or start from' })).getByRole('button', { name: /All S&P 500/ }))
+    // The group is a chip of its own until the engine answers.
+    expect(companies().getByText('All S&P 500')).toBeInTheDocument()
+    expect(plan().getByRole('status')).toHaveTextContent('Checking…')
     emit('plan_progress', { done: 120, total: 500 })
-    expect(screen.getByText('Checking 120 of 500 companies…')).toBeInTheDocument()
+    expect(plan().getByRole('status')).toHaveTextContent('Checking 120 of 500 companies…')
     await answer(UPDATES)
-    expect(await card().findByText('Update 2 reports, one after another?')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Update 2 reports' })).toBeEnabled()
+    expect(companies().getAllByRole('listitem').map((li) => li.querySelector('b')?.textContent)).toEqual(['NVDA', 'MSFT', 'JPM'])
     expect(screen.queryByText(/Checking/)).toBeNull()
     // A note with no check under way says nothing.
     emit('plan_progress', { done: 10, total: 500 })
     expect(screen.queryByText(/Checking/)).toBeNull()
 
-    // A new choice checks again in the card, which holds Start and the choice until it answers.
-    bridge.planLine.mockResolvedValueOnce(ok(LEAVE))
-    await user.click(card().getByRole('radio', { name: 'Leave out' }))
-    expect(await card().findByText('None of these can be written')).toBeInTheDocument()
+    // A new choice checks again, which holds the button and the choice until it answers.
     answer = held()
-    await user.click(card().getByRole('radio', { name: 'Update what’s out of date' }))
-    expect(await card().findByText('Checking…')).toBeInTheDocument()
+    await user.click(choice().getByRole('radio', { name: 'Leave out' }))
+    expect(plan().getByRole('status')).toHaveTextContent('Checking…')
     emit('plan_progress', { done: 120, total: 500 })
-    expect(card().getByText('Checking 120 of 500 companies…')).toBeInTheDocument()
-    expect(card().getByRole('radio', { name: 'Write full reports' })).toBeDisabled()
-    await answer(UPDATES)
-    expect(await card().findByRole('button', { name: 'Start 2 reports' })).toBeEnabled()
-    expect(card().queryByText(/Checking/)).toBeNull()
-    expect(card().getByRole('radio', { name: 'Write full reports' })).toBeEnabled()
+    expect(plan().getByRole('status')).toHaveTextContent('Checking 120 of 500 companies…')
+    const asked = bridge.planLine.mock.calls.length
+    expect(choice().getByRole('radio', { name: 'Write full reports' })).toHaveAttribute('aria-disabled', 'true')
+    await user.click(choice().getByRole('radio', { name: 'Write full reports' }))
+    expect(bridge.planLine).toHaveBeenCalledTimes(asked)
+    expect(screen.getByRole('button', { name: 'Update 2 reports' })).toBeDisabled()
+    await answer(LEAVE)
+    expect(await plan().findByText('None of these can be written')).toBeInTheDocument()
+    expect(choice().getByRole('radio', { name: 'Write full reports' })).not.toHaveAttribute('aria-disabled')
   })
 })
 
@@ -348,8 +404,7 @@ describe('problems at the top', () => {
   test('a run a sign-out stopped offers the same Sign in again in its red box (the button off)', async () => {
     bridge.getInstallButton.mockResolvedValue(false)
     const { user } = await renderApp()
-    await user.type(field(), 'nv')
-    await user.click(await hits().findByRole('option', { name: /NVDA/ }))
+    await writeReport(user)
     await screen.findByRole('region', { name: 'Report progress' })
     emit('run_failed', { run_id: 'run-new', message: 'Claude Code is signed out.', code: 'AUTH_EXPIRED', step: 'narrate', fix_command: 'claude auth login', resumable: true })
     const box = within(await screen.findByRole('alert'))
@@ -372,33 +427,33 @@ describe('problems at the top', () => {
 
 describe('a report and the safety check', () => {
   const sidebar = () => within(screen.getByRole('complementary', { name: 'Sidebar' }))
-  const waiting = () => within(screen.getByRole('status', { name: 'Waiting for the safety check' }))
-  const pick = async (user: Awaited<ReturnType<typeof renderApp>>['user'], ticker = 'NVDA') => {
-    await user.type(field(), ticker.toLowerCase().slice(0, 2))
-    await user.click(await hits().findByRole('option', { name: new RegExp(ticker) }))
-  }
+  const waiting = () => within(screen.getByRole('region', { name: 'Waiting for the safety check' }))
 
   test('a report asked for while a check runs joins the line and waits for it, then starts', async () => {
     const { user } = await renderApp()
     emit('safety_progress', { tool: 'claude', n: 7, total: 25 })
-    await pick(user)
+    await writeReport(user)
     expect(bridge.runReport).not.toHaveBeenCalled()
     expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA'])
     expect(await screen.findByText('It starts when the safety check finishes.')).toBeInTheDocument()
     // The home page shows the report waiting, with the check's progress.
     emit('line_changed', line({ waiting: [lineItem('NVDA')] }))
-    expect(waiting().getByText('NVDA is in the line')).toBeInTheDocument()
-    expect(waiting().getByText('Starts when the safety check finishes (7 of 25).')).toBeInTheDocument()
+    expect(waiting().getByRole('status')).toHaveTextContent('1 report starts when the safety check finishes (7 of 25)')
+    expect(waiting().getByText('NVDA')).toBeInTheDocument()
     emit('safety_progress', { tool: 'claude', n: 8, total: 25 })
-    expect(waiting().getByText('Starts when the safety check finishes (8 of 25).')).toBeInTheDocument()
-    // A second one waits behind it.
+    expect(waiting().getByRole('status')).toHaveTextContent('1 report starts when the safety check finishes (8 of 25)')
+    // It can be taken back out while it waits.
+    await user.click(waiting().getByRole('button', { name: 'Take NVDA out of the line' }))
+    expect(bridge.removeFromLine).toHaveBeenCalledWith('NVDA')
+    // A second one joins behind it.
     bridge.addToLine.mockResolvedValueOnce(ok({ items: [lineItem('MSFT')], skipped: [], line: line({ waiting: [lineItem('NVDA'), lineItem('MSFT')] }) }))
     expect(field()).toHaveValue('')
-    await pick(user, 'MSFT')
-    expect(await screen.findByText('2 waiting. It starts when the safety check finishes and the ones before it are done.')).toBeInTheDocument()
+    await writeReport(user, 'MSFT')
+    expect(bridge.addToLine).toHaveBeenLastCalledWith(['MSFT'], { existing: 'update' })
+    expect(screen.queryByRole('group', { name: 'The plan' })).toBeNull()
     // The check passes, and the line starts its report: the run view follows it.
     emit('safety_done', { tool: 'claude', passed: true, finished: true })
-    expect(screen.queryByRole('status', { name: 'Waiting for the safety check' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Waiting for the safety check' })).toBeNull()
     emit('line_changed', line({ writing: lineItem('NVDA', { run_id: 'run-l1' }), waiting: [lineItem('MSFT')] }))
     expect(await screen.findByRole('region', { name: 'Report progress' })).toBeInTheDocument()
     expect(sidebar().getByRole('button', { name: /NVDA\s*writing…/ })).toBeInTheDocument()
@@ -407,7 +462,7 @@ describe('a report and the safety check', () => {
   test('on a brand-new install, the first report starts the full check and waits for it', async () => {
     bridge.getSettings.mockResolvedValue(ok(settings({ lockdown: {} })))
     const { user } = await renderApp()
-    await pick(user)
+    await writeReport(user)
     expect(bridge.runSafetyCheck).toHaveBeenCalledWith('claude')
     expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA'])
     expect(bridge.runReport).not.toHaveBeenCalled()
@@ -419,7 +474,7 @@ describe('a report and the safety check', () => {
     bridge.getSettings.mockResolvedValue(ok(settings({ lockdown: {} })))
     const { user } = await renderApp()
     emit('safety_done', { tool: 'claude', passed: true, finished: true })
-    await pick(user)
+    await writeReport(user)
     expect(bridge.runSafetyCheck).not.toHaveBeenCalled()
     expect(bridge.runReport).toHaveBeenCalledWith('NVDA')
   })
@@ -428,7 +483,7 @@ describe('a report and the safety check', () => {
     bridge.getSettings.mockResolvedValue(ok(settings({ lockdown: {} })))
     bridge.runSafetyCheck.mockResolvedValue(fail('Tearsheet is grading past predictions first.'))
     const { user } = await renderApp()
-    await pick(user)
+    await writeReport(user)
     expect(await screen.findByRole('alert')).toHaveTextContent('Tearsheet is grading past predictions first.')
     expect(bridge.addToLine).not.toHaveBeenCalled()
   })
@@ -436,18 +491,18 @@ describe('a report and the safety check', () => {
   test('a start the engine refuses because a check runs joins the line instead', async () => {
     bridge.runReport.mockResolvedValue(fail('The safety check is running.', 'SAFETY_CHECK_RUNNING'))
     const { user } = await renderApp()
-    await pick(user)
+    await writeReport(user)
     expect(bridge.addToLine).toHaveBeenCalledWith(['NVDA'])
     expect(await screen.findByText('It starts when the safety check finishes.')).toBeInTheDocument()
   })
 
   test('a resume refused while a check runs says to wait for it', async () => {
     const { user } = await renderApp()
-    await pick(user)
+    await writeReport(user)
     await screen.findByRole('region', { name: 'Report progress' })
     emit('run_failed', { run_id: 'run-new', message: 'You hit your usage limit.', code: 'USAGE_LIMIT', step: 'fetch', resumable: true })
     bridge.resume.mockResolvedValue(fail('The safety check is running.', 'SAFETY_CHECK_RUNNING'))
-    await user.click(screen.getByRole('button', { name: 'Resume' }))
+    await user.click(screen.getByRole('button', { name: 'Resume now' }))
     expect(await screen.findByText('The safety check is running. Resume the report once it finishes.')).toBeInTheDocument()
   })
 })
@@ -455,34 +510,38 @@ describe('a report and the safety check', () => {
 describe('a report being written', () => {
   const startNvda = async () => {
     const app = await renderApp()
-    await app.user.type(field(), 'nv')
-    await app.user.click(await hits().findByRole('option', { name: /NVDA/ }))
+    await writeReport(app.user)
     await screen.findByRole('region', { name: 'Report progress' })
     return app
   }
   const receipt = () => within(screen.getByRole('region', { name: 'Report progress' }))
+  const live = () => within(receipt().getByRole('list', { name: 'Under way' }))
   const stage = (name: string) => receipt().getByText(name, { selector: 'b' }).closest('li') as HTMLElement
   const tally = (t: Record<string, unknown>) => emit('run_tally', { run_id: 'run-new', tally: { writer: 'Claude Code', checker: 'Codex', ...t } })
 
-  test('writes down each stage on the receipt, with the time left in the toolbar and the sidebar', async () => {
+  test('writes down each stage on the card, with the time left there and in the sidebar', async () => {
     await startNvda()
     const sidebar = within(screen.getByRole('complementary', { name: 'Sidebar' }))
     expect(sidebar.getByRole('button', { name: /NVDA\s*writing…/ })).toHaveAttribute('aria-current', 'page')
-    expect(stage('Data')).toHaveAttribute('aria-current', 'step')
-    expect(within(stage('Data')).getByText('Finding the company and its peers', { selector: 'p' })).toBeInTheDocument()
+    expect(stage('Gather the data')).toHaveAttribute('aria-current', 'step')
+    expect(within(stage('Gather the data')).getByText('Finding the company and its peers', { selector: '.dt' })).toBeInTheDocument()
     emit('progress', { run_id: 'run-new', step_name: 'resolve', state: 'done' })
     emit('progress', { run_id: 'run-new', step_name: 'fetch', state: 'started' })
     tally({ companies: 9, prices: true, facts: 9, filings: 13, fetching: 'rates' })
-    expect(within(stage('Data')).getByText('Prices for 9 companies · SEC figures for 9 of 9 · 13 filings')).toBeInTheDocument()
-    expect(within(stage('Data')).getByText('Treasury yields from FRED')).toBeInTheDocument()
-    expect(receipt().getByText('NVDA · 8 peers')).toBeInTheDocument()
-    expect(within(stage('Evidence')).getByText('Usually about 2 min')).toBeInTheDocument()
-    expect(toolbarTitle()).toMatch(/^NVIDIA CorpWriting the report, about \d+ min left$/)
+    expect(within(stage('Gather the data')).getByText('Prices for 9 companies · SEC figures for 9 of 9 · 13 filings')).toBeInTheDocument()
+    expect(live().getByText('Treasury yields from FRED')).toBeInTheDocument()
+    expect(receipt().getByRole('heading', { name: 'NVDA NVIDIA Corp' })).toBeInTheDocument()
+    expect(receipt().getByText('so far').parentElement).toHaveTextContent(/^\d+:\d\d so far$/)
+    expect(receipt().getByText(/^about \d+ min left$/)).toBeInTheDocument()
+    expect(within(stage('Score and range')).getByText('Scored against 8 peers, then the price range')).toBeInTheDocument()
+    expect(within(stage('Read the filings')).getByText('about 2 min')).toBeInTheDocument()
+    expect(toolbarTitle()).toBe('New reportThe report line is running')
     expect(sidebar.getByRole('button', { name: /^Writing NVDA · \d+%\s*about \d+ min left$/ })).toBeInTheDocument()
-    expect(receipt().getByRole('progressbar', { name: 'How far the report has got' })).toBeInTheDocument()
+    expect(receipt().getByRole('progressbar', { name: 'AI calls' })).toHaveAttribute('aria-valuenow', '0')
+    expect(receipt().getByText('0 of about 35')).toBeInTheDocument()
     // Notes for some other run change nothing.
     emit('run_tally', { run_id: 'other', tally: { companies: 2, filings: 1 } })
-    expect(within(stage('Data')).getByText('Prices for 9 companies · SEC figures for 9 of 9 · 13 filings')).toBeInTheDocument()
+    expect(within(stage('Gather the data')).getByText('Prices for 9 companies · SEC figures for 9 of 9 · 13 filings')).toBeInTheDocument()
   })
 
   test('lists the AI reads under way, and counts them as they finish', async () => {
@@ -490,23 +549,26 @@ describe('a report being written', () => {
     for (const step of ['resolve', 'fetch', 'normalize', 'text', 'metrics', 'score', 'value', 'rate', 'news']) emit('progress', { run_id: 'run-new', step_name: step, state: 'done' })
     emit('progress', { run_id: 'run-new', step_name: 'extract', state: 'started' })
     tally({ articles: 12, reads_total: 23, reads_done: 4, evidence: 18, now: ['10-K Item 1A (Risk factors)', 'Reuters: NVIDIA ships Rubin'] })
-    expect(stage('Evidence')).toHaveAttribute('aria-current', 'step')
-    expect(within(stage('Evidence')).getByText('12 recent articles · 4 of 23 AI reads done · 18 pieces of evidence')).toBeInTheDocument()
-    expect(within(stage('Evidence')).getByText('10-K Item 1A (Risk factors)')).toBeInTheDocument()
-    expect(within(stage('Evidence')).getByText('Reuters: NVIDIA ships Rubin')).toBeInTheDocument()
-    expect(within(stage('Data')).getByText(/^\d+ s$|^\d+:\d\d$/)).toBeInTheDocument()
+    expect(stage('Read the filings')).toHaveAttribute('aria-current', 'step')
+    expect(within(stage('Read the filings')).getByText('12 recent articles · 4 of 23 AI reads done · 18 pieces of evidence')).toBeInTheDocument()
+    expect(live().getByText('10-K Item 1A (Risk factors)')).toBeInTheDocument()
+    expect(live().getByText('Reuters: NVIDIA ships Rubin')).toBeInTheDocument()
+    expect(receipt().getByText('4 of about 35')).toBeInTheDocument()
+    expect(within(stage('Gather the data')).getByText(/^\d+ s$|^\d+:\d\d$/)).toBeInTheDocument()
     tally({ articles: 12, reads_total: 23, reads_done: 23, evidence: 80, now: [] })
-    expect(within(stage('Evidence')).queryByText('10-K Item 1A (Risk factors)')).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Under way' })).toBeNull()
+    expect(receipt().getByText('23 of about 35')).toBeInTheDocument()
   })
 
   test('waits on a Done card with the time taken, the claims and the rating, until Open the report', async () => {
     const { user } = await startNvda()
     tally({ claims_kept: 41, claims_removed: 3, score: 58, rating: 'Hold' })
     emit('report_ready', { run_id: 'run-new', report_id: 'r-msft-1' })
-    expect(await receipt().findByText(/^Done in \d+:\d\d$/)).toBeInTheDocument()
-    expect(receipt().getByText('41 claims kept · 3 removed by Codex')).toBeInTheDocument()
-    expect(receipt().getByText('Rated Hold')).toHaveClass('pill', 'hold')
-    expect(toolbarTitle()).toBe('NVIDIA CorpThe report is ready')
+    expect(await receipt().findByText(/^NVDA report written in \d+:\d\d\.$/)).toBeInTheDocument()
+    expect(receipt().getByText('41 claims kept, 3 removed by Codex')).toBeInTheDocument()
+    expect(receipt().getByText('Hold')).toHaveClass('big', 'hold')
+    expect(receipt().getByText(/^Written, finished at \d+:\d\d [AP]M$/)).toBeInTheDocument()
+    expect(toolbarTitle()).toBe('New reportThe report is ready')
     expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
     const open = receipt().getByRole('button', { name: 'Open the report' })
     expect(open).toHaveFocus()
@@ -515,6 +577,26 @@ describe('a report being written', () => {
     await waitFor(() => expect(win()).toHaveClass('on-report'))
     expect(bridge.getReport).toHaveBeenCalledWith('r-msft-1', expect.anything())
     expect(bridge.listCompanies).toHaveBeenCalledTimes(3)
+  })
+
+  test('the Done card adds the report’s base price, and whether it is an official prediction', async () => {
+    await startNvda()
+    tally({ score: 58, rating: 'Hold' })
+    const numbers = (await bridge.getReportNumbers('r-msft-1')).result!
+    bridge.getReportNumbers.mockResolvedValue(ok({ ...numbers, range: { bear: 80, base: 120.5, bull: 160, readout: {} as never } }))
+    const rows = (await bridge.listCompanies()).result!
+    bridge.listCompanies.mockResolvedValue(ok(rows.map((c) => (c.report_id === 'r-msft-1' ? { ...c, official: true } : c))))
+    emit('report_ready', { run_id: 'run-new', report_id: 'r-msft-1' })
+    expect(await receipt().findByText(/Score 58, base \$120\.50\. It’s an official prediction, graded at 3, 6 and 12 months\./)).toBeInTheDocument()
+    expect(bridge.getReportNumbers).toHaveBeenCalledWith('r-msft-1')
+  })
+
+  test('Write more reports under the Done card goes back to the empty box', async () => {
+    const { user } = await startNvda()
+    emit('report_ready', { run_id: 'run-new', report_id: 'r-msft-1' })
+    await user.click(await screen.findByRole('button', { name: 'Write more reports' }))
+    expect(field()).toHaveFocus()
+    expect(screen.queryByRole('region', { name: 'Report progress' })).toBeNull()
   })
 
   test('New report from the Done card goes back to the home page', async () => {
@@ -565,15 +647,15 @@ describe('a report being written', () => {
     emit('run_failed', { run_id: 'run-new', message: 'You hit your usage limit.', code: 'USAGE_LIMIT', reset_at: '2026-11-07T18:00:00Z', step: 'fetch', resumable: true })
     // A run that stops brings the home page back with the reason.
     expect(win()).toHaveClass('on-home')
-    expect(screen.getByRole('alert')).toHaveTextContent('Your plan’s usage limit stopped the report')
-    expect(screen.getByText('You hit your usage limit.')).toBeInTheDocument()
-    expect(toolbarTitle()).toBe('NVIDIA CorpStopped while downloading the data')
-    expect(within(stage('Data')).getByText('Stopped')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Paused at your plan’s usage limit.')
+    expect(screen.getByRole('alert')).toHaveTextContent('You hit your usage limit.')
+    expect(toolbarTitle()).toBe('New reportStopped while downloading the data')
+    expect(within(stage('Gather the data')).getByText('Paused')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
-    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(receipt().queryByText(/left$/)).toBeNull()
 
     bridge.resume.mockResolvedValue(ok({ run_id: 'run-new', ticker: 'NVDA', name: 'NVIDIA Corp' }))
-    await user.click(screen.getByRole('button', { name: 'Resume' }))
+    await user.click(screen.getByRole('button', { name: 'Resume now' }))
     expect(bridge.resume).toHaveBeenCalledWith('run-new')
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(screen.getByRole('button', { name: 'Cancel run' })).toBeInTheDocument()
@@ -584,19 +666,19 @@ describe('a report being written', () => {
     emit('run_failed', { run_id: 'run-new', message: 'You hit your usage limit.', code: 'USAGE_LIMIT', step: 'fetch', resumable: true })
     let answer: (v: unknown) => void = () => undefined
     bridge.resume.mockReturnValue(new Promise((r) => (answer = r)) as never)
-    await user.click(screen.getByRole('button', { name: 'Resume' }))
+    await user.click(screen.getByRole('button', { name: 'Resume now' }))
     emit('progress', { run_id: 'run-new', step_name: 'resolve', state: 'done' })
     emit('progress', { run_id: 'run-new', step_name: 'fetch', state: 'started' })
     tally({ companies: 4, prices: true })
     await act(async () => answer(ok({ run_id: 'run-new', ticker: null, name: null })))
-    expect(await within(stage('Data')).findByText('Prices for 4 companies')).toBeInTheDocument()
-    expect(receipt().getByText('NVDA · 3 peers')).toBeInTheDocument()
+    expect(await within(stage('Gather the data')).findByText('Prices for 4 companies')).toBeInTheDocument()
+    expect(within(stage('Score and range')).getByText('Scored against 3 peers, then the price range')).toBeInTheDocument()
   })
 
   test('a run the safety check stopped offers the check, not Resume', async () => {
     await startNvda()
     emit('run_failed', { run_id: 'run-new', message: 'Claude Code ran a tool.', code: 'LOCKDOWN_FAILED', step: 'narrate' })
-    expect(screen.getByText('The safety check stopped the report')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('The safety check stopped the report. Claude Code ran a tool.')
     expect(screen.getByRole('button', { name: 'Run the check again' })).toBeInTheDocument()
     expect(screen.getByText('Safety check didn’t pass')).toBeInTheDocument()
   })
@@ -661,7 +743,7 @@ describe('a report being written', () => {
   test('a stopped run still offers Resume', async () => {
     await startNvda()
     emit('run_failed', { run_id: 'run-new', message: 'You hit your usage limit.', code: 'USAGE_LIMIT', step: 'narrate', resumable: true })
-    expect(within(screen.getByRole('alert')).getByRole('button', { name: 'Resume' })).toBeInTheDocument()
+    expect(within(screen.getByRole('alert')).getByRole('button', { name: 'Resume now' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull()
   })
 
@@ -876,8 +958,7 @@ describe('Sign in again with the Install button on', () => {
 
   test('the run view’s red box signs in the same way', async () => {
     const { user } = await renderApp()
-    await user.type(field(), 'nv')
-    await user.click(await hits().findByRole('option', { name: /NVDA/ }))
+    await writeReport(user)
     await screen.findByRole('region', { name: 'Report progress' })
     emit('run_failed', { run_id: 'run-new', message: 'Claude Code is signed out.', code: 'AUTH_EXPIRED', step: 'narrate', fix_command: 'claude auth login', resumable: true })
     const box = within(await screen.findByRole('alert'))

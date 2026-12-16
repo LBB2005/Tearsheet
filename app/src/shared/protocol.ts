@@ -66,10 +66,11 @@ export type ReportIds = [string, ...string[]];
 export type Cik1 = number;
 export type Pinned = boolean;
 export type Queries = string[];
-export type Group = ("all" | "sector" | "rest" | "out_of_date") | null;
+export type Group = ("all" | "sector" | "rest" | "watchlist" | "peers" | "out_of_date") | null;
 export type LineSector = string | null;
 export type Existing = "full" | "update" | "leave";
 export type Sections = ("business" | "risks" | "results" | "news" | "trends" | "watch")[] | null;
+export type LineStartAt = string | null;
 export type LineTicker = string;
 export type Cik2 = number | null;
 export type Limit2 = number;
@@ -718,6 +719,7 @@ export type Runs = number;
 export type LineCodeSeconds = number | null;
 export type Waiting = LineItem[];
 export type Finished1 = LineItem[];
+export type LineUsageResetsAt = string | null;
 export type SlotDayDay = string;
 export type SlotDayCount = number;
 export type Items3 = LineItem[];
@@ -731,6 +733,8 @@ export type All = number;
 export type Rest = number;
 export type Sectors = LineGroup[];
 export type LineOutOfDate = number;
+export type LineWatchlist = number;
+export type LinePeers = number;
 export type ListId5 = number;
 export type WatchName2 = string;
 export type Position1 = number;
@@ -988,6 +992,7 @@ export interface QueriesParams {
   sector?: LineSector;
   existing?: Existing;
   sections?: Sections;
+  start_at?: LineStartAt;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2443,8 +2448,8 @@ export interface LineSkip {
   kind: Kind2;
 }
 /**
- * Why the line waits: a problem that would stop every report after it, or REOPENED when
- * Tearsheet opened again with reports waiting.
+ * Why the line waits: a problem that would stop every report after it, REOPENED when
+ * Tearsheet opened again with reports waiting, or SCHEDULED until the time Liam chose.
  *
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
  * via the `definition` "LinePause".
@@ -2484,6 +2489,7 @@ export interface LineState {
   finished: Finished1;
   paused: LinePause | null;
   typical?: LineTypical | null;
+  usage_resets_at?: LineUsageResetsAt;
 }
 /**
  * A day official predictions open again: `count` companies' 30 days end on `day` (ISO, on
@@ -2538,6 +2544,8 @@ export interface LineGroups {
   rest: Rest;
   sectors: Sectors;
   out_of_date?: LineOutOfDate;
+  watchlist?: LineWatchlist;
+  peers?: LinePeers;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema

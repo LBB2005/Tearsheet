@@ -30,8 +30,9 @@ describe('the shared parts', () => {
     expect(rules.filter((r) => /(^|\s)\.sp$/.test(r.selector) && decl(r.body, 'animation')).map((r) => r.file)).toEqual(['styles.css'])
   })
 
-  test('Buy, Hold and Sell are the same round tag in the sidebar, the log and the finished report', () => {
-    for (const selector of ['.tag4', '.panels .pill', '.rcpt .pill']) {
+  // The finished report on the New report page says its rating in large letters instead.
+  test('Buy, Hold and Sell are the same round tag in the sidebar and the log', () => {
+    for (const selector of ['.tag4', '.panels .pill']) {
       const rule = rules.find((r) => r.selector === selector)
       expect(rule, selector).toBeDefined()
       expect(decl(rule!.body, 'border-radius'), selector).toMatch(/^(999px|var\(--r-pill\))$/)

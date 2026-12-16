@@ -86,8 +86,13 @@ contextBridge.exposeInMainWorld('tearsheet', {
       // An empty list is sent: it means the numbers only.
       ...(Array.isArray(opts.sections) ? { sections: opts.sections } : {})
     }),
-  addToLine: (queries: string[], opts: { existing?: 'full' | 'update' | 'leave'; sections?: SectionName[] } = {}) =>
-    call('addToLine', { queries, ...(opts.existing ? { existing: opts.existing } : {}), ...(Array.isArray(opts.sections) ? { sections: opts.sections } : {}) }),
+  addToLine: (queries: string[], opts: { existing?: 'full' | 'update' | 'leave'; sections?: SectionName[]; startAt?: string } = {}) =>
+    call('addToLine', {
+      queries,
+      ...(opts.existing ? { existing: opts.existing } : {}),
+      ...(Array.isArray(opts.sections) ? { sections: opts.sections } : {}),
+      ...(opts.startAt ? { start_at: opts.startAt } : {})
+    }),
   getLine: () => call('getLine', {}),
   removeFromLine: (ticker: string) => call('removeFromLine', { ticker }),
   clearLine: () => call('clearLine', {}),
