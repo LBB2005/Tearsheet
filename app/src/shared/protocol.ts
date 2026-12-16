@@ -568,6 +568,8 @@ export type Uncertainty1 = string | null;
 export type ReportId16 = string | null;
 export type Price2 = number | null;
 export type PriceDate3 = string | null;
+export type ReportPrice1 = number | null;
+export type ReportPriceDate = string | null;
 export type Cik24 = number;
 export type Total2 = (number | null)[];
 export type Dates2 = string[];
@@ -2128,6 +2130,8 @@ export interface PredictionSummary {
   report_id?: ReportId16;
   price?: Price2;
   price_date?: PriceDate3;
+  report_price?: ReportPrice1;
+  report_price_date?: ReportPriceDate;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema

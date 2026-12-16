@@ -4,6 +4,7 @@
 
 import type { PredictionSummary } from '../../shared/protocol'
 import { latest } from './log'
+import { sinceOf } from './since'
 
 // --- the good-pick consensus --------------------------------------------------------------------
 
@@ -40,10 +41,6 @@ export function checks(p: PredictionSummary, rule: Rule): Check[] {
     { key: 'score', label: `Peer score ${rule.minScore}+`, met: p.score != null && p.score >= rule.minScore },
     { key: 'chance', label: `Chance of beating peers ${rule.minChance}%+`, met: p.probability != null && p.probability * 100 >= rule.minChance - 1e-9 }
   ]
-}
-
-export function ruleText(rule: Rule): string {
-  return `${rule.need} of 4 agree: rated Buy · base case ${rule.minUpside}%+ above today’s price · peer score ${rule.minScore}+ · chance of beating peers ${rule.minChance}%+`
 }
 
 const clamp = (v: unknown, lo: number, hi: number, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : fallback)
@@ -91,6 +88,8 @@ export function saveRule(rule: Rule, store: Store | null = local()): void {
 export interface LogRow {
   p: PredictionSummary
   up: number | null
+  // The move since the report (log/since.ts), as a fraction.
+  since: number | null
   checks: Check[]
   met: number
   // The newest prediction for its company: only these can be good picks or go on the chart.
@@ -106,7 +105,7 @@ export function logRows(predictions: PredictionSummary[], rule: Rule): LogRow[] 
     const c = checks(p, rule)
     const met = c.filter((x) => x.met).length
     const newest = newestAt.get(p.cik) === p.run_at
-    return { p, up: upside(p), checks: c, met, newest, good: newest && met >= rule.need, graded: latest(p.grades).length > 0 }
+    return { p, up: upside(p), since: sinceOf(p), checks: c, met, newest, good: newest && met >= rule.need, graded: latest(p.grades).length > 0 }
   })
 }
 
@@ -149,6 +148,21 @@ export function applyFilters(rows: LogRow[], f: Filters): LogRow[] {
   return rows.filter((r) => passes(r, f))
 }
 
+// The rows behind the scoreboard and the matrix: every filter but the one they pick with, so
+// picking Buy leaves Hold and Sell on show to pick next, with their own numbers.
+export function applyExcept(rows: LogRow[], f: Filters, ...skip: Facet[]): LogRow[] {
+  const open = { ...f }
+  for (const facet of skip) open[facet] = []
+  return applyFilters(rows, open)
+}
+
+// Picks one option of a facet and nothing else, or lets it go when it is already the only one.
+export function only<T>(list: T[], value: T): T[] {
+  return list.length === 1 && list[0] === value ? [] : [value]
+}
+
+export const isFiltered = (f: Filters) => f.goodOnly || f.ratings.length + f.sectors.length + f.risks.length + f.grades.length > 0
+
 // Each option of a facet with how many rows it would show, given the other filters.
 export function facetCounts(rows: LogRow[], f: Filters, facet: Facet): Map<string, number> {
   const out = new Map<string, number>()
@@ -175,17 +189,22 @@ export function toggled<T>(list: T[], value: T): T[] {
 
 // --- sorting ------------------------------------------------------------------------------------
 
-export type SortKey = 'checks' | 'upside' | 'score' | 'chance' | 'made' | 'ticker'
+export type SortKey = 'made' | 'move' | 'checks' | 'upside' | 'score' | 'chance' | 'ticker'
 
-export const SORTS: [key: SortKey, label: string][] = [
+// The two orders beside each other over the list, and the rest behind More sorts.
+export const ORDERS: [key: SortKey, label: string][] = [
+  ['made', 'Newest made'],
+  ['move', 'Biggest move']
+]
+export const MORE_SORTS: [key: SortKey, label: string][] = [
   ['checks', 'Checks met, then upside'],
   ['upside', 'Upside to base case'],
   ['score', 'Peer score'],
   ['chance', 'Chance of beating peers'],
-  ['made', 'Newest first'],
   ['ticker', 'Ticker, A to Z']
 ]
 
+const dayOf = (r: LogRow) => r.p.run_at.slice(0, 10)
 const desc = (a: number | null | undefined, b: number | null | undefined) => (b ?? -Infinity) - (a ?? -Infinity)
 
 export function sortRows(rows: LogRow[], key: SortKey): LogRow[] {
@@ -194,7 +213,9 @@ export function sortRows(rows: LogRow[], key: SortKey): LogRow[] {
     upside: (a, b) => desc(a.up, b.up),
     score: (a, b) => desc(a.p.score, b.p.score),
     chance: (a, b) => desc(a.p.probability, b.p.probability),
-    made: (a, b) => (a.p.run_at < b.p.run_at ? 1 : a.p.run_at > b.p.run_at ? -1 : 0),
+    // By the day, then the best move that day.
+    made: (a, b) => dayOf(b).localeCompare(dayOf(a)) || desc(a.since, b.since),
+    move: (a, b) => desc(a.since, b.since),
     ticker: (a, b) => a.p.ticker.localeCompare(b.p.ticker)
   }
   return [...rows].sort((a, b) => by[key](a, b) || a.p.ticker.localeCompare(b.p.ticker))

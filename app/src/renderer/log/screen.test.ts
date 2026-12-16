@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { PredictionSummary } from '../../shared/protocol'
 import {
+  applyExcept,
   applyFilters,
   BAR_TICKS,
   barPlace,
@@ -15,7 +16,9 @@ import {
   showCounts,
   loadRule,
   logRows,
+  isFiltered,
   NO_FILTERS,
+  only,
   saveRule,
   sortRows,
   togglePick,
@@ -121,6 +124,31 @@ describe('filters and counts', () => {
   })
 })
 
+describe('picking from the scoreboard and the matrix', () => {
+  const rows = logRows([MU, CMCSA, F, BLK], DEFAULT_RULE)
+
+  it('leaves the other choices on show: every filter counts but the one being picked', () => {
+    const f = { ...NO_FILTERS, ratings: ['Buy'], sectors: ['Energy'] }
+    expect(applyExcept(rows, f, 'ratings').map((r) => r.p.ticker)).toEqual(['MU', 'CMCSA'])
+    expect(applyExcept(rows, f, 'ratings', 'sectors')).toHaveLength(4)
+    expect(applyExcept(rows, { ...f, goodOnly: true }, 'ratings', 'sectors').map((r) => r.p.ticker)).toEqual(['MU', 'CMCSA'])
+    expect(f.ratings).toEqual(['Buy'])
+  })
+
+  it('picks one option alone, and lets it go when picked again', () => {
+    expect(only([], 'Buy')).toEqual(['Buy'])
+    expect(only(['Buy', 'Sell'], 'Buy')).toEqual(['Buy'])
+    expect(only(['Buy'], 'Sell')).toEqual(['Sell'])
+    expect(only(['Buy'], 'Buy')).toEqual([])
+  })
+
+  it('knows when a filter is on', () => {
+    expect(isFiltered(NO_FILTERS)).toBe(false)
+    expect(isFiltered({ ...NO_FILTERS, goodOnly: true })).toBe(true)
+    expect(isFiltered({ ...NO_FILTERS, grades: ['waiting'] })).toBe(true)
+  })
+})
+
 describe('sorting', () => {
   const rows = logRows([BLK, F, CMCSA, MU], DEFAULT_RULE)
   it('puts the most checks first, then the most upside', () => {
@@ -128,6 +156,11 @@ describe('sorting', () => {
     expect(sortRows(rows, 'upside').map((r) => r.p.ticker)).toEqual(['MU', 'F', 'CMCSA', 'BLK'])
     expect(sortRows(rows, 'score').map((r) => r.p.ticker)).toEqual(['MU', 'CMCSA', 'F', 'BLK'])
     expect(sortRows(rows, 'ticker').map((r) => r.p.ticker)).toEqual(['BLK', 'CMCSA', 'F', 'MU'])
+    // The newest day first, and that day's best move first whatever the hour; no move yet goes last.
+    const on = (ticker: string, run_at: string, price: number | null) => p({ ticker, run_at, report_price: 100, price })
+    const log = logRows([on('OLD', '2026-11-07T20:00:00+00:00', 150), on('LATE', '2026-11-08T22:00:00+00:00', 90), on('EARLY', '2026-11-08T03:00:00+00:00', 110), on('NONE', '2026-11-08T04:00:00+00:00', null)], DEFAULT_RULE)
+    expect(sortRows(log, 'made').map((r) => r.p.ticker)).toEqual(['EARLY', 'LATE', 'NONE', 'OLD'])
+    expect(sortRows(log, 'move').map((r) => r.p.ticker)).toEqual(['OLD', 'EARLY', 'LATE', 'NONE'])
   })
 })
 
