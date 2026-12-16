@@ -602,6 +602,40 @@ button.plain + button.plain { margin-left: 6px; }
    first, in place (home/Confirm.tsx, .confirm). */
 .btn2.danger { background: rgb(var(--down-rgb) / .10); border-color: rgb(var(--down-rgb) / .35); color: var(--bad-text); }
 .btn2.danger:hover { background: rgb(var(--down-rgb) / .18); }
+/* ---------- switches ----------
+   .segc: the choices as words, the one picked underlined. On the pages that lie flat in the main
+   sheet (the report, the chart, the watchlist, the log). .segt: the same in a tray, the one picked
+   on a raised key. In the toolbar, Settings and the New report page. */
+.segc { display: inline-flex; align-items: center; gap: 14px; }
+.segc button, .segt button { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 4px; color: var(--muted); cursor: pointer; white-space: nowrap; font-weight: calc(500 + var(--wt)); }
+.segc button { height: 24px; border-bottom: 2px solid transparent; transition: color var(--dur-1), border-color var(--dur-1); }
+.segc button.on { color: var(--text); border-bottom-color: var(--accent); }
+.segt { display: inline-flex; gap: 1px; padding: 2px; border-radius: var(--r-md); background: var(--panel2); border: 1px solid var(--line); }
+.segt button { height: 26px; padding: 0 10px; border-radius: var(--r-md); transition: background var(--dur-1), color var(--dur-1); }
+.segt button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgb(var(--shade) / calc(.2 * var(--shade-k))); }
+:root[data-shade="dark"] .segt button.on { background: var(--line); box-shadow: none; }
+.segt.sm button { height: 22px; padding: 0 8px; font-size: var(--fs-sm); }
+.segc button:hover, .segt button:hover { color: var(--text); }
+.segc button:focus-visible, .segt button:focus-visible { outline: var(--focus); outline-offset: 2px; }
+/* A choice that can't be picked (3Y and 5Y without the full history): faded, with no pointer and no
+   hover. `all: unset` above wipes the shared disabled look, so it is set again here. */
+.segc button:disabled, .segc button:disabled:hover, .segt button:disabled, .segt button:disabled:hover { opacity: .45; color: var(--muted); cursor: default; }
+
+/* ---------- the flat pages ----------
+   Lists and tables there lie on the main sheet with no box: a hairline between rows, a straight
+   accent rule at the left of the row pointed at (faint) or picked (full), no fill. */
+.hair { list-style: none; margin: 0; padding: 0; }
+.hair > * + * { border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
+.pickrow { transition: box-shadow var(--dur-1); }
+.pickrow:hover { box-shadow: inset 2px 0 0 rgb(var(--accent-rgb) / .35); }
+.pickrow.on { box-shadow: inset 2px 0 0 var(--accent); }
+.pickrow:focus-visible { outline: var(--focus); outline-offset: -2px; }
+/* A rating as a word beside other words, where a tag would be one box too many. */
+.rate { font-size: var(--fs-xs); font-weight: calc(650 + var(--wt)); letter-spacing: .07em; text-transform: uppercase; }
+.rate.buy { color: var(--up); }
+.rate.hold { color: var(--hold); }
+.rate.sell { color: var(--down); }
+
 .confirm { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; animation: fade var(--dur-1) var(--ease-out) both; }
 .confirm > span { color: var(--text2); font-size: var(--fs-md); }
 .notice { margin: 12px 0; padding: 11px 14px; border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(calc(18px * var(--frost))); -webkit-backdrop-filter: blur(calc(18px * var(--frost))); box-shadow: inset 0 1px 0 rgb(var(--ink) / .05); }
@@ -610,7 +644,7 @@ button.plain + button.plain { margin-left: 6px; }
 
 /* ---------- panels: the Settings and Prediction log pages (class panels on their root) ----------
    Cards, tags and tables (.p, .glass, .pill, .dot, table.t, .notice). Each panel settles in on its own (class mv), so
-   the root's own entrance is off. The segmented switch (.segc) is the report's (report.css). */
+   the root's own entrance is off. */
 .panels { display: grid; gap: 14px; align-content: start; max-width: 1180px; container-type: inline-size; }
 .enter > .panels { animation: none; }
 .panels p { margin: 0; }

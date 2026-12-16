@@ -43,15 +43,6 @@ iframe.report-frame.fadein { animation: fade var(--dur-1) var(--ease-out) both; 
 .sidesw { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; animation: settle-in var(--dur-3) var(--ease-out) backwards; }
 /* Brought by a resize, it is just there (pages/Report.tsx ReportTools). */
 .sidesw.still { animation: none; }
-.segc { display: inline-flex; padding: 2px; border-radius: var(--r-md); background: rgb(var(--ink) / .06); border: 1px solid var(--line); }
-.segc button { all: unset; padding: 3px 11px; border-radius: var(--r-sm); color: var(--muted); cursor: pointer; font-size: var(--fs-sm); transition: background var(--dur-2), color var(--dur-2); }
-.segc button:hover { color: var(--text); }
-.segc button.on { background: rgb(var(--ink) / .14); color: var(--text); box-shadow: 0 1px 2px rgb(var(--shade) / calc(.3 * var(--shade-k))); }
-.segc button:focus-visible { outline: var(--focus); }
-/* A span or range that can't be picked (3Y and 5Y without the full history): faded, with no
-   pointer and no hover. `all: unset` above wipes the shared disabled look (styles.css), so it is
-   set again here. */
-.segc button:disabled, .segc button:disabled:hover { opacity: .45; color: var(--muted); cursor: default; }
 
 /* ---------- the top bar (report/ReportBar.tsx): the ticker, the last close and the day's move,
    then the report's call in one box. It fills the room left of the toolbar's buttons; the hidden

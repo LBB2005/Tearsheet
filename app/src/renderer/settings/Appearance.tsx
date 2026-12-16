@@ -297,7 +297,7 @@ function LookLine({ now, notify }: { now: AppearanceNow; notify: Notify }) {
 
 function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }) {
   return (
-    <div className="aseg" role="group" aria-label={label}>
+    <div className="segt" role="group" aria-label={label}>
       {options.map(([v, text]) => (
         <button key={v} className={v === value ? 'on' : undefined} aria-pressed={v === value} onClick={() => onChange(v)}>
           {text}
