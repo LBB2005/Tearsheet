@@ -14,8 +14,8 @@ export function commandFor(kinds: ToolKind[], tools: ToolStatus[], rules: StepRu
   return joinSteps(stepsFor(kinds, tools, rules).steps)
 }
 
-// What the connect card shows under "These are the commands Tearsheet runs": the steps, the ones
-// refused with why, and the paste command.
+// What the connect question shows under "Show the commands": the steps, the ones refused with why,
+// and the paste command.
 export function toolCommands(kinds: ToolKind[], tools: ToolStatus[], rules: StepRules): ToolCommands {
   const { steps, blocked } = stepsFor(kinds, tools, rules)
   return { steps, blocked, paste: joinSteps(steps) }

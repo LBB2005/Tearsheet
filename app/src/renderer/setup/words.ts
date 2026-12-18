@@ -40,7 +40,7 @@ export const TOOL_TEXT: Record<ToolKind, ToolText> = {
 
 export const checkText = (template: string, t: ToolText) => template.replace('{t}', t.short).replace('{p}', t.plan)
 
-// The plan a ready tool is signed in to, as the AI row says it: "Claude Max", or the plan's name
+// The plan a ready tool is signed in to, as the foot says it: "Claude Max", or the plan's name
 // when Tearsheet doesn't know the code. Codex's status doesn't say which ChatGPT plan.
 export function planLabel(tool: Pick<ToolStatus, 'kind' | 'plan'>): string {
   if (tool.kind === 'codex') return 'ChatGPT plan'
@@ -57,7 +57,7 @@ export function signedInAs(tool: ToolStatus): string {
 
 // ---------- each state that isn't ready (CUJ 5) ----------
 
-// The sentence the AI row and the connect card say for a tool's state.
+// The sentence the connect question says for a tool's state.
 export function stateSentence(kind: ToolKind, state: ToolState): string {
   const T = TOOL_TEXT[kind]
   const shared = STATE_SENTENCES[kind][state]
@@ -79,6 +79,15 @@ export function fixLabel(kind: ToolKind, state: ToolState): string | null {
   if (state === 'free_plan') return 'Sign in again'
   if (state === 'api_key') return kind === 'claude' ? 'Sign in with your Claude account' : 'Sign in with ChatGPT'
   return null
+}
+
+// The question a state that isn't ready asks, in large type above its sentence.
+export function fixTitle(kind: ToolKind, state: ToolState): string {
+  const T = TOOL_TEXT[kind]
+  if (state === 'too_old') return `Update ${T.name}`
+  if (state === 'free_plan') return `You need a paid ${T.plan}`
+  if (state === 'api_key') return `Use your ${T.plan}`
+  return `Sign in to ${T.name}`
 }
 
 // ---------- the Install button's progress (§2) ----------
@@ -109,21 +118,28 @@ export function progressWords(p: InstallProgress): string {
 }
 
 export const WORDS = {
+  hello: 'Welcome to Tearsheet',
   connectStep: 'Step 1 of 3',
-  connectTitle: 'Connect the AI that writes your reports',
-  connectLead: 'Neither Claude Code nor Codex is on this Mac yet. Pick the plan you pay for.',
+  connectTitle: 'Which AI do you pay for?',
+  connectLead: 'It writes your reports, on your own plan.',
   // Says whose installer runs and where it comes from (security audit, 9 Nov 2026): the Install
   // button runs each maker's own install script (toolSteps.ts, INSTALL_COMMANDS).
-  connectFine: 'Tearsheet runs the official installer from Anthropic (claude.ai) or OpenAI (chatgpt.com), then your browser opens so you can sign in. About a minute. With both, Claude Code writes your reports and Codex checks each draft.',
+  connectFine: 'Tearsheet runs the official installer from Anthropic (claude.ai) or OpenAI (chatgpt.com). It takes about a minute.',
   pasteFine: 'In Terminal, press',
   pasteFineAfter: 'and sign in when your browser opens.',
-  commandsHead: 'These are the commands Tearsheet runs',
-  installClaude: 'Install Claude Code',
-  installCodex: 'Install Codex',
-  installBoth: 'Install both',
+  showCommands: 'Show the commands',
+  hideCommands: 'Hide the commands',
+  showOneCommand: 'Show the command',
+  bothCommands: 'With both plans, Tearsheet runs all of these.',
   hasClaude: 'I have a Claude plan',
   hasCodex: 'I have a ChatGPT plan',
   hasBoth: 'I have both plans',
+  getClaude: 'Installs Claude Code, then you sign in',
+  getCodex: 'Installs Codex, then you sign in',
+  getBoth: 'Installs both. Claude Code writes, Codex checks each draft',
+  checkingTitle: 'Looking for your AI tools',
+  longTitle: 'Still checking',
+  failedTitle: 'That didn’t work',
   copyOpen: 'Copy and open Terminal',
   copyAgain: 'Copy and open Terminal again',
   copyFailed: 'The copy didn’t work. Copy this line yourself, paste it in Terminal and press Return.',
@@ -138,39 +154,37 @@ export const WORDS = {
   keyStep: 'Step 2 of 3',
   keyTitle: 'Get a free price key',
   keyLead: 'Massive gives you one in about a minute. The prices in your reports come from it.',
-  keyRowMissing: 'A free key from Massive',
-  keyRowWorks: 'Massive key works',
-  keyRowSaved: 'Massive key saved',
+  keyWorks: 'Massive key works',
+  keySaved: 'Massive key saved',
   otherKey: 'Use another key',
   finishStep: 'Step 3 of 3',
   finishReady: 'You’re ready',
+  finishReadyLead: 'Next, pick a company. Your first report takes about 20 minutes, and later ones a few.',
+  finishWait: 'Almost there',
   finishEmail: 'Last thing: your email',
   emailLead: 'SEC asks every program that downloads filings for a contact email. It gets this one with each download, and no one else does.',
+  emailCodex: 'Codex doesn’t share one, so you type it.',
   emailLabel: 'Your email for SEC',
   change: 'Change',
   start: 'Start Tearsheet',
   waitKey: 'Waiting for your Massive key',
   addEmail: 'Add your email',
-  readyNow: 'Ready when you are',
   saveFailed: 'Tearsheet couldn’t save your setup. Try again.',
   refused: 'The Install button is off in this copy now. Paste the command in Terminal instead.'
 } as const
 
-// The connect card's progress heading.
+// The question's title while installing.
 export const installTitle = (kinds: ToolKind[]) => `Installing ${kinds.map((k) => TOOL_TEXT[k].name).join(' and ')}`
 
-// The AI row while a sign-in waits in the browser.
+// The foot's bar while a sign-in waits in the browser.
 export const signingWords = (kinds: ToolKind[]) =>
   kinds.length > 1 ? `Waiting for you to sign in to ${kinds.map((k) => (k === 'claude' ? 'Claude' : 'ChatGPT')).join(', then ')}, in your browser.` : 'Waiting for you to sign in, in your browser.'
 
 // Why Start can't be pressed yet.
 export const waitTool = (kind: ToolKind) => `Waiting for ${TOOL_TEXT[kind].name} to sign in`
 
-// The email row before an email is in.
-// The SEC email row before an email is in: where it will come from. With no AI tool on the Mac
-// yet, neither is known.
-export const emailHint = (from: 'claude' | 'codex' | 'none') =>
-  from === 'claude' ? 'Fills in from your Claude sign-in' : from === 'codex' ? 'Codex doesn’t share one, so you type it' : 'From your Claude sign-in, or you type it'
+// The last question while a sign-in is still open, in the browser or in Terminal.
+export const finishWaitLead = (kind: ToolKind) => `Finish signing in to ${TOOL_TEXT[kind].name}, and you can start.`
 
 // ---------- where data goes (Goal 6) ----------
 
@@ -184,7 +198,7 @@ export interface DataInput {
   news: boolean
 }
 
-// The data sentence on the finish card: Anthropic or OpenAI for the AI text; SEC for the email and
+// The data sentence under Start: Anthropic or OpenAI for the AI text; SEC for the email and
 // filing downloads; Massive for the key and prices; iShares for the S&P 500 list; GitHub for the
 // off switch's file and the update check; claude.ai or chatgpt.com for the install scripts, when Install was pressed;
 // and the news sites only when the news setting is on. The outside-services list

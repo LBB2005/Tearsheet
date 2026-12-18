@@ -1,13 +1,14 @@
-// What the setup screen shows (first-run design item 31), worked out in one pure function from the
-// three state machines: the three list rows with their words and actions, which question card is
-// up (connect the AI, the price key, or the email and Start), whether Start can be pressed and
-// why not, and where the focus goes. pages/Setup.tsx only connects events to it.
+// What the setup screen shows (first-run design item 31; one question at a time, design note of
+// 16 Dec 2026), worked out in one pure function from the three state machines: which question is up
+// (connect the AI, the price key, or the email and Start), what the foot says is done or still
+// waiting, whether Start can be pressed and why not, and where the focus goes. pages/Setup.tsx
+// only connects events to it.
 
 import { versionNumber, type ToolKind, type ToolState, type ToolStatus } from '../../shared/tools'
 import { emailFixed, emailUsable, type EmailMachine } from './state/email'
 import { safetyView, type SafetyState, type SafetyView } from './state/safety'
 import { checkerOf, phaseOf, signInWait, waitsOnPaste, writerOf, type ToolMachine, type ToolPhase } from './state/tool'
-import { dataSentence, emailHint, fixLabel, installTitle, progressWords, signedInAs, signingWords, stateSentence, TOOL_TEXT, waitTool, WORDS } from './words'
+import { dataSentence, finishWaitLead, fixLabel, fixTitle, installTitle, planLabel, progressWords, signedInAs, signingWords, stateSentence, TOOL_TEXT, waitTool, WORDS } from './words'
 
 // The price key: none yet, one that worked here, or one saved before.
 export type KeyState = 'missing' | 'works' | 'saved'
@@ -37,60 +38,50 @@ export interface FocusInput {
   elsewhere: boolean
 }
 
-export type RowTone = 'cur' | 'later' | 'done' | ''
-export type RowIcon = 'done' | 'busy' | 'num'
-
 export interface Connected {
   kind: ToolKind
+  // "Claude Code", and "Claude Max": which tool and plan will be used (Goal 6).
   name: string
-  // "Signed in as you@x.com, Claude Max · 2.1.317"
+  plan: string
+  // "Signed in as you@x.com, Claude Max · 2.1.317", when it is pointed at.
   account: string
-  role: string | null
+  // What each one does, when both are connected.
+  role: 'writes' | 'checks' | null
 }
 
 export type AiAction = 'stop_sign_in' | 'open_sign_in' | 'paste' | 'show_command'
 
-export interface AiRow {
-  tone: RowTone
-  icon: RowIcon
-  // A ready tool's lines (two when both tools are connected); else the words.
-  connected: Connected[]
-  words: string | null
-  actions: AiAction[]
-}
-
-export interface KeyRow {
-  tone: RowTone
-  icon: RowIcon
-  words: string
-  actions: 'other_key'[]
-}
-
-export interface EmailRow {
-  tone: RowTone
-  icon: RowIcon
-  words: string
-  actions: 'change'[]
+// The foot of the screen: what is done, and the sign-in that is still open while the question has
+// moved on. A step that isn't done says nothing here: its question comes up by itself.
+export interface FootView {
+  ai: { state: 'done'; connected: Connected[] } | { state: 'busy'; words: string; actions: AiAction[] } | null
+  // `change`: Use another key, and the email's Change, on the last screen only.
+  key: { words: string; change: boolean } | null
+  email: { value: string; change: boolean } | null
 }
 
 export type ConnectCard =
   // Neither tool is here: the three Install buttons, or the three paste commands.
   | { kind: 'pick'; mode: 'button' | 'paste' }
   | { kind: 'progress'; title: string; lines: string[] }
-  // A state that isn't ready (CUJ 5): its sentence and its one button, if it has one.
-  | { kind: 'fix'; tool: ToolKind; state: ToolPhase; sentence: string; button: string | null; mode: 'button' | 'paste' }
+  // A state that isn't ready (CUJ 5): its title, its sentence and its one button, if it has one.
+  | { kind: 'fix'; tool: ToolKind; state: ToolPhase; title: string; sentence: string; button: string | null; mode: 'button' | 'paste' }
   | { kind: 'checking'; tool: ToolKind; sentence: string; long: boolean; found: ToolStatus | null; other: ToolKind | null }
   | { kind: 'failed'; reason: string; kinds: ToolKind[]; mode: 'button' | 'paste' }
 
 export interface ScreenView {
   writer: ToolKind
   phase: ToolPhase
-  rows: { ai: AiRow; key: KeyRow; email: EmailRow }
   card: 'connect' | 'key' | 'finish'
+  // How far along: 1 to 3, for the bars at the top; and the small line over the question.
+  step: 1 | 2 | 3
+  stepWords: string
   connect: ConnectCard | null
-  keyStep: string
-  finish: { title: string; emailFixed: boolean; data: string }
-  start: { enabled: boolean; reason: string }
+  // `asksEmail`: the last screen asks for the email before Start can be pressed.
+  finish: { title: string; lead: string; asksEmail: boolean; data: string }
+  // Why Start can't be pressed yet; null once it can.
+  start: { enabled: boolean; reason: string | null }
+  foot: FootView
   focus: 'key' | 'email' | null
   // The safety chip at the top right, once a check has been asked for or has passed before.
   chip: SafetyView | null
@@ -99,9 +90,9 @@ export interface ScreenView {
 const CONNECT: ReadonlySet<ToolPhase> = new Set<ToolPhase>(['missing', 'installing', 'signed_out', 'too_old', 'api_key', 'free_plan', 'cant_tell', 'failed'])
 const FIX: ReadonlySet<ToolPhase> = new Set<ToolPhase>(['signed_out', 'too_old', 'api_key', 'free_plan'])
 
-function connectedLine(status: ToolStatus, role: string | null): Connected {
+function connectedLine(status: ToolStatus, role: Connected['role']): Connected {
   const version = versionNumber(status.version)
-  return { kind: status.kind, name: TOOL_TEXT[status.kind].name, account: version ? `${signedInAs(status)} · ${version}` : signedInAs(status), role }
+  return { kind: status.kind, name: TOOL_TEXT[status.kind].name, plan: planLabel(status), account: version ? `${signedInAs(status)} · ${version}` : signedInAs(status), role }
 }
 
 export function screenView(tool: ToolInput, key: KeyState, email: EmailMachine, safety: SafetyInput, focus: FocusInput, buttonOn: boolean, news = false): ScreenView {
@@ -120,42 +111,28 @@ export function screenView(tool: ToolInput, key: KeyState, email: EmailMachine, 
   const emailOk = emailUsable(email)
   const fixed = emailFixed(email)
 
-  // Which card.
+  // Which question.
   const card: ScreenView['card'] = CONNECT.has(phase) && !pasted ? 'connect' : keyIn ? 'finish' : 'key'
+  const last = card === 'finish'
 
-  // The AI row.
-  let words: string | null = null
-  const actions: AiAction[] = []
-  let connected: Connected[] = []
+  // The foot's AI part: the connected tools, or the sign-in still open behind another question.
+  let ai: FootView['ai'] = null
   if (ready && status) {
     const other = checker ? m.tools?.find((t) => t.kind === checker) : undefined
-    connected = [connectedLine(status, other ? 'writes your reports' : null)]
-    if (other) connected.push(connectedLine(other, 'checks each draft'))
+    const connected = [connectedLine(status, other ? 'writes' : null)]
+    if (other) connected.push(connectedLine(other, 'checks'))
+    ai = { state: 'done', connected }
   } else if (pasted) {
-    words = `Waiting for ${W.name}`
-    actions.push('show_command')
-  } else if (phase === 'installing') {
-    const last = m.progress[m.progress.length - 1]
-    words = last ? progressWords(last) : installTitle(picked)
+    ai = { state: 'busy', words: `Waiting for ${W.name}`, actions: ['show_command'] }
   } else if (phase === 'signing_in') {
-    words = signingWords(picked)
-    actions.push('stop_sign_in')
+    const actions: AiAction[] = ['stop_sign_in']
     const wait = signInWait(m)
     if (wait === 'slow' || wait === 'stuck') actions.push('open_sign_in')
     if (wait === 'stuck') actions.push('paste')
-  } else if (phase === 'cant_tell') {
-    words = 'Checking…'
-  } else if (phase === 'failed') {
-    words = m.failure
-  } else if (phase === 'too_old' && blocked) {
-    words = blocked
-  } else {
-    words = stateSentence(writer, phase as ToolState)
+    ai = { state: 'busy', words: signingWords(picked), actions }
   }
-  const busy = phase === 'installing' || phase === 'signing_in' || phase === 'cant_tell' || pasted
-  const ai: AiRow = { tone: ready ? 'done' : card === 'connect' ? 'cur' : '', icon: ready ? 'done' : busy ? 'busy' : 'num', connected, words, actions }
 
-  // The connect card.
+  // The connect question.
   let connect: ConnectCard | null = null
   if (card === 'connect') {
     if (phase === 'missing') connect = { kind: 'pick', mode }
@@ -169,37 +146,33 @@ export function screenView(tool: ToolInput, key: KeyState, email: EmailMachine, 
       const state = phase as 'signed_out' | 'too_old' | 'api_key' | 'free_plan'
       const sentence = state === 'too_old' && blocked ? blocked : stateSentence(writer, state)
       const button = state === 'too_old' && blocked ? null : mode === 'button' ? fixLabel(writer, state) : WORDS.copyOpen
-      connect = { kind: 'fix', tool: writer, state, sentence, button, mode }
+      connect = { kind: 'fix', tool: writer, state, title: fixTitle(writer, state), sentence, button, mode }
     }
   }
 
-  // The price key and email rows.
-  const keyRow: KeyRow = {
-    tone: keyIn ? 'done' : card === 'key' ? 'cur' : 'later',
-    icon: keyIn ? 'done' : 'num',
-    words: key === 'works' ? WORDS.keyRowWorks : key === 'saved' ? WORDS.keyRowSaved : WORDS.keyRowMissing,
-    actions: keyIn ? ['other_key'] : []
-  }
-  const claudeFound = m.tools?.some((t) => t.kind === 'claude' && t.state !== 'missing') ?? true
-  const anyFound = m.tools?.some((t) => t.state !== 'missing') ?? true
-  let emailWords = emailHint(!anyFound ? 'none' : claudeFound && writer === 'claude' ? 'claude' : 'codex')
-  if (fixed && email.state === 'suggested') emailWords = `${email.value}, from your Claude sign-in`
-  else if (emailOk) emailWords = email.value
-  // On the last question the email has its own Change (or its field), so the row has none.
-  const emailRow: EmailRow = { tone: card === 'finish' ? 'cur' : emailOk ? 'done' : 'later', icon: emailOk ? 'done' : 'num', words: emailWords, actions: card !== 'finish' && (emailOk || email.value) ? ['change'] : [] }
-
   // Start.
-  let reason: string = WORDS.readyNow
+  const enabled = ready && keyIn && emailOk
+  let reason: string | null = null
   if (!ready) reason = phase === 'missing' && !pasted ? 'Waiting for Claude Code or Codex' : waitTool(writer)
   else if (!keyIn) reason = WORDS.waitKey
   else if (!emailOk) reason = WORDS.addEmail
-  const enabled = ready && keyIn && emailOk
+
+  // The last screen: the email if it isn't in, a wait if a sign-in is still open, then Start. While
+  // the Claude sign-in is open nothing is asked: it fills the email in.
+  const fillsIn = writer === 'claude' && !ready && email.state === 'none'
+  const asksEmail = !fixed && !fillsIn
+  const finish = {
+    title: asksEmail ? WORDS.finishEmail : ready ? WORDS.finishReady : WORDS.finishWait,
+    lead: asksEmail ? WORDS.emailLead : ready ? WORDS.finishReadyLead : finishWaitLead(writer),
+    asksEmail,
+    data: dataSentence({ writer, checker, installed: m.installed, news })
+  }
 
   // Focus: back from massive.com onto the key field, if nothing else was focused; once the key
   // works, the email field, if it is empty or being changed.
   let to: ScreenView['focus'] = null
   if (card === 'key' && focus.backFromMassive && !focus.elsewhere) to = 'key'
-  else if (card === 'finish' && !fixed && (!email.value.trim() || email.state === 'editing')) to = 'email'
+  else if (last && asksEmail && (!email.value.trim() || email.state === 'editing')) to = 'email'
 
   const chipShown = safety.started || safety.alreadyPassed || safety.startError !== null || (safety.state !== null && safety.state.tool === writer)
   const chip = chipShown ? safetyView(safety.state, writer, safety.alreadyPassed, safety.startError) : null
@@ -207,16 +180,18 @@ export function screenView(tool: ToolInput, key: KeyState, email: EmailMachine, 
   return {
     writer,
     phase,
-    rows: { ai, key: keyRow, email: emailRow },
     card,
+    step: card === 'connect' ? 1 : last ? 3 : 2,
+    stepWords: card === 'connect' ? WORDS.connectStep : last ? WORDS.finishStep : ready ? WORDS.keyStep : `While ${W.name} signs in`,
     connect,
-    keyStep: ready ? WORDS.keyStep : `While ${W.name} signs in`,
-    finish: {
-      title: fixed ? WORDS.finishReady : WORDS.finishEmail,
-      emailFixed: fixed,
-      data: dataSentence({ writer, checker, installed: m.installed, news })
-    },
+    finish,
     start: { enabled, reason },
+    foot: {
+      ai,
+      key: keyIn ? { words: key === 'works' ? WORDS.keyWorks : WORDS.keySaved, change: last } : null,
+      // On the last screen an email still being typed is in its field, not here.
+      email: (last ? fixed : emailOk) ? { value: email.value, change: last } : null
+    },
     focus: to,
     chip
   }

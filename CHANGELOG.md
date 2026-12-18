@@ -50,8 +50,17 @@ All notable changes to Tearsheet are listed here. The format follows
   sidebar's hover and in the Watchlist's detail, with a small line of the move.
 - The app runs on Electron 45.
 
+### Changed
+
+- First-time setup asks one question at a time, in large type, with three bars at the top and what
+  is done at the foot. The clicks are the same. The install commands open with **Show the
+  commands**, and **Start Tearsheet** shows on the last screen.
+
 ### Fixed
 
+- Setup no longer says "You're ready" while a Claude sign-in is still open.
+- **Get a free key**, in setup and in Settings → Data keys, opens Massive's sign-up and keys page, not
+  its front page.
 - The report's date at the top shows the day it was written where you are: a report written at
   10 pm on Nov 27 no longer reads Nov 28.
 - Time and AI-call estimates for the line come from your own finished reports, not a fixed 40

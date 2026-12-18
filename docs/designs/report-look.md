@@ -193,6 +193,11 @@ nine screens chosen on Nov 5. The full design is
 canvas, is committed as [`first-run/canvas/Spine.dc.html`](first-run/canvas/Spine.dc.html).
 Where the notes above or below differ from this section, this section and that design win.
 
+> **Changed Dec 16, 2026.** Setup now asks one question at a time in large type, with three bars at
+> the top and what is done at the foot, and the install commands are one click away. The look is in
+> the [one-question design](../superpowers/specs/2026-12-16-setup-one-question-design.md), which
+> wins over the list and cards below.
+
 **On top: a list of three rows.** It is always on screen, and each row ticks itself off.
 
 1.  **Your AI.** "Not set up yet", then the progress words while installing, then "Waiting for
@@ -307,8 +312,8 @@ the Mac's Reduce motion setting is on.
     and FRED's site opened in the normal browser. The window still gets no new access: everything
     goes through the preload bridge as named calls.
 *   **Rules kept:** keys never shown, logged or sent to the window after saving; sign-in status
-    only from each tool's own status command, never its token files; the commands are shown in
-    full before they run.
+    only from each tool's own status command, never its token files; the commands can be
+    read in full before they run.
 
 ### The app icon: 2. Glass
 

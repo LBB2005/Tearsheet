@@ -567,6 +567,8 @@ then the email and Start).
     type and in full, under "These are the commands Tearsheet runs". It takes them from the same
     list. This keeps the root design's rule ([tearsheet.md](../tearsheet.md) section 12) and costs
     no click.
+    *   **Changed Dec 16, 2026:** they are one click away, under "Show the commands", and the line
+        naming the official installers is always on screen ([one-question design](../../superpowers/specs/2026-12-16-setup-one-question-design.md)).
 *   **How a step runs.**
     *   **Installs** run in a shell with `pipefail` on, so a failed download stops with its own
         error.
@@ -642,6 +644,11 @@ then the email and Start).
     moves on to the price key, and the AI row keeps a "Show the command again" link.
 
 ### 4. The setup screen (Stage 2)
+
+> **Changed Dec 16, 2026.** The look below (the three-row list over a card) is replaced by one
+> question at a time in large type, with what is done at the foot: see the
+> [one-question design](../../superpowers/specs/2026-12-16-setup-one-question-design.md).
+> What setup does, its states and its click counts stay.
 
 *   **Layout (version 6).** The three-row list sits on top, and under it one question card at a
     time: connect the AI, then the price key, then the email and Start.
@@ -1858,6 +1865,7 @@ The brainstorm (`concepts_brief.md`, Alternatives Weighed) and the drafting deci
 
 #### 33. `app/src/renderer/setup/List.tsx` and `Question.tsx` (Create)
 
+*   **Changed since:** the [one-question design](../../superpowers/specs/2026-12-16-setup-one-question-design.md) gives its look. `List.tsx` is now `Foot.tsx`.
 *   **Type / Scope**: React components.
 *   **Proposed Changes**:
     *   **`List.tsx`.** The three rows, with the words and actions `screenView` gives (item 31).
@@ -1879,6 +1887,7 @@ The brainstorm (`concepts_brief.md`, Alternatives Weighed) and the drafting deci
 
 #### 34. `app/src/renderer/pages/Setup.tsx` (Rewrite)
 
+*   **Changed since:** the [one-question design](../../superpowers/specs/2026-12-16-setup-one-question-design.md) gives its look.
 *   **Type / Scope**: React page.
 *   **Proposed Changes**:
     *   **What it does.**
@@ -1943,6 +1952,7 @@ The brainstorm (`concepts_brief.md`, Alternatives Weighed) and the drafting deci
 
 #### 37. The setup styles and their mockup (Modify and Create)
 
+*   **Changed since:** the [one-question design](../../superpowers/specs/2026-12-16-setup-one-question-design.md) gives its look.
 *   **Type / Scope**: `app/src/renderer/setup/setup.css` (Modify), and the mockup it comes from,
     `docs/designs/first-run/canvas/Spine.dc.html` (Create).
 *   **Proposed Changes**:

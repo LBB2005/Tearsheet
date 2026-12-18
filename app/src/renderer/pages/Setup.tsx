@@ -1,7 +1,6 @@
-// The first-time setup, version 6 of the design canvas (first-run design §4) on the floating
-// design's card: one card with three steps (Your AI, Price key, SEC email), one question at a time
-// in the step it belongs to, and Start at the foot. It fills in what it can find by itself and asks
-// only for what it can't.
+// The first-time setup (first-run design §4; one question at a time, design note of 16 Dec 2026):
+// three bars at the top, one question in large type, and at the foot what is already done. It fills
+// in what it can find by itself and asks only for what it can't.
 //
 // The page only connects events to three pure state machines (setup/state/: the tool, the email
 // and the safety check, which App keeps) and renders what screenView (setup/view.ts) decides. The
@@ -22,10 +21,9 @@ import type { CallResult, ToolStatus } from '../../preload/api'
 import type { InstallProgress, RunResult } from '../../shared/install'
 import type { SettingsResult } from '../../shared/protocol'
 import type { ToolCommands, ToolKind } from '../../shared/tools'
-import { Mark } from '../mark/Mark'
 import { CodeLine } from '../setup/parts'
-import { Keys, List } from '../setup/List'
-import { CopyNote, Question, StartRow, type CopyState } from '../setup/Question'
+import { Foot, Keys } from '../setup/Foot'
+import { CopyNote, Question, type CopyState } from '../setup/Question'
 import { SafetyChip, SafetyPopover } from '../setup/SafetyChip'
 import { emailReducer, emailStart } from '../setup/state/email'
 import { safetyPassedFor, type SafetyState } from '../setup/state/safety'
@@ -119,11 +117,12 @@ export function Setup({ settings, leaving, safety, onSafetyStarted, onStopSafety
     return () => window.clearTimeout(timer)
   }, [phase, writer])
 
-  // The exact commands for the connect card, from the main process; it only reads.
+  // The exact commands for the connect question, from the main process; it only reads.
   const wanted = useMemo<ToolKind[][]>(() => {
     if (phase === 'missing') return [['claude'], ['codex'], ['claude', 'codex']]
     if (phase === 'ready' || phase === 'cant_tell') return tool.copied ? [tool.copied] : []
-    return [tool.picked ?? [writer]]
+    // A sign-in or an update is offered for the writer alone, also after "both plans" was picked.
+    return tool.picked && tool.picked.length > 1 ? [tool.picked, [writer]] : [tool.picked ?? [writer]]
   }, [phase, tool.picked, tool.copied, writer])
   const toolsKey = JSON.stringify(tool.tools?.map((t) => [t.kind, t.state, t.path]) ?? null)
   useEffect(() => {
@@ -152,6 +151,13 @@ export function Setup({ settings, leaving, safety, onSafetyStarted, onStopSafety
     buttonOn,
     newsOn(settings)
   )
+
+  // The first real question says hello; the ones after it say their step.
+  const shown = view.connect ? `connect:${view.connect.kind}` : view.card
+  const first = useRef<string | null>(null)
+  const moved = useRef(false)
+  if (first.current === null && shown !== 'connect:checking') first.current = shown
+  if (first.current !== null && first.current !== shown) moved.current = true
 
   // While the tool isn't ready, the main process reads it every 5 seconds with the window in front.
   useWaiting(phase !== 'ready')
@@ -191,7 +197,7 @@ export function Setup({ settings, leaving, safety, onSafetyStarted, onStopSafety
   useEffect(() => {
     if (view.card === 'key' && nothingFocused()) keyRef.current?.focus()
   }, [view.card])
-  const startReady = view.card === 'finish' && view.finish.emailFixed && view.start.enabled
+  const startReady = view.card === 'finish' && !view.finish.asksEmail && view.start.enabled
   useEffect(() => {
     if (startReady && nothingFocused()) startRef.current?.focus()
   }, [startReady])
@@ -272,9 +278,10 @@ export function Setup({ settings, leaving, safety, onSafetyStarted, onStopSafety
 
   const pasteFor = tool.copied ?? tool.picked ?? [writer]
   const pasteCommand = commandsOf(pasteFor)?.paste ?? copy?.command ?? null
-  let aiBelow: ReactNode = null
-  if (commandShown && view.rows.ai.actions.includes('show_command')) {
-    aiBelow = (
+  const waiting = view.foot.ai?.state === 'busy' ? view.foot.ai.actions : []
+  let above: ReactNode = null
+  if (commandShown && waiting.includes('show_command')) {
+    above = (
       <div className="again">
         {pasteCommand && <CodeLine text={pasteCommand} />}
         <span className="fine">
@@ -286,8 +293,8 @@ export function Setup({ settings, leaving, safety, onSafetyStarted, onStopSafety
         <CopyNote copy={copy} />
       </div>
     )
-  } else if (view.rows.ai.actions.includes('paste')) {
-    aiBelow = (
+  } else if (waiting.includes('paste')) {
+    above = (
       <div className="again">
         <span className="fine">{WORDS.stuck}</span>
         {pasteCommand && <CodeLine text={pasteCommand} />}
@@ -307,63 +314,59 @@ export function Setup({ settings, leaving, safety, onSafetyStarted, onStopSafety
         if (!goAhead && e.target instanceof Element && e.target.closest('button, input')) setGoAhead(true)
       }}
     >
-      <header className="top">
-        <span className="ttl">Welcome to Tearsheet</span>
+      <header className="top bare">
+        <span className="bars" role="img" aria-label={`Step ${view.step} of 3`}>
+          {[1, 2, 3].map((n) => (
+            <i key={n} className={n <= view.step ? 'on' : undefined} />
+          ))}
+        </span>
         {view.chip && <SafetyChip view={view.chip} open={popOpen} onToggle={() => setPopOpen((o) => !o)} />}
       </header>
       {children}
-      <main className="screen setup-in">
-        <div className="sucard mv">
-          <Mark size={56} />
-          <h1>Set up Tearsheet</h1>
-          <p className="lead">Tearsheet writes one cited report per company. Code makes the rating; your AI tools write and check the words.</p>
-          <List
-            ai={view.rows.ai}
-            keyRow={view.rows.key}
-            email={view.rows.email}
-            commandShown={commandShown}
-            aiBelow={aiBelow}
-            onAi={(action) => {
-              if (action === 'show_command') setCommandShown((s) => !s)
-              else if (action === 'stop_sign_in') void window.tearsheet.cancelInstall()
-              else if (action === 'open_sign_in') void window.tearsheet.openSignInPage()
-            }}
-            onOtherKey={() => {
-              setKeyState('missing')
-              window.setTimeout(() => keyRef.current?.focus(), 0)
-            }}
-            onChangeEmail={changeEmail}
-            question={
-              <Question
-                view={view}
-                commands={commandsOf}
-                copy={copy}
-                email={email}
-                keyRef={keyRef}
-                emailRef={emailRef}
-                saving={saving}
-                note={note}
-                on={{
-                  install,
-                  copy: (kinds) => void copyCommand(kinds),
-                  recheck: () =>
-                    void window.tearsheet.getTools(true).then(
-                      (tools) => toTool({ type: 'tools', tools }),
-                      () => undefined
-                    ),
-                  showLog,
-                  use: (kind) => toTool({ type: 'use', kind }),
-                  keyWorks: () => setKeyState('works'),
-                  toMassive: () => setAway(true),
-                  typeEmail: (value) => toEmail({ type: 'type', value }),
-                  changeEmail,
-                  start: () => void start()
-                }}
-              />
-            }
-          />
-          <StartRow start={view.start} startRef={startRef} saving={saving} problem={problem} onStart={() => void start()} />
-        </div>
+      <main className="screen">
+        <Question
+          view={view}
+          commands={commandsOf}
+          copy={copy}
+          email={email}
+          keyRef={keyRef}
+          emailRef={emailRef}
+          startRef={startRef}
+          saving={saving}
+          problem={problem}
+          note={note}
+          hello={!moved.current}
+          on={{
+            install,
+            copy: (kinds) => void copyCommand(kinds),
+            recheck: () =>
+              void window.tearsheet.getTools(true).then(
+                (tools) => toTool({ type: 'tools', tools }),
+                () => undefined
+              ),
+            showLog,
+            use: (kind) => toTool({ type: 'use', kind }),
+            keyWorks: () => setKeyState('works'),
+            toMassive: () => setAway(true),
+            typeEmail: (value) => toEmail({ type: 'type', value }),
+            start: () => void start()
+          }}
+        />
+        <Foot
+          foot={view.foot}
+          above={above}
+          commandShown={commandShown}
+          onAi={(action) => {
+            if (action === 'show_command') setCommandShown((s) => !s)
+            else if (action === 'stop_sign_in') void window.tearsheet.cancelInstall()
+            else if (action === 'open_sign_in') void window.tearsheet.openSignInPage()
+          }}
+          onOtherKey={() => {
+            setKeyState('missing')
+            window.setTimeout(() => keyRef.current?.focus(), 0)
+          }}
+          onChangeEmail={changeEmail}
+        />
       </main>
       {popOpen && view.chip && (
         <SafetyPopover

@@ -613,10 +613,9 @@ button.plain + button.plain { margin-left: 6px; }
 .top button.plain:hover { background: rgb(var(--text-rgb) / .06); }
 .top button.plain[aria-pressed="true"] { background: rgb(var(--accent-rgb) / .12); color: var(--accent-fg); }
 .top button.plain + button.plain { margin-left: 0; }
-/* Two more sizes (UI check #21): small, beside a line of text or in a list row, and large, beside
-   a big field (setup's key). The one-off places that took them are listed with the class. */
+/* Two more sizes (UI check #21): small, beside a line of text or in a list row, and large. The one-off places that took them are listed with the class. */
 .btn2.sm, .homev .sr .btn2, .linestrip .done .btn2 { min-height: 26px; padding: 0 10px; font-size: var(--fs-sm); }
-.btn2.lg, .setup .krow3 .btn2 { min-height: 38px; padding: 0 16px; }
+.btn2.lg { min-height: 38px; padding: 0 16px; }
 /* The destructive button: the line's Cancel all and Clear and the toolbar's Cancel run. It asks
    first, in place (home/Confirm.tsx, .confirm). */
 .btn2.danger { background: rgb(var(--down-rgb) / .10); border-color: rgb(var(--down-rgb) / .35); color: var(--bad-text); }

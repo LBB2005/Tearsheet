@@ -161,11 +161,11 @@ None of it is checked, and nothing ties a claim back to its source.
 
 *   **Given**: A non-technical person downloads the app from the GitHub release and has never installed Claude Code or Codex.
 *   **When**: They open the app.
-*   **Then**: One setup screen opens. Three rows sit on top (Your AI, Price key, SEC email), and one question card at a time sits below them.
-    *   The first card offers **Install Claude Code**, **Install Codex** and **Install both**. The exact commands are shown in small type above the buttons.
+*   **Then**: One setup screen opens. It asks one question at a time in large type, with three bars at the top for how far along it is, and what is already done at the foot ([the design note of Dec 16, 2026](../superpowers/specs/2026-12-16-setup-one-question-design.md)).
+    *   The first question is "Which AI do you pay for?": **I have a Claude plan**, **I have a ChatGPT plan** or **I have both plans**. Under them it names whose official installer runs, and **Show the commands** opens the exact commands.
     *   Install runs the official installer inside the app, then the tool's own sign-in, which opens claude.ai or chatgpt.com in the browser. The person doesn't open Terminal unless a step fails.
-    *   If a step fails, or the button is switched off (Technical Plan §14), the card shows one command to paste into Terminal instead. It runs the same steps.
-    *   The next cards ask for the price key, then the email, with Start. The full journeys and their click counts are in [first-run-setup.md](./first-run/first-run-setup.md).
+    *   If a step fails, or the button is switched off (Technical Plan §14), the screen shows one command to paste into Terminal instead. It runs the same steps.
+    *   The next questions are the price key, then the email if it can't be filled in, with Start. The full journeys and their click counts are in [first-run-setup.md](./first-run/first-run-setup.md).
 
 ## Technical Plan (Architecture)
 
@@ -666,7 +666,7 @@ Keys are stored in the macOS Keychain, never in the database or in plain files. 
     *   Outside links open in the normal browser, and navigation inside the app window is blocked.
     *   A test puts HTML and a `javascript:` link in the AI output.
 *   **The app never reads AI tools' token files.** Sign-in status comes only from each tool's own status command.
-*   **Install and sign-in commands** are run by the Install button, or pasted into Terminal by the person when the button is off or a step fails. Either way, they are still shown in full before they run, on setup's connect card. Two switches turn the button off (§14).
+*   **Install and sign-in commands** are run by the Install button, or pasted into Terminal by the person when the button is off or a step fails. Either way, they can be read in full before they run, on setup's connect question: since Dec 16, 2026 they are one click away, under **Show the commands**. Two switches turn the button off (§14).
 
 ### 13. Packaging
 

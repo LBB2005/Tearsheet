@@ -27,7 +27,7 @@ describe('setup’s key card', () => {
     expect(screen.queryByRole('button', { name: 'Check' })).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Get a free key' }))
     expect(onOpen).toHaveBeenCalled()
-    expect(bridge.openExternal).toHaveBeenCalledWith('https://massive.com')
+    expect(bridge.openExternal).toHaveBeenCalledWith('https://massive.com/dashboard/keys')
     const reply = later()
     bridge.checkKey.mockReturnValueOnce(reply.promise)
     await user.click(field())

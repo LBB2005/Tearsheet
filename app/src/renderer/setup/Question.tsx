@@ -1,22 +1,23 @@
-// The setup screen's one question at a time (first-run design item 33), inside the step it belongs
-// to (List.tsx), whose circle spins while there is work going on: connect the AI, then the price
-// key, then the email. Start is at the foot of the card (StartRow), off until all three are in,
-// with why beside it.
+// The setup screen's one question at a time (first-run design item 33; design note of 16 Dec 2026):
+// connect the AI, then the price key, then the email if it can't be filled in, and Start. Each one
+// has the mark, a small line saying where the person is, the question in large type, and what to
+// press. What is already done, and a sign-in still open in the browser, are at the foot (Foot.tsx).
 //
 // The Install guard: every button that starts an install or a sign-in (the three Install buttons,
 // and CUJ 5's Update and Sign in buttons) ignores a click within half a second of the window's
 // focus event, so a click meant only to bring the window back never starts one (§4, Focus).
 
-import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import type { TerminalResult, ToolCommands, ToolKind } from '../../shared/tools'
 import { tildePath, versionNumber } from '../../shared/tools'
+import { Mark } from '../mark/Mark'
+import { Keys } from './Foot'
 import { KeyCard } from './KeyCard'
-import { Keys } from './List'
 import { CodeLine } from './parts'
 import type { EmailMachine } from './state/email'
 import type { ConnectCard, ScreenView } from './view'
-import { emailHint, TOOL_TEXT, WORDS } from './words'
+import { TOOL_TEXT, WORDS } from './words'
 
 // A click this soon after the window comes to the front only brought it forward.
 export const GUARD_MS = 500
@@ -41,10 +42,11 @@ export function useInstallGuard(): <A extends unknown[]>(fn: (...args: A) => voi
   )
 }
 
-const CHOICES: { kinds: ToolKind[]; install: string; has: string }[] = [
-  { kinds: ['claude'], install: WORDS.installClaude, has: WORDS.hasClaude },
-  { kinds: ['codex'], install: WORDS.installCodex, has: WORDS.hasCodex },
-  { kinds: ['claude', 'codex'], install: WORDS.installBoth, has: WORDS.hasBoth }
+// `tiles`: the letters drawn before each choice.
+const CHOICES: { kinds: ToolKind[]; has: string; gets: string; tiles: string[] }[] = [
+  { kinds: ['claude'], has: WORDS.hasClaude, gets: WORDS.getClaude, tiles: ['C'] },
+  { kinds: ['codex'], has: WORDS.hasCodex, gets: WORDS.getCodex, tiles: ['G'] },
+  { kinds: ['claude', 'codex'], has: WORDS.hasBoth, gets: WORDS.getBoth, tiles: ['C', 'G'] }
 ]
 
 // The last copy to Terminal, for the card to say what happened.
@@ -64,7 +66,6 @@ export interface QuestionHandlers {
   keyWorks: (proof: string) => void
   toMassive: () => void
   typeEmail: (value: string) => void
-  changeEmail: () => void
   start: () => void
 }
 
@@ -76,24 +77,51 @@ export interface QuestionProps {
   email: EmailMachine
   keyRef: RefObject<HTMLInputElement>
   emailRef: RefObject<HTMLInputElement>
+  startRef: RefObject<HTMLButtonElement>
   saving: boolean
+  // Why Start's save failed.
+  problem: string | null
   // Why Show log didn't open.
   note: string | null
+  // This is the first question the person sees, so it says hello instead of its step.
+  hello: boolean
   on: QuestionHandlers
 }
 
-// The exact commands, in small type and in full (§2, "The commands are shown before they run").
-function Commands({ lines }: { lines: string[] }) {
-  if (lines.length === 0) return null
+// The exact commands, in full, one click away (design note of 16 Dec 2026: they were always on
+// screen before). `children` is the line in front of the link, which always shows.
+function Commands({ groups, after, children }: { groups: { label?: string; lines: string[] }[]; after?: string; children?: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  // In a short window the commands open below the fold.
+  useEffect(() => {
+    if (open) box.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [open])
+  const known = groups.filter((g) => g.lines.length > 0)
+  const one = known.length === 1 && known[0].lines.length === 1
+  if (known.length === 0) return children ? <p className="fine">{children}</p> : null
   return (
-    <div className="cmdbox">
-      <p className="fine">{WORDS.commandsHead}</p>
-      {lines.map((line) => (
-        <div key={line} className="cmds">
-          {line}
+    <>
+      <p className="fine">
+        {children}{' '}
+        <button className="link" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          {open ? (one ? WORDS.hideCommand : WORDS.hideCommands) : one ? WORDS.showOneCommand : WORDS.showCommands}
+        </button>
+      </p>
+      {open && (
+        <div ref={box} className="cmdbox">
+          {known.map((g) => (
+            <div key={g.label ?? ''}>
+              {g.label && <b>{g.label}</b>}
+              {g.lines.map((line) => (
+                <code key={line}>{line}</code>
+              ))}
+            </div>
+          ))}
+          {after && <span>{after}</span>}
         </div>
-      ))}
-    </div>
+      )}
+    </>
   )
 }
 
@@ -109,17 +137,21 @@ export function CopyNote({ copy }: { copy: CopyState | null }) {
   )
 }
 
-// The question, in the place of its step's name, with which step it is at the right.
-function Title({ text, step }: { text: string; step: string }) {
+// The top of every question: the mark, where the person is, and the question itself.
+function Head({ step, title }: { step: string; title: string }) {
   return (
-    <div className="askh">
-      <h2>{text}</h2>
-      <span className="step">{step}</span>
-    </div>
+    <>
+      <Mark size={56} />
+      <p className="step">{step}</p>
+      <h1>{title}</h1>
+    </>
   )
 }
 
-function Connect({ card, commands, copy, guard, on, note }: { card: ConnectCard; commands: QuestionProps['commands']; copy: CopyState | null; guard: ReturnType<typeof useInstallGuard>; on: QuestionHandlers; note: string | null }) {
+const titleOf = (card: ConnectCard): string =>
+  card.kind === 'pick' ? WORDS.connectTitle : card.kind === 'checking' ? (card.long ? WORDS.longTitle : WORDS.checkingTitle) : card.kind === 'failed' ? WORDS.failedTitle : card.title
+
+function Connect({ card, step, commands, copy, guard, on, note }: { card: ConnectCard; step: string; commands: QuestionProps['commands']; copy: CopyState | null; guard: ReturnType<typeof useInstallGuard>; on: QuestionHandlers; note: string | null }) {
   const stepsOf = (kinds: ToolKind[]) => commands(kinds)?.steps.map((s) => s.command) ?? []
   const pasteOf = (kinds: ToolKind[]) => commands(kinds)?.paste ?? null
   let body: ReactNode = null
@@ -129,14 +161,31 @@ function Connect({ card, commands, copy, guard, on, note }: { card: ConnectCard;
         <p className="lead">{WORDS.connectLead}</p>
         <div className="pick">
           {CHOICES.map((c) => (
-            <button key={c.install} className="pbtn" onClick={guard(() => on.install(c.kinds))}>
-              <b>{c.install}</b>
-              <small>{c.has}</small>
+            <button key={c.has} className="pbtn" onClick={guard(() => on.install(c.kinds))}>
+              <span className={c.tiles.length > 1 ? 'tiles two' : 'tiles'} aria-hidden="true">
+                {c.tiles.map((t) => (
+                  <i key={t}>{t}</i>
+                ))}
+              </span>
+              <span className="pt">
+                <b>{c.has}</b>
+                <small>{c.gets}</small>
+              </span>
+              <svg className="go" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 5l7 7-7 7" />
+              </svg>
             </button>
           ))}
         </div>
-        <p className="fine">{WORDS.connectFine}</p>
-        <Commands lines={CHOICES.map((c) => `${c.install}: ${stepsOf(c.kinds).join(', then ')}`).filter((l) => !l.endsWith(': '))} />
+        <Commands
+          groups={[
+            { label: 'Claude plan', lines: stepsOf(['claude']) },
+            { label: 'ChatGPT plan', lines: stepsOf(['codex']) }
+          ]}
+          after={WORDS.bothCommands}
+        >
+          {WORDS.connectFine}
+        </Commands>
       </>
     )
   } else if (card.kind === 'pick') {
@@ -165,7 +214,7 @@ function Connect({ card, commands, copy, guard, on, note }: { card: ConnectCard;
   } else if (card.kind === 'progress') {
     body = (
       <div className="prog" aria-live="polite">
-        <div className="pl">{card.title}</div>
+        <span className="sp" aria-hidden="true" />
         {card.lines.map((line, k) => (
           <div key={`${k}:${line}`} className={k === card.lines.length - 1 && /installed$/.test(line) ? 'pline ok' : 'pline'}>
             {line}
@@ -203,7 +252,7 @@ function Connect({ card, commands, copy, guard, on, note }: { card: ConnectCard;
             {WORDS.pasteFine} <Keys />, {WORDS.pasteFineAfter}
           </p>
         )}
-        {card.button && card.mode === 'button' && <Commands lines={stepsOf(kinds)} />}
+        {card.button && card.mode === 'button' && <Commands groups={[{ lines: stepsOf(kinds) }]}>{card.state === 'too_old' && WORDS.connectFine}</Commands>}
         <CopyNote copy={copy} />
       </>
     )
@@ -233,7 +282,8 @@ function Connect({ card, commands, copy, guard, on, note }: { card: ConnectCard;
         {note && <p className="st">{note}</p>}
       </>
     ) : (
-      <p className="lead" role="status">
+      <p className="lead wait" role="status">
+        <span className="sp" aria-hidden="true" />
         {card.sentence}
       </p>
     )
@@ -264,19 +314,20 @@ function Connect({ card, commands, copy, guard, on, note }: { card: ConnectCard;
   }
   return (
     <section className="ask" aria-label="Connect your AI" key={`connect:${card.kind}`}>
-      <Title text={WORDS.connectTitle} step={WORDS.connectStep} />
+      <Head step={step} title={titleOf(card)} />
       {body}
     </section>
   )
 }
 
-export function Question({ view, commands, copy, email, keyRef, emailRef, saving, note, on }: QuestionProps) {
+export function Question({ view, commands, copy, email, keyRef, emailRef, startRef, saving, problem, note, hello, on }: QuestionProps) {
   const guard = useInstallGuard()
-  if (view.card === 'connect' && view.connect) return <Connect card={view.connect} commands={commands} copy={copy} guard={guard} on={on} note={note} />
+  const step = hello ? WORDS.hello : view.stepWords
+  if (view.card === 'connect' && view.connect) return <Connect card={view.connect} step={step} commands={commands} copy={copy} guard={guard} on={on} note={note} />
   if (view.card === 'key') {
     return (
       <section className="ask" aria-label="Your price key" key="key">
-        <Title text={WORDS.keyTitle} step={view.keyStep} />
+        <Head step={step} title={WORDS.keyTitle} />
         <p className="lead">{WORDS.keyLead}</p>
         <KeyCard service="massive" i={0} checkOnPaste getKey={{ onOpen: on.toMassive }} placeholder="Then paste it here" inputRef={keyRef} onWorks={on.keyWorks} />
       </section>
@@ -285,23 +336,13 @@ export function Question({ view, commands, copy, email, keyRef, emailRef, saving
   const { finish, start } = view
   return (
     <section className="ask" aria-label="Your email, then Start" key="finish">
-      <Title text={finish.title} step={WORDS.finishStep} />
-      {finish.emailFixed ? (
-        <div className="erow">
-          <span className="grow">
-            SEC will see <b>{email.value}</b>
-            {email.state === 'suggested' ? ', from your Claude sign-in,' : ''} with each filing download. No one else gets it.
-          </span>
-          <button className="link" onClick={on.changeEmail}>
-            {WORDS.change}
-          </button>
-        </div>
-      ) : (
+      <Head step={step} title={finish.title} />
+      <p className="lead">
+        {finish.lead}
+        {finish.asksEmail && view.writer === 'codex' && email.state !== 'editing' && <span> {WORDS.emailCodex}</span>}
+      </p>
+      {finish.asksEmail && (
         <>
-          <p className="lead">
-            {WORDS.emailLead}
-            {view.writer === 'codex' && email.state !== 'editing' && <span> {emailHint('codex')}.</span>}
-          </p>
           <input
             ref={emailRef}
             className="ein"
@@ -327,26 +368,17 @@ export function Question({ view, commands, copy, email, keyRef, emailRef, saving
           )}
         </>
       )}
-      <p className="fine data">{finish.data}</p>
-    </section>
-  )
-}
-
-// The foot of the card: Start, and why it can't be pressed yet.
-export function StartRow({ start, startRef, saving, problem, onStart }: { start: ScreenView['start']; startRef: RefObject<HTMLButtonElement>; saving: boolean; problem: string | null; onStart: () => void }) {
-  return (
-    <>
-      {problem && (
+      <button ref={startRef} className={start.enabled ? 'primary startb ready' : 'primary startb'} disabled={!start.enabled || saving} onClick={on.start}>
+        {WORDS.start}
+      </button>
+      {problem ? (
         <p className="st bad" role="alert">
           {problem}
         </p>
+      ) : (
+        <p className="why">{saving ? 'Saving…' : start.reason}</p>
       )}
-      <div className="go">
-        <span className="why">{saving ? 'Saving…' : start.reason}</span>
-        <button ref={startRef} className={start.enabled ? 'primary ready' : 'primary'} disabled={!start.enabled || saving} onClick={onStart}>
-          {WORDS.start}
-        </button>
-      </div>
-    </>
+      <p className="fine data">{finish.data}</p>
+    </section>
   )
 }

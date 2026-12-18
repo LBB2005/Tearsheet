@@ -30,7 +30,8 @@ export const KEY_TEXT: Record<KeyService, KeyText> = {
     title: 'Prices come from Massive',
     lead: 'A free Massive key gives Tearsheet each day’s closing prices. Getting one takes about a minute.',
     site: 'massive.com',
-    url: 'https://massive.com',
+    // Signed out, this page sends people to sign up and then back to their keys (checked 2026-12-16).
+    url: 'https://massive.com/dashboard/keys',
     how: 'Sign up with your email, then copy the key from your Massive dashboard.',
     placeholder: 'Your Massive key',
     fine: 'The free plan gives end-of-day prices at 5 calls a minute, which is why a first report takes about 20 minutes.'
@@ -156,7 +157,7 @@ export function KeyCard({ service, i, proof, heading, checkOnPaste = false, show
     <div className={getKey ? 'krow3' : 'field'}>
       {getKey && (
         <button
-          className="btn2"
+          className="primary"
           onClick={() => {
             getKey.onOpen?.()
             void window.tearsheet.openExternal(text.url)

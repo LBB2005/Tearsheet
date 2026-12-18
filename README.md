@@ -33,7 +33,7 @@ Your own Claude Code or Codex reads the filings and writes the text.
 
 ## What it does
 
-- **One report per company.** Type a ticker or a name, like NVDA or Nvidia. A few minutes later you have a full report.
+- **One report per company.** Type a ticker or a name, like NVDA or Nvidia, and get a full report. Your first one takes about 20 minutes, because free price data comes in slowly; after that, each takes a few minutes.
 - **Every claim is cited.** Each point links to the filing section or press release it came from, so you can check it in one click.
 - **Code makes the rating, not AI.** The score, the Buy/Hold/Sell rating and the 12-month price range all come from code and public data. The AI is never asked for a number.
 - **An honest range.** Each report gives a bear, base and bull price for 12 months from now, and says how uncertain it is.
@@ -47,7 +47,7 @@ There are good free places to look up a stock. Tearsheet does a different job: i
 - **Compared with Yahoo Finance and other quote sites:** they give you prices, ratios and headlines, and leave the reading and the conclusion to you. Tearsheet reads the 10-K, 10-Q and press releases for you and writes a report where each point links to the sentence it came from.
 - **Compared with Seeking Alpha:** its articles come from many authors with many views, and many of its ratings and tools need a paid subscription. Tearsheet's rating comes from one method that is written down in this repository, the same for every company, and any past report can be replayed to check its numbers.
 - **Compared with asking ChatGPT or Claude directly:** a chat can mix up figures or quote a number it can't source. In Tearsheet, code works out every number from SEC, Massive and FRED data, the AI is never asked for one, and checks remove any claim its sources don't support. It still uses the plan you already pay for.
-- **What it is not:** a trading tool, personal advice, or proven. It covers the S&P 500 only, a report takes a few minutes, and the prediction log has no graded results yet ([How accurate is it?](#how-accurate-is-it)).
+- **What it is not:** a trading tool, personal advice, or proven. It covers the S&P 500 only, a report takes a few minutes (about 20 for your first), and the prediction log has no graded results yet ([How accurate is it?](#how-accurate-is-it)).
 
 ## A closer look
 
@@ -102,10 +102,10 @@ Pick a look, then change the accent colour, text size, glow and corners. Or impo
 
 ### One setup screen
 
-The first time you open it, one screen finds your AI tool, offers to install it if it's missing, and asks for your free price key. It fills in what it can by itself.
+The first time you open it, setup asks one question at a time. It finds your AI tool, or installs it if it's missing, and asks for your free price key. It fills in the rest by itself when it can.
 
 <p align="center">
-  <img src="docs/images/first-run-setup.webp" width="640" alt="The setup screen: Claude Code connected, step 2 of 3, Get a free price key from Massive.">
+  <img src="docs/images/first-run-setup.webp" width="640" alt="The first setup question, Which AI do you pay for?, with three choices: a Claude plan, a ChatGPT plan, or both.">
 </p>
 
 ## Get Tearsheet
@@ -227,7 +227,7 @@ This product uses the FRED® API but is not endorsed or certified by the Federal
 
 The first download is a beta for a few friends. What to expect:
 
-- **Rough edges.** It works on the builder's Mac; yours is the real test. Reports take a few minutes, and a step can fail and need a retry.
+- **Rough edges.** It works on the builder's Mac; yours is the real test. Reports take a few minutes (about 20 for your first), and a step can fail and need a retry.
 - **The numbers aren't settled.** The rating rules use first-draft settings, so treat ratings and ranges as a work in progress.
 - **macOS will block it at first,** and again after each update, because it isn't signed with an Apple Developer ID yet. The steps are under [Download](#download).
 - **No automatic updates yet.** When a new version is out, a line under the toolbar says so (at most one check a day; turn it off with **Check for updates** in Settings → About and help). Download its `.dmg` from [Releases](https://github.com/LBB2005/Tearsheet/releases) and drag Tearsheet onto Applications again. Your reports, settings and keys stay.

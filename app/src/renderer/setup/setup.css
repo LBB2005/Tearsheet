@@ -1,17 +1,22 @@
-/* The first-time setup (pages/Setup.tsx, first-run design item 37) in the floating design: one card,
-   560 px wide, with the mark, three numbered steps and Start at its foot. The step the person is on
-   opens to hold its question. The Connected pill and the key-cap picture of ⌘V are ported from
+/* The first-time setup (pages/Setup.tsx; design note of 16 Dec 2026) in the floating design: one
+   question at a time in large type, three bars at the top for how far along it is, and at the foot
+   what is already done. The key-cap picture of ⌘V is ported from
    docs/designs/first-run/canvas/Spine.dc.html. Everything is scoped under .setup, so names shared
-   with the rest of the window (.row, .top, .pill) don't leak either way. */
+   with the rest of the window (.row, .top) don't leak either way. */
 
 .setup { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .setup button { font-family: inherit; }
 .setup button:focus-visible { outline: var(--focus); outline-offset: 2px; }
 
-/* The card stands at a fixed height, as the home page does, and grows downward, so the AI step on
-   top stays put while the questions under it change (List.tsx: it never moves under the pointer). */
-.setup .screen { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable both-edges; position: relative; z-index: 1; padding: clamp(16px, calc(25vh - 124px), 140px) 16px 48px; }
+/* The question hangs from a fixed height and grows downward, so it never jumps as the words under
+   it change; the foot stands at the bottom of the window, or under the question in a short one. */
+.setup .screen { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable both-edges; position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; padding: clamp(8px, calc(34vh - 190px), 190px) 24px 28px; }
 .setup .screen:focus { outline: none; }
+
+/* How far along: one bar for each question. */
+.setup .bars { position: absolute; left: 0; right: 0; top: 24px; width: max-content; margin: 0 auto; display: flex; gap: 8px; }
+.setup .bars i { width: 64px; height: 4px; border-radius: var(--r-pill); background: rgb(var(--ink) / .12); transition: background var(--dur-3); }
+.setup .bars i.on { background: var(--accent); }
 
 /* ---------- the safety chip ----------
    The chip and its popover also show in the app's toolbar after setup while a check runs
@@ -49,19 +54,29 @@
 .tsafe { display: contents; }
 .top .tsafe .chip { position: static; flex: none; }
 
-/* ---------- the card ---------- */
-.setup .sucard { box-sizing: border-box; width: 560px; max-width: 100%; margin: 0 auto; padding: 28px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: inset 0 1px 0 var(--sheen), var(--shadow-0); }
-.setup .sucard > .mark { display: block; }
-.setup .sucard > h1 { margin: 16px 0 4px; font: var(--fs-xl)/1.3 var(--ui); font-weight: calc(600 + var(--wt)); }
-.setup .lead { margin: 0; font-size: var(--fs-md); line-height: 1.5; color: var(--muted); text-wrap: pretty; }
-.setup .fine { margin: 0; font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); text-wrap: pretty; }
-.setup .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* ---------- the question ---------- */
+.setup .ask { flex: none; width: 760px; max-width: 100%; display: flex; flex-direction: column; align-items: center; text-align: center; animation: settle-in var(--dur-4) var(--ease-out) backwards; }
+.setup .ask > * { max-width: 560px; }
+.setup .ask > .mark { flex: none; }
+.setup .step { margin: 18px 0 6px; font-size: var(--fs-md); line-height: 20px; color: var(--muted); }
+.setup .ask > h1 { margin: 0; max-width: 100%; font: var(--fs-3xl)/1.12 var(--ui); font-weight: calc(600 + var(--wt)); letter-spacing: -.028em; text-wrap: balance; }
+.setup .lead { margin: 12px 0 0; font-size: var(--fs-lg); line-height: 1.5; color: var(--muted); text-wrap: balance; }
+.setup .lead.bad { color: var(--bad-text); }
+.setup .lead.wait { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.setup .fine { margin: 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+.setup .ask > .fine { margin-top: 18px; }
+/* What to press or fill in, under the words: one column, 520 px wide. */
+.setup .ask > :is(.pick, .inst, .cmdbox, .keyask, .ein, .code, .copyfail) { width: 520px; max-width: 100%; }
+.setup .ask > :is(.pick, .inst, .keyask, .ein, .row, .prog, .startb) { margin-top: 28px; }
+.setup .ask > :is(.code, .copyfail, .st) { margin-top: 14px; }
+.setup .row { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; width: 520px; }
+.setup .ask > .row > :is(.primary, .btn2) { min-height: 44px; padding: 0 20px; border-radius: var(--r-md); }
+.setup .ask > .row > .code { min-height: 44px; }
 .setup .btn2 svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; }
 .setup .btn3 { all: unset; cursor: pointer; color: var(--muted); font-size: var(--fs-md); padding: 4px; border-radius: var(--r-sm); transition: color var(--dur-1); }
 .setup .btn3:hover { color: var(--text); }
 .setup .link { all: unset; cursor: pointer; color: var(--accent-fg); font-size: var(--fs-sm); border-radius: var(--r-xs); }
 .setup .link:hover { text-decoration: underline; }
-.setup .muted { color: var(--muted); }
 .setup .mono { font-family: var(--mono); }
 /* The copy-a-command box (.code, .cbtn) is home.css's, shared with Home and Settings. */
 .setup .st { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--fs-md); color: var(--muted); min-height: 20px; }
@@ -69,64 +84,40 @@
 .setup .st.bad { color: var(--bad-text); }
 .setup .st svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2.4; flex: none; }
 
-/* ---------- the three steps ---------- */
-.setup .steps { list-style: none; margin: 20px 0; padding: 0; display: grid; gap: 14px; }
-.setup .sr { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; }
-.setup .sb { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.setup .sr > .sp { width: 14px; height: 14px; margin: 3px 2px; }
-/* A step's circle: its number, the accent while it is the one to answer, a check once it's done. */
-.setup .sti { box-sizing: border-box; width: 18px; height: 18px; margin-top: 1px; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--line2); color: var(--muted); font: var(--fs-xs)/1 var(--ui); font-weight: calc(700 + var(--wt)); }
-.setup .sr.cur .sti:not(.done) { border-color: var(--accent); color: var(--accent-fg); }
-.setup .sti.done { background: var(--up); border-color: var(--up); color: var(--base); }
-.setup .tick { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
-.setup .tick path { stroke-dasharray: 16; animation: setup-draw var(--dur-4) .05s var(--ease-out) backwards; }
-.setup .sl, .setup .askh h2 { margin: 0; font: var(--fs-md)/20px var(--ui); font-weight: calc(600 + var(--wt)); }
-.setup .sv { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
-.setup .again { margin-top: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.setup .again > .code { align-self: stretch; }
-/* A connected tool: its name, Connected and its job on one line, its account under them. */
-.setup .duo { width: 100%; display: flex; flex-direction: column; gap: 8px; }
-.setup .duo1 { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
-.setup .duo1 .role { margin-left: auto; }
-.setup .duo1 .muted { order: 1; flex-basis: 100%; }
-.setup .duo1 b { font-weight: calc(500 + var(--wt)); color: var(--text); }
-.setup .role { color: var(--text2); }
-/* The Connected pill. */
-.setup .pill { display: inline-flex; align-items: center; gap: 5px; padding: 0 7px; line-height: 18px; border-radius: var(--r-pill); background: rgb(var(--up-rgb) / .12); color: var(--up); font-size: var(--fs-xs); font-weight: calc(600 + var(--wt)); animation: setup-pillin var(--dur-4) .15s var(--ease-out) backwards; }
-.setup .pill i { width: 6px; height: 6px; border-radius: 50%; background: var(--up); }
+/* The three plans to pick from. */
+.setup .pick { display: grid; gap: 10px; text-align: left; }
+.setup .pbtn { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 14px; min-height: 70px; padding: 12px 18px 12px 16px; border-radius: var(--r-lg); background: var(--card); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--sheen), var(--shadow-0); transition: border-color var(--dur-1), background var(--dur-1), transform var(--dur-1); }
+.setup .pbtn:hover { border-color: var(--accent); }
+.setup .pbtn:active { transform: scale(.99); }
+.setup .pt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.setup .pt b { font-size: var(--fs-lg); line-height: 22px; font-weight: calc(600 + var(--wt)); }
+.setup .pt small { font-size: var(--fs-sm); line-height: 18px; color: var(--muted); }
+.setup .tiles { flex: none; position: relative; width: 38px; height: 38px; }
+.setup .tiles i { position: absolute; inset: 0; display: grid; place-items: center; border-radius: var(--r-md); background: rgb(var(--accent-rgb) / .12); color: var(--accent-fg); font: var(--fs-lg)/1 var(--ui); font-weight: calc(600 + var(--wt)); }
+.setup .tiles.two i { inset: 0 auto auto 0; width: 25px; height: 25px; border-radius: var(--r-sm); font-size: var(--fs-sm); background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+.setup .tiles.two i + i { inset: auto 0 0 auto; background: color-mix(in srgb, var(--accent) 22%, var(--card)); }
+.setup .pbtn .go { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: stroke var(--dur-1), transform var(--dur-1); }
+.setup .pbtn:hover .go { stroke: var(--accent-fg); transform: translateX(2px); }
 
-/* ---------- the question, in the step it belongs to ---------- */
-.setup .ask { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; animation: settle-in var(--dur-4) var(--dur-1) var(--ease-out) backwards; }
-.setup .ask > :is(.askh, .pick, .inst, .prog, .erow, .keyask, .ein, .cmdbox, .code, .row, .copyfail) { align-self: stretch; }
-.setup .askh { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-/* The first words sit right under the question, as a step's words sit under its name. */
-.setup .askh + :is(.lead, .st) { margin-top: -8px; }
-.setup .ask .lead { font-size: var(--fs-sm); line-height: 1.45; }
-.setup .ask .st { font-size: var(--fs-sm); }
-.setup .step { flex: none; font-size: var(--fs-sm); color: var(--muted); }
-.setup .lead.bad { color: var(--bad-text); }
-.setup .code { min-width: 0; }
-.setup .code.grow { flex: 1; }
-
-/* The three Install buttons. */
-.setup .pick { display: grid; gap: 8px; }
-.setup .pbtn { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 0 14px; border-radius: var(--r-sm); background: rgb(var(--accent-rgb) / .08); border: 1px solid var(--chipline); transition: background var(--dur-1), transform var(--dur-1); }
-.setup .pbtn:hover { background: rgb(var(--accent-rgb) / .15); }
-.setup .pbtn:active { transform: scale(.98); }
-.setup .pbtn b { font-size: var(--fs-md); color: var(--accent-fg); font-weight: calc(600 + var(--wt)); }
-.setup .pbtn small { font-size: var(--fs-sm); color: var(--muted); }
-.setup .cmdbox { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.setup .cmds { font: var(--fs-xs) var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
+/* The commands, once asked for: in full, never cut short. */
+.setup .cmdbox { margin-top: 10px; display: grid; gap: 12px; padding: 14px 16px; text-align: left; border-radius: var(--r-md); background: rgb(var(--ink) / .035); border: 1px solid var(--line); animation: settle-in var(--dur-3) var(--ease-out) backwards; }
+.setup .cmdbox > span { font-size: var(--fs-sm); color: var(--muted); }
+.setup .cmdbox b { display: block; margin-bottom: 2px; font-size: var(--fs-sm); font-weight: calc(600 + var(--wt)); }
+.setup .cmdbox code { display: block; padding: 0; border: 0; background: none; font: var(--fs-sm)/1.6 var(--mono); color: var(--muted); overflow-wrap: anywhere; user-select: text; }
 
 /* The progress lines while installing. */
-.setup .prog { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: var(--r-md); background: rgb(var(--ink) / .035); border: 1px solid var(--line); animation: settle-in var(--dur-3) var(--ease-out) backwards; }
-.setup .pl { font-size: var(--fs-md); font-weight: calc(600 + var(--wt)); }
-.setup .pline { font-size: var(--fs-sm); color: var(--text2); animation: fade var(--dur-3) ease backwards; }
+.setup .prog { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.setup .prog .sp { width: 22px; height: 22px; margin-bottom: 8px; }
+.setup .pline { font-size: var(--fs-md); color: var(--muted); animation: fade var(--dur-3) ease backwards; }
+.setup .pline:last-child { color: var(--text); }
 .setup .pline.ok { color: var(--up); }
 
 /* The paste command, when the button is off: three options and the key-cap picture. */
-.setup .inst { display: grid; }
-.setup .opt { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 8px; padding: 10px 0; border-top: 1px solid var(--line); }
+.setup .inst { display: grid; padding: 4px 18px 6px; text-align: left; border-radius: var(--r-lg); background: var(--card); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--sheen), var(--shadow-0); }
+.setup .code { min-width: 0; text-align: left; }
+.setup .code.grow { flex: 1; }
+.setup .opt { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 8px; padding: 12px 0; border-top: 1px solid var(--line); }
+.setup .opt:first-child { border-top: 0; }
 .setup .opt .ot { grid-column: 1 / -1; }
 .setup .opt .code { font-size: var(--fs-sm); line-height: 20px; padding: 4px 10px; border-radius: var(--r-sm); }
 .setup .ot { font-size: var(--fs-md); font-weight: calc(500 + var(--wt)); }
@@ -139,37 +130,62 @@
 
 /* The price key: Get a free key beside the field. Its status line takes no room while it's empty. */
 .setup .keyask { display: flex; flex-direction: column; }
-.setup .keyask .st, .setup .keyask .fine { margin-top: 8px; }
-.setup .krow3 { display: flex; gap: 8px; align-items: center; }
-.setup .krow3 .btn2 { min-height: 32px; padding: 0 12px; }
-.setup .kin, .setup .ein { box-sizing: border-box; flex: 1; min-width: 0; height: 32px; background: var(--field-bg); border: 1px solid var(--line2); border-radius: var(--r-sm); padding: 0 10px; color: var(--text); font: var(--fs-md) var(--mono); font-weight: calc(400 + var(--wt)); outline: none; transition: border-color var(--dur-2), box-shadow var(--dur-2); }
-.setup .ein { flex: none; }
-.setup .kin:focus, .setup .ein:focus { border-color: var(--chipline); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / .12); }
-.setup .kin::placeholder, .setup .ein::placeholder { color: var(--edge); font-family: var(--ui); }
+.setup .keyask :is(.st, .fine) { margin-top: 12px; justify-content: center; }
+.setup .krow3 { display: flex; gap: 10px; align-items: center; }
+.setup .krow3 .primary { flex: none; min-height: 48px; padding: 0 20px; border-radius: var(--r-md); font-size: var(--fs-lg); }
+.setup .krow3 .primary svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2.2; }
+.setup .kin, .setup .ein { box-sizing: border-box; flex: 1; min-width: 0; height: 48px; background: var(--field-bg); border: 1px solid var(--line2); border-radius: var(--r-md); padding: 0 16px; color: var(--text); font: var(--fs-lg) var(--mono); font-weight: calc(400 + var(--wt)); outline: none; transition: border-color var(--dur-2), box-shadow var(--dur-2); }
+.setup .ein { flex: none; text-align: center; font-family: var(--ui); }
+.setup .kin:focus, .setup .ein:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / .14); }
+.setup .kin::placeholder, .setup .ein::placeholder { color: var(--muted); font-family: var(--ui); }
 .setup .keyask .st:empty { display: none; }
 
-/* The email, and where data goes. */
-.setup .erow { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: var(--r-md); background: rgb(var(--ink) / .035); border: 1px solid var(--line); font-size: var(--fs-md); }
-.setup .erow .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-
-/* ---------- Start, at the card's foot ---------- */
-.setup .go { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.setup .go .primary { flex: none; }
-.setup .sucard > .st { margin: 0 0 12px; }
-.setup .why { font-size: var(--fs-md); color: var(--muted); }
+/* ---------- Start, and where data goes ---------- */
+.setup .startb { min-height: 52px; min-width: 240px; padding: 0 36px; border-radius: var(--r-lg); font-size: var(--fs-lg); }
+.setup .ask > .ein + .startb, .setup .ask > .st + .startb { margin-top: 14px; }
+.setup .why { margin: 8px 0 0; min-height: 20px; font-size: var(--fs-md); line-height: 20px; color: var(--muted); }
+.setup .ask > .fine.data { max-width: 620px; margin-top: 14px; text-wrap: balance; }
 .setup .primary.ready { animation: setup-wake 1.2s ease-out 1; }
 
-/* ---------- motion, from the mockup ----------
-   The card fades in (mv), its ticks are drawn, the question settles in (10 px, as every page part
-   does) as it changes, Start pulses once when it can be pressed, and a change in place (chg) fades
-   up. The key caps press in turn, three times, then rest. Leaving: the screen fades and lifts 8 px.
-   Nothing moves under Reduce motion (styles.css), nor here when the Mac asks for less motion. */
-.setup-in .mv { animation: settle-in var(--dur-4) var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 70ms + 60ms); }
+/* ---------- the foot: what is done, and a sign-in still open ---------- */
+.setup .foot { flex: none; width: 100%; margin-top: auto; padding-top: 28px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.setup .dids, .setup .pair { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.setup .did { box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; min-height: 32px; max-width: 100%; padding: 4px 14px 4px 7px; border-radius: var(--r-pill); background: rgb(var(--ink) / .05); color: var(--muted); font-size: var(--fs-sm); line-height: 18px; overflow-wrap: anywhere; animation: settle-in var(--dur-4) var(--ease-out) backwards; }
+.setup .did b { font-weight: calc(500 + var(--wt)); color: var(--text); }
+.setup .did > i { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; background: var(--up); color: var(--base); }
+.setup .tick { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.setup .tick path { stroke-dasharray: 16; animation: setup-draw var(--dur-4) .05s var(--ease-out) backwards; }
+/* The bar's button keeps its place at the bottom right while the words beside it grow upward. */
+.setup .open { box-sizing: border-box; width: 640px; max-width: 100%; padding: 12px 18px; border-radius: var(--r-lg); background: var(--card); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--sheen), var(--shadow-0); animation: settle-in var(--dur-4) var(--ease-out) backwards; }
+.setup .bar { display: flex; align-items: flex-end; gap: 12px; font-size: var(--fs-md); line-height: 20px; }
+.setup .bar .sp { align-self: flex-start; margin-top: 3px; }
+.setup .bar .say { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.setup .bar .link { flex: none; font-size: var(--fs-sm); line-height: 20px; }
+.setup .again { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.setup .again > .code { align-self: stretch; }
+
+/* In a short window (the smallest is 600 px high) everything sits closer, so what is done at the
+   foot still shows beside Start and where data goes. */
+@media (max-height: 680px) {
+  .setup .screen { padding-bottom: 16px; }
+  .setup .step { margin-top: 10px; }
+  .setup .lead { margin-top: 8px; }
+  .setup .ask > :is(.pick, .inst, .keyask, .ein, .row, .prog, .startb) { margin-top: 20px; }
+  .setup .ask > .ein + .startb, .setup .ask > .st + .startb { margin-top: 10px; }
+  .setup .why { margin-top: 4px; }
+  .setup .ask > .fine.data { margin-top: 6px; }
+  .setup .foot { padding-top: 14px; }
+}
+
+/* ---------- motion ----------
+   Each question and each label at the foot settles in (10 px, as every page part does), ticks are
+   drawn, Start pulses once when it can be pressed, and a change in place (chg) fades up. The key
+   caps press in turn, three times, then rest. Leaving: the screen fades and lifts 8 px. Nothing
+   moves under Reduce motion (styles.css), nor here when the Mac asks for less motion. */
 .setup .chg { animation: settle-in var(--dur-3) var(--ease-out) backwards; }
 :is(.setup, .tsafe) .chip.cnew { animation: settle-in var(--dur-4) .15s var(--ease-out) backwards; }
 .setup.leaving .screen, .setup.leaving .top > *, .setup.leaving .popv { animation: settle-out var(--dur-2) var(--ease-in) forwards; }
 @keyframes setup-draw { from { stroke-dashoffset: 16; } to { stroke-dashoffset: 0; } }
 @keyframes setup-wake { 0% { box-shadow: 0 0 0 0 rgb(var(--accent-rgb) / .55); } 100% { box-shadow: 0 0 0 16px rgb(var(--accent-rgb) / 0); } }
-@keyframes setup-pillin { from { opacity: 0; transform: scale(.8); } }
 @keyframes setup-press { 0%, 30%, 100% { transform: none; background: rgb(var(--ink) / .06); } 8% { transform: translateY(2px); background: rgb(var(--accent-rgb) / .28); } }
 @media (prefers-reduced-motion: reduce) { .setup *, .setup *::before, .setup *::after { animation: none !important; transition: none !important; } }
