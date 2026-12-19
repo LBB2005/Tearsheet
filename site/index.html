@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tearsheet: a stock report where every claim links to its source</title>
+<meta name="description" content="A free Mac app. Type an S&amp;P 500 ticker and get one research report where every claim links to its source. Code works out the rating; your own Claude Code or Codex writes the text.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#DFEBF7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#070B0F" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://lbb2005.github.io/Tearsheet/">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/icon-180.png">
+<link rel="preload" href="fonts/Geist.woff2" as="font" type="font/woff2" crossorigin>
+<meta property="og:type" content="website">
+<meta property="og:title" content="Tearsheet: a stock report where every claim links to its source">
+<meta property="og:description" content="A free Mac app. Code works out the rating from public data; your own Claude Code or Codex reads the filings and writes the text.">
+<meta property="og:url" content="https://lbb2005.github.io/Tearsheet/">
+<meta property="og:image" content="https://lbb2005.github.io/Tearsheet/img/social.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+/* One page, no build step. The colours, the type and the soft lights are the app's own "Floating"
+   look (app/src/renderer/appearance/looks.ts), so the page and the app read as one thing. */
+@font-face { font-family: Geist; src: url("fonts/Geist.woff2") format("woff2"); font-weight: 400 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("fonts/GeistMono.woff2") format("woff2"); font-weight: 400 700; font-style: normal; font-display: swap; }
+
+:root {
+  color-scheme: light dark;
+
+  /* Colours, named for the job they do. */
+  --page: #DFEBF7;
+  --text: #0E1720;
+  --text-quiet: #47515C;
+  --action: #0065B8;
+  --action-hover: #00569C;
+  --on-action: #FCFCFC;
+  --link: #005BA6;
+  --focus: #005BA6;
+  --buy: #007A45;
+  --surface: rgb(255 255 255 / .72);
+  --surface-solid: #FFFFFF;
+  --line: rgb(14 23 32 / .16);
+  --line-quiet: rgb(14 23 32 / .09);
+  --hover: rgb(14 23 32 / .06);
+  --cite-line: rgb(0 101 184 / .4);
+  --cite-fill: rgb(0 101 184 / .07);
+  --shadow: 0 1px 2px rgb(34 47 60 / .06), 0 28px 64px -20px rgb(34 47 60 / .3);
+  --button-shadow: inset 0 1px 0 rgb(255 255 255 / .22), 0 10px 24px -10px rgb(0 101 184 / .65);
+  --glow-1: 149 202 252;
+  --glow-2: 220 199 240;
+  --glow-3: 169 227 236;
+  --glow: .9;
+
+  /* Space: 4, 8, 12, 16, 24, 32, 48. Bigger gaps are built from these. */
+  --s4: 4px; --s8: 8px; --s12: 12px; --s16: 16px; --s24: 24px; --s32: 32px; --s48: 48px;
+  --gutter: var(--s24);
+  --section: clamp(var(--s48), 9vw, calc(var(--s48) * 2));
+
+  /* Type: 16 for reading, 14 for secondary text. */
+  --fs-small: .875rem;
+  --fs-body: 1rem;
+  --fs-lede: clamp(1.0625rem, .95rem + .5vw, 1.25rem);
+  --fs-h3: 1.125rem;
+  --fs-h2: clamp(1.625rem, 1.2rem + 1.7vw, 2.125rem);
+  --fs-h1: clamp(2.25rem, 1.35rem + 4.4vw, 4rem);
+  --sans: Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Geist Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  --radius: 16px;
+  --radius-small: 12px;
+  --quick: 150ms ease-out;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #070B0F;
+    --text: #EBEFF2;
+    --text-quiet: #A1A9B0;
+    --action: #6DB7FC;
+    --action-hover: #99CDFD;
+    --on-action: #05101C;
+    --link: #6DB7FC;
+    --focus: #6DB7FC;
+    --buy: #58DA98;
+    --surface: rgb(21 26 30 / .78);
+    --surface-solid: #151A1E;
+    --line: rgb(255 255 255 / .16);
+    --line-quiet: rgb(255 255 255 / .09);
+    --hover: rgb(255 255 255 / .07);
+    --cite-line: rgb(109 183 252 / .4);
+    --cite-fill: rgb(109 183 252 / .09);
+    --shadow: inset 0 1px 0 rgb(255 255 255 / .05), 0 32px 72px -22px rgb(0 0 0 / .75);
+    --button-shadow: inset 0 1px 0 rgb(255 255 255 / .3), 0 10px 26px -10px rgb(109 183 252 / .5);
+    --glow-1: 2 58 100;
+    --glow-2: 51 36 78;
+    --glow-3: 0 54 63;
+    --glow: 1;
+  }
+}
+@media (max-width: 480px) { :root { --gutter: var(--s16); } }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding-top: var(--s24); }
+body { margin: 0; position: relative; background: var(--page); color: var(--text); font: var(--fs-body)/1.5 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: clip; }
+h1, h2, h3, p, ul, ol, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+img { max-width: 100%; height: auto; }
+[hidden] { display: none !important; }
+a { color: var(--link); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+strong { font-weight: 600; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 6px; }
+
+.wrap { width: min(1120px, 100% - 2 * var(--gutter)); margin-inline: auto; }
+.section { padding-top: var(--section); }
+
+.skip { position: absolute; left: var(--s16); top: var(--s16); z-index: 2; padding: var(--s12) var(--s16); border-radius: var(--radius-small); background: var(--surface-solid); color: var(--text); transform: translateY(-200%); }
+.skip:focus { transform: none; }
+
+/* The three soft lights behind the first screen, as in the app. They stay still here. */
+.glow { position: absolute; inset: 0 0 auto 0; height: 1180px; z-index: -1; overflow: hidden; pointer-events: none; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
+.glow i { position: absolute; width: 78vmax; height: 78vmax; border-radius: 50%; }
+.glow i:nth-child(1) { left: -22vmax; top: -40vmax; background: radial-gradient(closest-side, rgb(var(--glow-1) / calc(.95 * var(--glow))), rgb(var(--glow-1) / calc(.45 * var(--glow))) 45%, transparent); }
+.glow i:nth-child(2) { right: -30vmax; top: -30vmax; background: radial-gradient(closest-side, rgb(var(--glow-2) / calc(.8 * var(--glow))), rgb(var(--glow-2) / calc(.4 * var(--glow))) 45%, transparent); }
+.glow i:nth-child(3) { left: 18vmax; top: 22vmax; background: radial-gradient(closest-side, rgb(var(--glow-3) / calc(.5 * var(--glow))), transparent); }
+
+/* Top bar: the name and three quiet links. The page's one strong button is in the first screen. */
+.top { display: flex; align-items: center; gap: var(--s16); padding-block: var(--s16); }
+.brand { display: inline-flex; align-items: center; gap: var(--s12); min-height: 44px; color: var(--text); font-weight: 600; font-size: 1.0625rem; letter-spacing: -.01em; text-decoration: none; }
+.brand img { width: 32px; height: 32px; }
+.top nav { margin-left: auto; }
+.top nav ul { display: flex; gap: var(--s4); }
+.top nav a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: var(--s12); border-radius: 10px; color: var(--text-quiet); font-size: var(--fs-small); text-decoration: none; transition: color var(--quick), background-color var(--quick); }
+.top nav a:hover { color: var(--text); background: var(--hover); }
+
+/* First screen: the promise, the one action, what it needs, and the product itself. */
+.hero { padding-top: clamp(var(--s24), 5vw, var(--s48)); text-align: center; }
+h1 { max-width: 15ch; margin-inline: auto; font-size: var(--fs-h1); line-height: 1.04; letter-spacing: -.035em; font-weight: 600; text-wrap: balance; }
+.lede { max-width: 62ch; margin: var(--s24) auto 0; color: var(--text-quiet); font-size: var(--fs-lede); text-wrap: pretty; }
+.lede strong { color: var(--text); font-weight: 500; }
+
+.cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s8) var(--s16); margin-top: var(--s32); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s12); min-height: 52px; padding-inline: var(--s24); border-radius: 14px; background: var(--action); color: var(--on-action); font-weight: 600; font-size: 1.0625rem; text-decoration: none; box-shadow: var(--button-shadow); transition: background-color var(--quick), transform var(--quick); }
+.btn:hover { background: var(--action-hover); }
+.btn:active { transform: translateY(1px); }
+.btn svg { flex: none; width: 18px; height: 18px; }
+.quiet { display: inline-flex; align-items: center; min-height: 44px; padding-inline: var(--s8); border: 0; background: none; color: var(--text-quiet); font: inherit; text-decoration: none; cursor: pointer; transition: color var(--quick); }
+.quiet:hover { color: var(--text); text-decoration: underline; }
+
+.facts { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s4) 0; margin-top: var(--s16); color: var(--text-quiet); font-size: var(--fs-small); }
+.facts li + li::before { content: "·"; margin-inline: var(--s8); opacity: .7; }
+.started { max-width: 60ch; margin-inline: auto; font-size: var(--fs-small); }
+.started:not(:empty) { margin-top: var(--s16); padding: var(--s12) var(--s16); border: 1px solid var(--cite-line); border-radius: var(--radius-small); background: var(--cite-fill); }
+
+.shot { margin-top: var(--s48); }
+.frame { position: relative; max-width: 1060px; margin-inline: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-solid); box-shadow: var(--shadow); overflow: hidden; }
+.frame img { display: block; width: 100%; aspect-ratio: 2120 / 1391; }
+/* The window's three buttons, drawn where the Mac puts them. */
+.dots { position: absolute; left: 1.5%; top: 2.1%; display: flex; gap: .62%; width: 100%; pointer-events: none; }
+.dots i { width: .92%; aspect-ratio: 1; border-radius: 50%; background: var(--line); }
+.shot figcaption { margin-top: var(--s16); color: var(--text-quiet); font-size: var(--fs-small); }
+@media (max-width: 640px) {
+  /* A phone can't show a whole Mac window at a size anyone can read, so it gets the report's first card. */
+  .frame { max-width: 420px; }
+  .frame img { aspect-ratio: 838 / 1000; }
+  .dots { display: none; }
+}
+
+/* The source chip: the one detail that could only be Tearsheet's. Every claim on this page has one. */
+.cite { display: inline-flex; align-items: center; gap: var(--s4); min-height: 28px; padding: 0 var(--s12); border: 1px solid var(--cite-line); border-radius: 999px; background: var(--cite-fill); color: var(--link); font: 500 .8125rem/1.2 var(--mono); letter-spacing: -.01em; text-decoration: none; text-align: left; transition: background-color var(--quick), border-color var(--quick), color var(--quick); }
+.cite:hover { border-color: var(--link); }
+button.cite { appearance: none; cursor: pointer; }
+button.cite[aria-expanded="true"] { border-color: var(--action); background: var(--action); color: var(--on-action); }
+.cite sup { font-size: .85em; line-height: 1; vertical-align: baseline; position: relative; top: -.35em; }
+@media (pointer: coarse) { .cite { min-height: 44px; padding-inline: var(--s16); } }
+
+h2 { max-width: 22ch; font-size: var(--fs-h2); line-height: 1.12; letter-spacing: -.028em; font-weight: 600; text-wrap: balance; }
+h3 { font-size: var(--fs-h3); line-height: 1.3; letter-spacing: -.012em; font-weight: 600; }
+.sub { max-width: 58ch; margin-top: var(--s12); color: var(--text-quiet); font-size: var(--fs-lede); text-wrap: pretty; }
+.card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); -webkit-backdrop-filter: blur(20px) saturate(1.3); backdrop-filter: blur(20px) saturate(1.3); }
+
+/* Check a claim: the words on one side, a piece of a real report on the other. */
+.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: var(--s32) var(--s48); align-items: center; }
+.split .sub + .sub { margin-top: var(--s12); font-size: var(--fs-body); }
+.split > div > .cite { margin-top: var(--s24); }
+.demo { container-type: inline-size; padding: var(--s24); box-shadow: var(--shadow); }
+.demo header { display: flex; align-items: center; gap: var(--s16); padding-bottom: var(--s16); border-bottom: 1px solid var(--line-quiet); }
+.ring { position: relative; flex: none; width: 72px; height: 72px; }
+.ring svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring .track { stroke: var(--line-quiet); }
+.ring .value { stroke: var(--action); }
+.ring b { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; font: 600 1.375rem/1 var(--mono); letter-spacing: -.03em; }
+.ring small { display: block; margin-top: 3px; color: var(--text-quiet); font: 400 .75rem/1 var(--sans); letter-spacing: 0; }
+.rating { color: var(--buy); font-size: 2rem; line-height: 1; letter-spacing: -.03em; font-weight: 700; }
+.co { margin-top: var(--s8); color: var(--text-quiet); font-size: var(--fs-small); }
+.co b { color: var(--text); font: 600 var(--fs-small) var(--mono); }
+.part { margin-top: var(--s16); color: var(--link); font-size: var(--fs-small); font-weight: 600; }
+.claim { margin-top: var(--s4); text-wrap: pretty; }
+.cites { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s8); margin-top: var(--s12); }
+.hint { color: var(--text-quiet); font-size: var(--fs-small); }
+.source { margin-top: var(--s12); padding: var(--s12) var(--s16); border: 1px solid var(--cite-line); border-radius: var(--radius-small); background: var(--cite-fill); font-size: var(--fs-small); }
+.source h3 { color: var(--link); font: 600 .8125rem/1.4 var(--mono); letter-spacing: -.01em; }
+.source blockquote { margin: var(--s8) 0 0; padding-left: var(--s12); border-left: 2px solid var(--cite-line); font-size: var(--fs-body); }
+.source p { margin-top: var(--s8); color: var(--text-quiet); }
+.source a { display: inline-flex; align-items: center; min-height: 28px; }
+.fine { margin-top: var(--s16); color: var(--text-quiet); font-size: var(--fs-small); }
+@container (min-width: 30rem) { .demo .ring { width: 80px; height: 80px; } }
+
+/* How it works: three steps. */
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: var(--s16); margin-top: var(--s32); counter-reset: step; }
+.steps li { padding: var(--s24); counter-increment: step; }
+.steps li::before { content: counter(step); display: grid; place-content: center; width: 28px; height: 28px; margin-bottom: var(--s16); border: 1px solid var(--cite-line); border-radius: 50%; color: var(--link); font: 600 .8125rem/1 var(--mono); }
+.steps p, .cards p { margin-top: var(--s8); color: var(--text-quiet); }
+.after { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s12) var(--s16); margin-top: var(--s24); color: var(--text-quiet); }
+.after p { flex: 1 1 22rem; max-width: 62ch; }
+
+/* What's true today: accuracy, privacy, cost. */
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: var(--s16); margin-top: var(--s32); }
+.cards article { display: flex; flex-direction: column; align-items: flex-start; padding: var(--s24); }
+.cards .cite { margin-top: auto; }
+.cards p { margin-bottom: var(--s16); }
+
+/* What you need. */
+.need { max-width: 800px; margin-top: var(--s32); border-top: 1px solid var(--line); }
+.need li { display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: var(--s4) var(--s24); padding-block: var(--s16); border-bottom: 1px solid var(--line); }
+.need span { color: var(--text-quiet); }
+@media (max-width: 640px) { .need li { grid-template-columns: 1fr; } }
+
+/* From download to the first report: the steps the button leads to, and the button again. */
+.final { padding: clamp(var(--s24), 5vw, var(--s48)); text-align: center; }
+.final h2 { margin-inline: auto; }
+.path { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: var(--s24); margin-top: var(--s32); text-align: left; counter-reset: step; }
+.path li { counter-increment: step; color: var(--text-quiet); }
+.path li::before { content: counter(step); display: grid; place-content: center; width: 28px; height: 28px; margin-bottom: var(--s12); border: 1px solid var(--cite-line); border-radius: 50%; color: var(--link); font: 600 .8125rem/1 var(--mono); }
+.path strong { display: block; color: var(--text); }
+
+.foot { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: var(--s16) var(--s48); margin-top: var(--section); padding-block: var(--s32) var(--s48); border-top: 1px solid var(--line); color: var(--text-quiet); font-size: var(--fs-small); }
+.foot p + p { margin-top: var(--s8); }
+.foot ul { display: flex; flex-wrap: wrap; gap: 0 var(--s8); align-content: flex-start; }
+.foot ul a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: var(--s8); color: var(--text-quiet); }
+.foot a:hover { color: var(--text); }
+
+@media (max-width: 720px) {
+  .top nav li:not(.keep) { display: none; }
+  .facts { flex-direction: column; align-items: center; }
+  .facts li + li::before { content: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the main content</a>
+<div class="glow" aria-hidden="true"><i></i><i></i><i></i></div>
+
+<header class="wrap top">
+  <a class="brand" href="#main"><img src="img/icon-64.png" width="32" height="32" alt="">Tearsheet</a>
+  <nav aria-label="On this page">
+    <ul>
+      <li><a href="#how">How it works</a></li>
+      <li><a href="#need">What you need</a></li>
+      <li class="keep"><a href="https://github.com/LBB2005/Tearsheet">GitHub</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main id="main">
+
+  <section class="wrap hero" data-cta>
+    <h1>A stock report where every claim links to its source.</h1>
+    <p class="lede">Type an S&amp;P 500 ticker. <strong>Code works out the numbers and the Buy, Hold or Sell rating</strong> from public data. Your own Claude Code or Codex reads the filings and writes the text.</p>
+    <div class="cta">
+      <a class="btn" data-download href="https://github.com/LBB2005/Tearsheet/releases"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10m0 0 4-4m-4 4-4-4M4 16.5h12"/></svg>Download for Mac</a>
+      <a class="quiet" href="#how">See how the rating works</a>
+      <button class="quiet" type="button" data-share hidden>Send this page to my Mac</button>
+    </div>
+    <ul class="facts">
+      <li>Free</li>
+      <li>macOS 15 or later on Apple silicon</li>
+      <li>Needs a paid Claude or ChatGPT plan</li>
+    </ul>
+    <p class="started" role="status"></p>
+
+    <figure class="shot">
+      <div class="frame">
+        <picture>
+          <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="img/card-dark.webp" width="838" height="1000">
+          <source media="(max-width: 640px)" srcset="img/card-light.webp" width="838" height="1000">
+          <source media="(prefers-color-scheme: dark)" srcset="img/report-dark-1060.webp 1060w, img/report-dark-2120.webp 2120w" sizes="(max-width: 1108px) calc(100vw - 48px), 1060px" width="2120" height="1391">
+          <img src="img/report-light-2120.webp" srcset="img/report-light-1060.webp 1060w, img/report-light-2120.webp 2120w" sizes="(max-width: 1108px) calc(100vw - 48px), 1060px" width="2120" height="1391" fetchpriority="high" decoding="async" alt="Tearsheet's report on Target: a score of 95 and a Buy rating, the price beside the estimated value, a chart of the past year with the 12-month bear, base and bull range, and a summary in which each point names the section of Target's 10-K it came from.">
+        </picture>
+        <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      </div>
+      <figcaption>A real report on Target, run on 14 December 2026. General research, not personalised investment advice.</figcaption>
+    </figure>
+  </section>
+
+  <section id="check" class="wrap section split">
+    <div>
+      <h2>Check a claim in one click.</h2>
+      <p class="sub">Each point in a report links to the filing section or press release it came from. Try it on this point from the Target report.</p>
+      <p class="sub">If a point looks wrong in the app, there is a Flag button beside it.</p>
+      <a class="cite" href="https://github.com/LBB2005/Tearsheet#what-it-does">README · What it does</a>
+    </div>
+
+    <article class="card demo" aria-label="Part of a real Tearsheet report on Target">
+      <header>
+        <div class="ring">
+          <svg viewBox="0 0 80 80" aria-hidden="true"><circle class="track" cx="40" cy="40" r="34" fill="none" stroke-width="7"/><circle class="value" cx="40" cy="40" r="34" fill="none" stroke-width="7" stroke-linecap="round" stroke-dasharray="213.6" stroke-dashoffset="10.7"/></svg>
+          <b>95<small>score</small></b>
+        </div>
+        <div>
+          <p class="rating">Buy</p>
+          <p class="co"><b>TGT</b> · Target Corporation · report run 14 Dec 2026</p>
+        </div>
+      </header>
+      <p class="part">4. The business</p>
+      <p class="claim">Target earns most of its revenue by selling merchandise, and it uses its stores as fulfillment hubs, which gives guests convenience at a lower fulfillment cost.</p>
+      <div class="cites">
+        <button class="cite" type="button" aria-expanded="true" aria-controls="source-1" aria-label="Source 1: 10-K, Item 1"><sup aria-hidden="true">1</sup>10-K, Item 1</button>
+        <button class="cite" type="button" aria-expanded="false" aria-controls="source-2" aria-label="Source 2: 10-K, Item 7"><sup aria-hidden="true">2</sup>10-K, Item 7</button>
+        <span class="hint">Click a source</span>
+      </div>
+      <div class="source" id="source-1">
+        <h3>Target's 10-K for 2025 · Item 1, Business</h3>
+        <blockquote>“The vast majority of our Net Sales are generated by the sale of merchandise …”</blockquote>
+        <p>From Target's annual report, filed with the SEC on 11 March 2026. <a href="https://www.sec.gov/Archives/edgar/data/27419/000002741926000016/0000027419-26-000016-index.htm">Open the filing on SEC.gov</a></p>
+      </div>
+      <div class="source" id="source-2">
+        <h3>Target's 10-K for 2025 · Item 7, Management's discussion</h3>
+        <p>Here management reports that its stores fulfilled most of the year's sales. <a href="https://www.sec.gov/Archives/edgar/data/27419/000002741926000016/0000027419-26-000016-index.htm">Open the filing on SEC.gov</a></p>
+      </div>
+      <p class="fine">General research, not personalised investment advice.</p>
+    </article>
+  </section>
+
+  <section id="how" class="wrap section">
+    <h2>Code makes the rating. The AI only writes the text.</h2>
+    <ol class="steps">
+      <li class="card">
+        <h3>Type a ticker</h3>
+        <p>Any S&amp;P 500 company, by ticker or by name, like NVDA or Nvidia.</p>
+      </li>
+      <li class="card">
+        <h3>Code works out the numbers</h3>
+        <p>A score from 0 to 100 against the 40 largest companies in its sector, a Buy, Hold or Sell rating, and a bear, base and bull price for 12 months out.</p>
+      </li>
+      <li class="card">
+        <h3>Your AI writes the text</h3>
+        <p>Claude Code or Codex reads the filings and writes six sections. It is never asked for a number, and every claim is checked against its source before you see it.</p>
+      </li>
+    </ol>
+    <div class="after">
+      <p>“Buy” means expected to do better than its sector peers over 12 months, not expected to go up.</p>
+      <a class="cite" href="https://github.com/LBB2005/Tearsheet#how-the-rating-works">README · How the rating works</a>
+    </div>
+  </section>
+
+  <section id="today" class="wrap section">
+    <h2>How accurate is it? We don't know yet, and Tearsheet says so.</h2>
+    <div class="cards">
+      <article class="card">
+        <h3>No track record yet</h3>
+        <p>The first predictions were logged in November 2026, and their first grades come due in February 2027. Each one is graded against its peers at 3, 6 and 12 months, and can't be changed afterwards.</p>
+        <a class="cite" href="https://github.com/LBB2005/Tearsheet#how-accurate-is-it">README · How accurate is it?</a>
+      </article>
+      <article class="card">
+        <h3>Nothing goes to the author</h3>
+        <p>No account, no server, no tracking. Your reports stay on your Mac. The text of the filings goes to the AI tool you sign in to, under your own plan's privacy terms.</p>
+        <a class="cite" href="https://github.com/LBB2005/Tearsheet#what-leaves-your-mac">README · What leaves your Mac</a>
+      </article>
+      <article class="card">
+        <h3>Free, on the plan you already pay for</h3>
+        <p>The app is free and open source. The data is free. The AI runs on your Claude or ChatGPT plan, and a full report makes about 25 to 45 AI calls.</p>
+        <a class="cite" href="https://github.com/LBB2005/Tearsheet#faq">README · FAQ</a>
+      </article>
+    </div>
+  </section>
+
+  <section id="need" class="wrap section">
+    <h2>What you need before you download.</h2>
+    <ul class="need">
+      <li><strong>A Mac</strong><span>Apple silicon (M1 or later), on macOS 15 Sequoia or later. Intel Macs aren't supported.</span></li>
+      <li><strong>Claude Code or Codex</strong><span>Signed in with your paid Claude or ChatGPT plan. Setup can install either one for you.</span></li>
+      <li><strong>A free Massive key</strong><span>For prices. Setup links you to the sign-up page, and it takes about a minute.</span></li>
+      <li><strong>A contact email</strong><span>SEC asks every program that downloads filings for one. It goes only to SEC.</span></li>
+      <li><strong>About 20 minutes</strong><span>For your first report, because free price data comes in slowly. After that, each takes a few minutes.</span></li>
+    </ul>
+    <div class="after">
+      <p>Optional: a free FRED key, for economic figures. Reports leave them out without it.</p>
+      <a class="cite" href="https://github.com/LBB2005/Tearsheet#what-you-need">README · What you need</a>
+    </div>
+  </section>
+
+  <section id="start" class="wrap section">
+    <div class="card final" data-cta>
+      <h2>From download to your first report.</h2>
+      <ol class="path">
+        <li><strong>Open the download</strong>Drag Tearsheet to Applications.</li>
+        <li><strong>Open Tearsheet</strong>macOS asks once, as it does for any app from the web. Tearsheet is notarized by Apple, so click Open.</li>
+        <li><strong>Answer setup's questions</strong>One at a time. It finds your AI tool, or installs it, and asks for your free price key.</li>
+        <li><strong>Type a ticker</strong>Your first report takes about 20 minutes.</li>
+      </ol>
+      <div class="cta">
+        <a class="btn" data-download href="https://github.com/LBB2005/Tearsheet/releases"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10m0 0 4-4m-4 4-4-4M4 16.5h12"/></svg>Download for Mac</a>
+      </div>
+      <ul class="facts">
+        <li>Free and open source</li>
+        <li>Signed with an Apple Developer ID and notarized by Apple</li>
+        <li data-version hidden></li>
+      </ul>
+      <p class="started" role="status"></p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="wrap foot">
+  <div>
+    <p>General research, not personalised investment advice. Tearsheet doesn't know your goals or your portfolio. It doesn't claim to beat the market, and it doesn't trade. Check the sources and make your own decisions.</p>
+    <p>This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.</p>
+  </div>
+  <ul>
+    <li><a href="https://github.com/LBB2005/Tearsheet">GitHub</a></li>
+    <li><a href="https://github.com/LBB2005/Tearsheet/releases">All downloads</a></li>
+    <li><a href="mailto:lbb.aifinance@gmail.com">Feedback</a></li>
+    <li><a href="https://github.com/LBB2005/Tearsheet/blob/main/LICENSE">MIT licence</a></li>
+  </ul>
+</footer>
+
+<script>
+(() => {
+  const repo = 'LBB2005/Tearsheet'
+  const downloads = document.querySelectorAll('[data-download]')
+
+  // The buttons start as links to the Releases page, which always works. Once GitHub says which
+  // release is newest, they point straight at its .dmg. One plain request, with nothing about the visitor.
+  fetch(`https://api.github.com/repos/${repo}/releases?per_page=10`, { headers: { Accept: 'application/vnd.github+json' } })
+    .then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(String(answer.status)))))
+    .then((releases) => {
+      for (const release of releases) {
+        const dmg = release.draft ? undefined : (release.assets || []).find((asset) => asset.name.endsWith('.dmg'))
+        if (!dmg || !String(dmg.browser_download_url).startsWith(`https://github.com/${repo}/releases/download/`)) continue
+        for (const link of downloads) {
+          link.href = dmg.browser_download_url
+          link.dataset.file = dmg.name
+        }
+        const version = document.querySelector('[data-version]')
+        version.textContent = `Version ${String(release.tag_name).replace(/^v/, '')}, ${Math.round(dmg.size / 1e6)} MB`
+        version.hidden = false
+        return
+      }
+    })
+    .catch(() => {})
+
+  // After the click: say the download has started and what comes next, beside the button.
+  for (const link of downloads) {
+    link.addEventListener('click', () => {
+      if (!link.dataset.file) return
+      const note = link.closest('[data-cta]').querySelector('.started')
+      note.textContent = `Your download has started (${link.dataset.file}). Next, open it and drag Tearsheet to Applications. `
+      if (!link.closest('#start')) {
+        const next = document.createElement('a')
+        next.href = '#start'
+        next.textContent = 'See all four steps'
+        note.append(next)
+      }
+    })
+  }
+
+  // On a phone or tablet the app can't be installed, so offer to pass the page on to the Mac
+  // (AirDrop, Messages, Mail: whatever the share sheet has).
+  const share = document.querySelector('[data-share]')
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+    share.hidden = false
+    share.previousElementSibling.hidden = true
+    share.addEventListener('click', () => navigator.share({ title: document.title, url: location.href }).catch(() => {}))
+  }
+
+  // The sources under the Target claim: a click on a chip shows where that point came from.
+  const chips = [...document.querySelectorAll('button.cite')]
+  const show = (open) => {
+    for (const chip of chips) {
+      chip.setAttribute('aria-expanded', String(chip === open))
+      document.getElementById(chip.getAttribute('aria-controls')).hidden = chip !== open
+    }
+  }
+  for (const chip of chips) chip.addEventListener('click', () => show(chip.getAttribute('aria-expanded') === 'true' ? null : chip))
+  show(chips[0])
+})()
+</script>
+</body>
+</html>

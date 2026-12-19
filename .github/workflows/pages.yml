@@ -1,0 +1,49 @@
+# The landing page: site/ is one static page, published as it is to GitHub Pages
+# (https://lbb2005.github.io/Tearsheet/). Nothing is built. It runs when the page changes on main,
+# or by hand from the Actions tab.
+#
+# Before the first run, set Settings > Pages > Source to "GitHub Actions"; without that the deploy
+# job fails.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+# As in ci.yml: the token reads the code and nothing else, and actions are pinned to a commit, with
+# the release named beside it. Only the deploy job is given what a Pages deployment needs.
+permissions:
+  contents: read
+
+# One deployment at a time. A newer one waits for the one in flight instead of cancelling it.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write # to deploy to Pages
+      id-token: write # to prove the deployment comes from this workflow
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
