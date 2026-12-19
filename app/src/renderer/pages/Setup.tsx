@@ -1,6 +1,7 @@
 // The first-time setup (first-run design §4; one question at a time, design note of 16 Dec 2026):
 // three bars at the top, one question in large type, and at the foot what is already done. It fills
-// in what it can find by itself and asks only for what it can't.
+// in what it can find by itself and asks only for what it can't. The question scrolls in the sky
+// above a horizon; the foot stands on the ground below it, which never scrolls (setup.css).
 //
 // The page only connects events to three pure state machines (setup/state/: the tool, the email
 // and the safety check, which App keeps) and renders what screenView (setup/view.ts) decides. The
@@ -323,50 +324,55 @@ export function Setup({ settings, leaving, safety, onSafetyStarted, onStopSafety
         {view.chip && <SafetyChip view={view.chip} open={popOpen} onToggle={() => setPopOpen((o) => !o)} />}
       </header>
       {children}
-      <main className="screen">
-        <Question
-          view={view}
-          commands={commandsOf}
-          copy={copy}
-          email={email}
-          keyRef={keyRef}
-          emailRef={emailRef}
-          startRef={startRef}
-          saving={saving}
-          problem={problem}
-          note={note}
-          hello={!moved.current}
-          on={{
-            install,
-            copy: (kinds) => void copyCommand(kinds),
-            recheck: () =>
-              void window.tearsheet.getTools(true).then(
-                (tools) => toTool({ type: 'tools', tools }),
-                () => undefined
-              ),
-            showLog,
-            use: (kind) => toTool({ type: 'use', kind }),
-            keyWorks: () => setKeyState('works'),
-            toMassive: () => setAway(true),
-            typeEmail: (value) => toEmail({ type: 'type', value }),
-            start: () => void start()
-          }}
-        />
-        <Foot
-          foot={view.foot}
-          above={above}
-          commandShown={commandShown}
-          onAi={(action) => {
-            if (action === 'show_command') setCommandShown((s) => !s)
-            else if (action === 'stop_sign_in') void window.tearsheet.cancelInstall()
-            else if (action === 'open_sign_in') void window.tearsheet.openSignInPage()
-          }}
-          onOtherKey={() => {
-            setKeyState('missing')
-            window.setTimeout(() => keyRef.current?.focus(), 0)
-          }}
-          onChangeEmail={changeEmail}
-        />
+      <main className="stage">
+        <div className="screen">
+          <Question
+            view={view}
+            commands={commandsOf}
+            copy={copy}
+            email={email}
+            keyRef={keyRef}
+            emailRef={emailRef}
+            startRef={startRef}
+            saving={saving}
+            problem={problem}
+            note={note}
+            hello={!moved.current}
+            on={{
+              install,
+              copy: (kinds) => void copyCommand(kinds),
+              recheck: () =>
+                void window.tearsheet.getTools(true).then(
+                  (tools) => toTool({ type: 'tools', tools }),
+                  () => undefined
+                ),
+              showLog,
+              use: (kind) => toTool({ type: 'use', kind }),
+              keyWorks: () => setKeyState('works'),
+              toMassive: () => setAway(true),
+              typeEmail: (value) => toEmail({ type: 'type', value }),
+              start: () => void start()
+            }}
+          />
+        </div>
+        {/* The ground under the horizon (setup.css): what is done stands on it, below the line. */}
+        <div className="ground">
+          <Foot
+            foot={view.foot}
+            above={above}
+            commandShown={commandShown}
+            onAi={(action) => {
+              if (action === 'show_command') setCommandShown((s) => !s)
+              else if (action === 'stop_sign_in') void window.tearsheet.cancelInstall()
+              else if (action === 'open_sign_in') void window.tearsheet.openSignInPage()
+            }}
+            onOtherKey={() => {
+              setKeyState('missing')
+              window.setTimeout(() => keyRef.current?.focus(), 0)
+            }}
+            onChangeEmail={changeEmail}
+          />
+        </div>
       </main>
       {popOpen && view.chip && (
         <SafetyPopover

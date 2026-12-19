@@ -344,6 +344,23 @@ describe('the screen', () => {
     await user.click(button('Hide the commands'))
     expect(box()).toBeNull()
   })
+
+  // The horizon (setup.css): only the question's box scrolls, so nothing in it can pass over the
+  // line, and what is done stands on the ground under the line, outside that box.
+  test('the question has a box of its own, and what is done stands on the ground outside it', async () => {
+    const { user } = await open([CLAUDE.ready, CODEX.missing])
+    const stage = document.querySelector('.setup main.stage') as HTMLElement
+    expect([...stage.children].map((part) => part.className)).toEqual(['screen', 'ground'])
+    const [box, ground] = [...stage.children] as HTMLElement[]
+    expect(box).toContainElement(title('Get a free price key'))
+    expect(ground).toContainElement(screen.getByRole('group', { name: 'Your AI' }))
+    await addKey(user)
+    expect(box).toContainElement(title('You’re ready'))
+    for (const part of ['Your AI', 'Price key', 'SEC email']) {
+      expect(ground).toContainElement(screen.getByRole('group', { name: part }))
+      expect(box).not.toContainElement(screen.getByRole('group', { name: part }))
+    }
+  })
 })
 
 describe('can’t tell', () => {

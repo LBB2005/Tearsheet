@@ -1,22 +1,66 @@
 /* The first-time setup (pages/Setup.tsx; design note of 16 Dec 2026) in the floating design: one
    question at a time in large type, three bars at the top for how far along it is, and at the foot
-   what is already done. The key-cap picture of ⌘V is ported from
+   what is already done. It is drawn as a sky over a horizon (the Horizon look, 19 Dec 2026): the
+   look's glows in the top corners, the question in the sky, a lit line, and what is done on the
+   ground under it. Every colour is one of the look's own names, so the picture follows light and
+   dark and every look on Appearance. The key-cap picture of ⌘V is ported from
    docs/designs/first-run/canvas/Spine.dc.html. Everything is scoped under .setup, so names shared
    with the rest of the window (.row, .top) don't leak either way. */
 
-.setup { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+/* --hr: the horizon is the top of a circle this large, so the line is a shallow arc at any width.
+   --halo: the strip of sky above the line that the ground keeps for itself, where the line's glow
+   is strongest and no words ever are; a short window has less of it. --air: how far above the
+   ground the faint end of the glow reaches. */
+.setup { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; --hr: max(1900px, 144vw); --halo: clamp(16px, calc(40vh - 272px), 64px); --air: 160px; }
 .setup button { font-family: inherit; }
 .setup button:focus-visible { outline: var(--focus); outline-offset: 2px; }
 
+/* ---------- the sky and the horizon ----------
+   The sky: a pool of the look's first glow in the top left corner and of its second in the top
+   right, at the Glow setting's strength, each with a little of the accent, so a look with no glow
+   colours still has light. They fade out before the middle, where the words are. */
+.setup::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(ellipse 56vw 62vh at 10% -14%, rgb(var(--accent-rgb) / calc(.3 * var(--glow))), transparent 60%),
+    radial-gradient(ellipse 56vw 62vh at 92% -10%, rgb(var(--accent2-rgb) / calc(.24 * var(--glow))), transparent 60%),
+    radial-gradient(ellipse 56vw 62vh at 10% -14%, rgb(var(--g1) / min(1, calc(2.4 * var(--glow)))), rgb(var(--g1) / calc(1.2 * var(--glow))) 35%, transparent 70%),
+    radial-gradient(ellipse 56vw 62vh at 92% -10%, rgb(var(--g2) / min(1, calc(2.2 * var(--glow)))), rgb(var(--g2) / calc(1.1 * var(--glow))) 35%, transparent 70%); }
+
+/* The question scrolls in the sky; the ground stays where it is. Only in a window too short for
+   the ground and a few lines of the question does the whole of it scroll. */
+.setup .stage { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden auto; }
+
 /* The question hangs from a fixed height and grows downward, so it never jumps as the words under
-   it change; the foot stands at the bottom of the window, or under the question in a short one. */
-.setup .screen { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable both-edges; position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; padding: clamp(8px, calc(34vh - 190px), 190px) 24px 28px; }
+   it change. Its box ends above the ground, so words never pass over the line; a question too
+   long for the box scrolls inside it, and fades at the box's top and bottom edge. */
+.setup .screen { flex: 1 1 auto; min-height: 132px; overflow: auto; scrollbar-gutter: stable both-edges; position: relative; z-index: 1; mask-image: linear-gradient(to bottom, transparent, black 8px, black calc(100% - 8px), transparent); display: flex; flex-direction: column; align-items: center; padding: clamp(8px, calc(30vh - 190px), 190px) 24px 12px; }
 .setup .screen:focus { outline: none; }
 
-/* How far along: one bar for each question. */
+/* The ground: the foot's place, under the line. Its picture is one circle, drawn as gradients in
+   the look's colours and listed from the top down: the lit line; inside the edge, a band of the
+   accent and of the first glow; the ground itself; and above the line, the accent close to it and
+   then the two glows. Past the halo the glow is faint at any Glow setting (the min() in each),
+   because words can be there, and some looks' words have little contrast to spare. The foot is
+   narrow enough, and starts far enough down, to stand wholly on the ground. The ground has room
+   for two rows of what is done, so the line stays where it is from the first question to the
+   last; a shorter window (below) has room for one, and its line rises when a second row comes.
+   A question too long for the sky takes the ground's spare room before it scrolls (the ground's
+   large share of the shrinking), so the line sinks by up to that much. */
+.setup .ground { flex: 0 100000 calc(var(--halo) + 146px); position: relative; padding: calc(var(--halo) + 52px) 24px 22px; display: flex; flex-direction: column; align-items: center; }
+.setup .ground::before { content: ""; position: absolute; z-index: -1; left: 0; right: 0; bottom: 0; top: calc(-1 * var(--air)); pointer-events: none; --at: 50% calc(var(--air) + var(--halo) + var(--hr));
+  background:
+    radial-gradient(circle var(--hr) at var(--at), transparent calc(var(--hr) - 1.5px), rgb(var(--accent-rgb) / .9) calc(var(--hr) - .5px), rgb(var(--accent-rgb) / .9) calc(var(--hr) + .5px), transparent calc(var(--hr) + 1.5px)),
+    radial-gradient(circle var(--hr) at var(--at), transparent calc(var(--hr) - 22px), rgb(var(--accent-rgb) / .16) var(--hr), transparent var(--hr)),
+    radial-gradient(circle var(--hr) at var(--at), transparent calc(var(--hr) - 16px), rgb(var(--g1) / min(1, calc(2.2 * var(--glow)))) var(--hr), transparent var(--hr)),
+    radial-gradient(circle var(--hr) at var(--at), var(--base) var(--hr), transparent calc(var(--hr) + 1px)),
+    radial-gradient(circle var(--hr) at var(--at), transparent var(--hr), rgb(var(--accent-rgb) / .42) var(--hr), rgb(var(--accent-rgb) / .14) calc(var(--hr) + .35 * var(--halo)), rgb(var(--accent-rgb) / .02) calc(var(--hr) + var(--halo)), transparent calc(var(--hr) + var(--halo) + 60px)),
+    radial-gradient(circle var(--hr) at var(--at), transparent var(--hr), rgb(var(--g1) / min(1, calc(2.4 * var(--glow)))) var(--hr), rgb(var(--g1) / calc(1.1 * var(--glow))) calc(var(--hr) + .45 * var(--halo)), rgb(var(--g1) / min(.03, calc(.1 * var(--glow)))) calc(var(--hr) + var(--halo)), transparent calc(var(--hr) + var(--halo) + 90px)),
+    radial-gradient(circle var(--hr) at var(--at), transparent var(--hr), rgb(var(--g2) / calc(1.4 * var(--glow))) calc(var(--hr) + .3 * var(--halo)), rgb(var(--g2) / min(.03, calc(.1 * var(--glow)))) calc(var(--hr) + var(--halo)), transparent calc(var(--hr) + var(--air))); }
+
+/* How far along: one bar for each question; the ones reached are lit. */
 .setup .bars { position: absolute; left: 0; right: 0; top: 24px; width: max-content; margin: 0 auto; display: flex; gap: 8px; }
-.setup .bars i { width: 64px; height: 4px; border-radius: var(--r-pill); background: rgb(var(--ink) / .12); transition: background var(--dur-3); }
-.setup .bars i.on { background: var(--accent); }
+.setup .bars i { width: 64px; height: 4px; border-radius: var(--r-pill); background: rgb(var(--ink) / .12); transition: background var(--dur-3), box-shadow var(--dur-3); }
+.setup .bars i.on { background: var(--accent); box-shadow: 0 0 14px rgb(var(--accent-rgb) / .65); }
 
 /* ---------- the safety chip ----------
    The chip and its popover also show in the app's toolbar after setup while a check runs
@@ -49,15 +93,18 @@
 :is(.setup, .tsafe) .popv .row { margin-top: 8px; }
 :is(.setup, .tsafe) .chip .mins { color: var(--muted); }
 :is(.setup, .tsafe) .popv .stopping { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--muted); }
+/* On the setup screen the chip is over the sky's right pool, so it is a pane of the page's colour. */
+.setup .chip { background: color-mix(in srgb, var(--base) 82%, transparent); }
+.setup .chip:hover { background: color-mix(in srgb, var(--base) 92%, transparent); }
 /* In the app's toolbar the chip sits in the row with the page's own buttons, and the popover
    drops from the toolbar's right end (its place in .mainarea). */
 .tsafe { display: contents; }
 .top .tsafe .chip { position: static; flex: none; }
 
 /* ---------- the question ---------- */
-.setup .ask { flex: none; width: 760px; max-width: 100%; display: flex; flex-direction: column; align-items: center; text-align: center; animation: settle-in var(--dur-4) var(--ease-out) backwards; }
+.setup .ask { flex: none; width: 960px; max-width: 100%; display: flex; flex-direction: column; align-items: center; text-align: center; animation: settle-in var(--dur-4) var(--ease-out) backwards; }
 .setup .ask > * { max-width: 560px; }
-.setup .ask > .mark { flex: none; }
+.setup .ask > .mark { flex: none; filter: drop-shadow(0 4px 10px rgb(var(--shade) / calc(.28 * var(--shade-k)))) drop-shadow(0 0 22px rgb(var(--accent-rgb) / .4)); }
 .setup .step { margin: 18px 0 6px; font-size: var(--fs-md); line-height: 20px; color: var(--muted); }
 .setup .ask > h1 { margin: 0; max-width: 100%; font: var(--fs-3xl)/1.12 var(--ui); font-weight: calc(600 + var(--wt)); letter-spacing: -.028em; text-wrap: balance; }
 .setup .lead { margin: 12px 0 0; font-size: var(--fs-lg); line-height: 1.5; color: var(--muted); text-wrap: balance; }
@@ -71,11 +118,15 @@
 .setup .ask > :is(.code, .copyfail, .st) { margin-top: 14px; }
 .setup .row { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; width: 520px; }
 .setup .ask > .row > :is(.primary, .btn2) { min-height: 44px; padding: 0 20px; border-radius: var(--r-md); }
+/* The one button that moves things on glows in the accent. */
+.setup .ask .primary { box-shadow: inset 0 1px 0 rgb(var(--base-rgb) / .18), 0 10px 28px -8px rgb(var(--accent-rgb) / .55); }
+.setup .ask .primary:disabled { box-shadow: none; }
 .setup .ask > .row > .code { min-height: 44px; }
 .setup .btn2 svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; }
 .setup .btn3 { all: unset; cursor: pointer; color: var(--muted); font-size: var(--fs-md); padding: 4px; border-radius: var(--r-sm); transition: color var(--dur-1); }
 .setup .btn3:hover { color: var(--text); }
-.setup .link { all: unset; cursor: pointer; color: var(--accent-fg); font-size: var(--fs-sm); border-radius: var(--r-xs); }
+/* A link in a line of words: its room to press is 24 px high without moving the line. */
+.setup .link { all: unset; cursor: pointer; color: var(--accent-fg); font-size: var(--fs-sm); border-radius: var(--r-xs); padding: 5px 0; margin: -5px 0; }
 .setup .link:hover { text-decoration: underline; }
 .setup .mono { font-family: var(--mono); }
 /* The copy-a-command box (.code, .cbtn) is home.css's, shared with Home and Settings. */
@@ -84,20 +135,35 @@
 .setup .st.bad { color: var(--bad-text); }
 .setup .st svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2.4; flex: none; }
 
-/* The three plans to pick from. */
+/* The three plans to pick from: panes of glass, each with a line of the accent's light along its
+   top. In a narrow window they are a list, one under another; with room (below) they are three
+   cards in a row. */
 .setup .pick { display: grid; gap: 10px; text-align: left; }
-.setup .pbtn { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 14px; min-height: 70px; padding: 12px 18px 12px 16px; border-radius: var(--r-lg); background: var(--card); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--sheen), var(--shadow-0); transition: border-color var(--dur-1), background var(--dur-1), transform var(--dur-1); }
+.setup .pbtn { all: unset; box-sizing: border-box; position: relative; cursor: pointer; display: flex; align-items: center; gap: 14px; min-height: 70px; padding: 12px 18px 12px 16px; border-radius: var(--r-lg); background: var(--card); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--sheen), 0 24px 60px -30px rgb(var(--shade) / calc(.5 * var(--shade-k))); transition: border-color var(--dur-1), background var(--dur-1), transform var(--dur-1); }
+.setup .pbtn::before { content: ""; position: absolute; left: 22px; right: 22px; top: -1px; height: 2px; border-radius: var(--r-xs); background: linear-gradient(90deg, transparent, rgb(var(--accent-rgb) / .8), transparent); opacity: .75; transition: opacity var(--dur-1); }
 .setup .pbtn:hover { border-color: var(--accent); }
+.setup .pbtn:hover::before { opacity: 1; }
 .setup .pbtn:active { transform: scale(.99); }
 .setup .pt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .setup .pt b { font-size: var(--fs-lg); line-height: 22px; font-weight: calc(600 + var(--wt)); }
-.setup .pt small { font-size: var(--fs-sm); line-height: 18px; color: var(--muted); }
+.setup .pt small { font-size: var(--fs-sm); line-height: 18px; color: var(--muted); text-wrap: balance; }
 .setup .tiles { flex: none; position: relative; width: 38px; height: 38px; }
 .setup .tiles i { position: absolute; inset: 0; display: grid; place-items: center; border-radius: var(--r-md); background: rgb(var(--accent-rgb) / .12); color: var(--accent-fg); font: var(--fs-lg)/1 var(--ui); font-weight: calc(600 + var(--wt)); }
 .setup .tiles.two i { inset: 0 auto auto 0; width: 25px; height: 25px; border-radius: var(--r-sm); font-size: var(--fs-sm); background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
-.setup .tiles.two i + i { inset: auto 0 0 auto; background: color-mix(in srgb, var(--accent) 22%, var(--card)); }
+.setup .tiles.two i + i { inset: auto 0 0 auto; box-shadow: 0 0 0 1.5px var(--base); }
 .setup .pbtn .go { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: stroke var(--dur-1), transform var(--dur-1); }
 .setup .pbtn:hover .go { stroke: var(--accent-fg); transform: translateX(2px); }
+@media (min-width: 800px) {
+  .setup .ask > .pick { width: 100%; max-width: 932px; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .setup .pbtn { flex-direction: column; align-items: flex-start; gap: 0; min-height: 164px; padding: 22px; }
+  .setup .pbtn .pt { flex: none; margin-top: 18px; gap: 4px; }
+  .setup .pbtn .go { position: absolute; right: 20px; top: 32px; }
+}
+@media (min-width: 800px) and (max-height: 720px) {
+  .setup .pbtn { min-height: 148px; padding: 18px; }
+  .setup .pbtn .pt { margin-top: 14px; }
+  .setup .pbtn .go { right: 16px; top: 28px; }
+}
 
 /* The commands, once asked for: in full, never cut short. */
 .setup .cmdbox { margin-top: 10px; display: grid; gap: 12px; padding: 14px 16px; text-align: left; border-radius: var(--r-md); background: rgb(var(--ink) / .035); border: 1px solid var(--line); animation: settle-in var(--dur-3) var(--ease-out) backwards; }
@@ -132,9 +198,10 @@
 .setup .keyask { display: flex; flex-direction: column; }
 .setup .keyask :is(.st, .fine) { margin-top: 12px; justify-content: center; }
 .setup .krow3 { display: flex; gap: 10px; align-items: center; }
-.setup .krow3 .primary { flex: none; min-height: 48px; padding: 0 20px; border-radius: var(--r-md); font-size: var(--fs-lg); }
+.setup .ask > .keyask { width: 648px; }
+.setup .krow3 .primary { flex: none; min-height: 52px; padding: 0 22px; border-radius: var(--r-md); font-size: var(--fs-lg); }
 .setup .krow3 .primary svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2.2; }
-.setup .kin, .setup .ein { box-sizing: border-box; flex: 1; min-width: 0; height: 48px; background: var(--field-bg); border: 1px solid var(--line2); border-radius: var(--r-md); padding: 0 16px; color: var(--text); font: var(--fs-lg) var(--mono); font-weight: calc(400 + var(--wt)); outline: none; transition: border-color var(--dur-2), box-shadow var(--dur-2); }
+.setup .kin, .setup .ein { box-sizing: border-box; flex: 1; min-width: 0; height: 52px; background: var(--field-bg); border: 1px solid var(--line2); border-radius: var(--r-md); padding: 0 16px; color: var(--text); font: var(--fs-lg) var(--mono); font-weight: calc(400 + var(--wt)); outline: none; transition: border-color var(--dur-2), box-shadow var(--dur-2); }
 .setup .ein { flex: none; text-align: center; font-family: var(--ui); }
 .setup .kin:focus, .setup .ein:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / .14); }
 .setup .kin::placeholder, .setup .ein::placeholder { color: var(--muted); font-family: var(--ui); }
@@ -148,9 +215,9 @@
 .setup .primary.ready { animation: setup-wake 1.2s ease-out 1; }
 
 /* ---------- the foot: what is done, and a sign-in still open ---------- */
-.setup .foot { flex: none; width: 100%; margin-top: auto; padding-top: 28px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.setup .foot { flex: none; width: 100%; max-width: 760px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .setup .dids, .setup .pair { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.setup .did { box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; min-height: 32px; max-width: 100%; padding: 4px 14px 4px 7px; border-radius: var(--r-pill); background: rgb(var(--ink) / .05); color: var(--muted); font-size: var(--fs-sm); line-height: 18px; overflow-wrap: anywhere; animation: settle-in var(--dur-4) var(--ease-out) backwards; }
+.setup .did { box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; min-height: 32px; max-width: 100%; padding: 4px 14px 4px 7px; border-radius: var(--r-pill); background: rgb(var(--ink) / .05); border: 1px solid var(--line); color: var(--muted); font-size: var(--fs-sm); line-height: 18px; overflow-wrap: anywhere; animation: settle-in var(--dur-4) var(--ease-out) backwards; }
 .setup .did b { font-weight: calc(500 + var(--wt)); color: var(--text); }
 .setup .did > i { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; background: var(--up); color: var(--base); }
 .setup .tick { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -160,21 +227,33 @@
 .setup .bar { display: flex; align-items: flex-end; gap: 12px; font-size: var(--fs-md); line-height: 20px; }
 .setup .bar .sp { align-self: flex-start; margin-top: 3px; }
 .setup .bar .say { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-.setup .bar .link { flex: none; font-size: var(--fs-sm); line-height: 20px; }
+.setup .bar .link { flex: none; font-size: var(--fs-sm); line-height: 20px; padding: 2px 0; margin: -2px 0; }
 .setup .again { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .setup .again > .code { align-self: stretch; }
 
-/* In a short window (the smallest is 600 px high) everything sits closer, so what is done at the
-   foot still shows beside Start and where data goes. */
-@media (max-height: 680px) {
-  .setup .screen { padding-bottom: 16px; }
-  .setup .step { margin-top: 10px; }
-  .setup .lead { margin-top: 8px; }
+@media (max-height: 830px) {
+  .setup .ground { flex-basis: calc(var(--halo) + 106px); }
+}
+
+/* In a short window (the smallest is 600 px high) everything sits closer and a little smaller, so
+   what is done at the foot still shows beside Start and where data goes. */
+@media (max-height: 720px) {
+  .setup .screen { padding-bottom: 8px; }
+  .setup .ground { flex-basis: calc(var(--halo) + 92px); padding-top: calc(var(--halo) + 50px); padding-bottom: 10px; }
+  /* The mark is smaller than the size it was given, and without its glow, which the top of the
+     question's box would cut off this close to it. */
+  .setup .ask > .mark { width: 40px !important; height: 40px !important; filter: drop-shadow(0 4px 10px rgb(var(--shade) / calc(.28 * var(--shade-k)))); }
+  .setup .ask > .fine { margin-top: 12px; }
+  .setup .opt { padding: 6px 0; gap: 4px 8px; }
+  .setup .kin, .setup .ein { height: 44px; }
+  .setup .krow3 .primary, .setup .startb { min-height: 44px; }
+  .setup .ask > .fine.data { max-width: 700px; }
+  .setup .step { margin-top: 8px; }
+  .setup .lead { margin-top: 6px; }
   .setup .ask > :is(.pick, .inst, .keyask, .ein, .row, .prog, .startb) { margin-top: 20px; }
   .setup .ask > .ein + .startb, .setup .ask > .st + .startb { margin-top: 10px; }
   .setup .why { margin-top: 4px; }
   .setup .ask > .fine.data { margin-top: 6px; }
-  .setup .foot { padding-top: 14px; }
 }
 
 /* ---------- motion ----------
@@ -184,7 +263,7 @@
    moves under Reduce motion (styles.css), nor here when the Mac asks for less motion. */
 .setup .chg { animation: settle-in var(--dur-3) var(--ease-out) backwards; }
 :is(.setup, .tsafe) .chip.cnew { animation: settle-in var(--dur-4) .15s var(--ease-out) backwards; }
-.setup.leaving .screen, .setup.leaving .top > *, .setup.leaving .popv { animation: settle-out var(--dur-2) var(--ease-in) forwards; }
+.setup.leaving .screen, .setup.leaving .ground, .setup.leaving .top > *, .setup.leaving .popv { animation: settle-out var(--dur-2) var(--ease-in) forwards; }
 @keyframes setup-draw { from { stroke-dashoffset: 16; } to { stroke-dashoffset: 0; } }
 @keyframes setup-wake { 0% { box-shadow: 0 0 0 0 rgb(var(--accent-rgb) / .55); } 100% { box-shadow: 0 0 0 16px rgb(var(--accent-rgb) / 0); } }
 @keyframes setup-press { 0%, 30%, 100% { transform: none; background: rgb(var(--ink) / .06); } 8% { transform: translateY(2px); background: rgb(var(--accent-rgb) / .28); } }

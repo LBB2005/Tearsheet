@@ -6,6 +6,12 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- First-time setup has a new look: the question sits in a sky over a lit horizon, with what is done
+  on the ground under it, and the three plan choices stand side by side. Every word, button and
+  step is the same, and it follows the look and the light or dark shade picked on Appearance.
+
 ## [0.2.0-beta] - 2026-12-19
 
 ### Added
