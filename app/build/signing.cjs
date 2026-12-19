@@ -77,6 +77,9 @@ function macSigning(env = process.env) {
       // The names scripts/release.sh uploads and latest-mac.yml lists: Tearsheet-<version>-arm64.dmg
       // and .zip, the same as an unsigned release's (electron-builder's own zip name adds "-mac").
       artifactName: 'Tearsheet-${version}-${arch}.${ext}',
+      // Signs the engine's programs but not its data files, which the app's signature seals
+      // (build/macSign.cjs): minutes instead of about an hour.
+      sign: 'build/developerIdSign.cjs',
       hardenedRuntime: true,
       gatekeeperAssess: false,
       entitlements: 'build/entitlements.mac.plist',

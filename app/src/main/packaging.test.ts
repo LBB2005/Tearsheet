@@ -2,15 +2,21 @@
 // environment, and without it the build is the old ad-hoc one (docs/launch/signing.md).
 
 import { createRequire } from 'node:module'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 const require = createRequire(import.meta.url)
 const APP = join(__dirname, '..', '..')
-const { adhocSign } = require(join(APP, 'build', 'adhocSign.cjs')) as {
-  adhocSign: (opts: Record<string, unknown>, signApp?: (opts: Record<string, unknown>) => Promise<void>) => Promise<void>
+type SignOpts = Record<string, unknown> & { app: string }
+type SignApp = (opts: SignOpts) => Promise<void>
+const { adhocSign, developerIdSign, isMachO, skipEngineData } = require(join(APP, 'build', 'macSign.cjs')) as {
+  adhocSign: (opts: SignOpts, signApp?: SignApp) => Promise<void>
+  developerIdSign: (opts: SignOpts, signApp?: SignApp, wait?: (ms: number) => Promise<void>) => Promise<void>
+  isMachO: (file: string) => boolean
+  skipEngineData: (opts: SignOpts) => SignOpts & { ignore: (file: string) => boolean }
 }
 const { macSigning, notarizeWith, certificate } = require(join(APP, 'build', 'signing.cjs')) as {
   macSigning: (env: Record<string, string | undefined>) => { signed: boolean; notarize: string | null; why: string; mac: Record<string, unknown>; publish: unknown[] | null }
@@ -46,6 +52,7 @@ describe('signing is off until a certificate is in the environment', () => {
       expect(s.signed).toBe(true)
       expect(s.mac).toMatchObject({ hardenedRuntime: true, entitlements: 'build/entitlements.mac.plist', entitlementsInherit: 'build/entitlements.mac.plist', notarize: false })
       expect(s.mac).not.toHaveProperty('identity')
+      expect(s.mac.sign).toBe('build/developerIdSign.cjs')
       expect(s.mac.artifactName).toBe('Tearsheet-${version}-${arch}.${ext}')
       expect(s.mac.target).toEqual([
         { target: 'dmg', arch: 'arm64' },
@@ -100,22 +107,97 @@ describe('electron-builder.cjs', () => {
   })
 })
 
-describe('build/adhocSign.cjs, the sign step of a build without a Developer ID', () => {
-  // electron-builder reads identity "-" as a name to search for first, and a hyphen in a keychain
-  // identity's name matched it, so unsigned and test builds signed with a Developer ID (18 Dec 2026).
-  test('it signs ad hoc, whatever identity electron-builder found', async () => {
-    const calls: Record<string, unknown>[] = []
-    const signApp = async (opts: Record<string, unknown>) => {
-      calls.push(opts)
-    }
-    const opts = { app: '/dist/mac-arm64/Tearsheet.app', platform: 'darwin', type: 'distribution', identity: '0123456789ABCDEF0123456789ABCDEF01234567', identityValidation: false }
-    await adhocSign(opts, signApp)
-    expect(calls).toHaveLength(1)
-    expect(calls[0]).toMatchObject({ app: '/dist/mac-arm64/Tearsheet.app', platform: 'darwin', type: 'distribution', identity: '-', identityValidation: false, timestamp: 'none' })
+// Mach-O's first four bytes: 64-bit, as Apple silicon builds it.
+const MACHO = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1])
+
+// A Tearsheet.app with an engine holding one program (a .so) and one data file (a .pyc), and one
+// data file outside the engine.
+function fakeApp() {
+  const app = join(mkdtempSync(join(tmpdir(), 'macsign-')), 'Tearsheet.app')
+  const lib = join(app, 'Contents', 'Resources', 'engine', 'lib')
+  mkdirSync(lib, { recursive: true })
+  writeFileSync(join(lib, 'core.so'), MACHO)
+  writeFileSync(join(lib, 'core.cpython-312.pyc'), Buffer.from([0xcb, 0x0d, 0x0d, 0x0a, 0, 0, 0, 0]))
+  writeFileSync(join(app, 'Contents', 'Resources', 'icon.icns'), Buffer.from('icns\0\0\0\0'))
+  return { app, lib }
+}
+
+describe('build/macSign.cjs, the sign steps', () => {
+  test('isMachO knows a program from a data file', () => {
+    const { app, lib } = fakeApp()
+    expect(isMachO(join(lib, 'core.so'))).toBe(true)
+    expect(isMachO(process.execPath)).toBe(true)
+    expect(isMachO(join(lib, 'core.cpython-312.pyc'))).toBe(false)
+    writeFileSync(join(lib, 'empty'), '')
+    expect(isMachO(join(lib, 'empty'))).toBe(false)
+    // Anything it can't read, a folder included, is left to the signing library.
+    expect(isMachO(lib)).toBe(true)
+    expect(isMachO(join(app, 'missing'))).toBe(true)
   })
 
-  test('it uses the signing library electron-builder signs with', async () => {
-    const mod = require(join(APP, 'build', 'adhocSign.cjs')) as { osxSign: () => { signApp: unknown } }
+  test('only the engine data is skipped; its programs and every other file are signed as before', () => {
+    const { app, lib } = fakeApp()
+    const builder = (file: string) => file.endsWith('.kext')
+    const skipped = skipEngineData({ app, ignore: builder }).ignore
+    expect(skipped(join(lib, 'core.cpython-312.pyc'))).toBe(true)
+    expect(skipped(join(lib, 'core.so'))).toBe(false)
+    expect(skipped(join(app, 'Contents', 'Resources', 'icon.icns'))).toBe(false)
+    expect(skipped(join(app, 'Contents', 'Resources', 'engine.kext'))).toBe(true)
+    expect(skipEngineData({ app }).ignore(join(lib, 'core.cpython-312.pyc'))).toBe(true)
+    expect(skipEngineData({ app }).ignore(join(lib, 'core.so'))).toBe(false)
+    // Rules osx-sign takes as text or a pattern still count.
+    const patterns = skipEngineData({ app, ignore: ['icon\\.icns$', /\.kext$/] }).ignore
+    expect(patterns(join(app, 'Contents', 'Resources', 'icon.icns'))).toBe(true)
+    expect(patterns(join(app, 'Contents', 'Resources', 'engine.kext'))).toBe(true)
+    expect(patterns(join(lib, 'core.so'))).toBe(false)
+  })
+
+  // osx-sign 1.3.3 keeps an ignore that is one rule but drops a list of rules without a word
+  // (validateOptsIgnore returns nothing for an array), so a list signed every data file (18 Dec 2026).
+  test('the skip rules reach osx-sign as one function, not a list it would drop', () => {
+    const { app } = fakeApp()
+    expect(typeof skipEngineData({ app, ignore: (file: string) => file.endsWith('.kext') }).ignore).toBe('function')
+    expect(typeof skipEngineData({ app }).ignore).toBe('function')
+  })
+
+  // electron-builder reads identity "-" as a name to search for first, and a hyphen in a keychain
+  // identity's name matched it, so unsigned and test builds signed with a Developer ID (18 Dec 2026).
+  test('a build without a Developer ID signs ad hoc, whatever identity electron-builder found', async () => {
+    const { app, lib } = fakeApp()
+    const calls: SignOpts[] = []
+    await adhocSign({ app, platform: 'darwin', type: 'distribution', identity: '0123456789ABCDEF0123456789ABCDEF01234567', identityValidation: false }, async (o) => {
+      calls.push(o)
+    })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ app, platform: 'darwin', type: 'distribution', identity: '-', identityValidation: false, timestamp: 'none' })
+    expect((calls[0].ignore as (f: string) => boolean)(join(lib, 'core.cpython-312.pyc'))).toBe(true)
+  })
+
+  test('a Developer ID build keeps its identity and timestamps, skips the engine data, and retries', async () => {
+    const { app, lib } = fakeApp()
+    const calls: SignOpts[] = []
+    const waits: number[] = []
+    let failures = 2
+    const signApp = async (o: SignOpts) => {
+      calls.push(o)
+      if (failures-- > 0) throw new Error('timestamp service unavailable')
+    }
+    await developerIdSign({ app, identity: 'ABCDEF', identityValidation: false }, signApp, async (ms) => {
+      waits.push(ms)
+    })
+    expect(calls).toHaveLength(3)
+    expect(waits).toEqual([5000, 10000])
+    expect(calls[2]).toMatchObject({ app, identity: 'ABCDEF', identityValidation: false })
+    expect(calls[2]).not.toHaveProperty('timestamp')
+    expect((calls[2].ignore as (f: string) => boolean)(join(lib, 'core.cpython-312.pyc'))).toBe(true)
+    await expect(developerIdSign({ app }, async () => { throw new Error('no') }, async () => {})).rejects.toThrow('no')
+  })
+
+  test('both use the signing library electron-builder signs with', () => {
+    const mod = require(join(APP, 'build', 'macSign.cjs')) as { osxSign: () => { signApp: unknown } }
     expect(typeof mod.osxSign().signApp).toBe('function')
+    for (const entry of ['adhocSign.cjs', 'developerIdSign.cjs']) {
+      expect(typeof (require(join(APP, 'build', entry)) as { default: unknown }).default).toBe('function')
+    }
   })
 })

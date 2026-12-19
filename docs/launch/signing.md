@@ -19,10 +19,15 @@ you sign.
 Where it lives:
 
 - `app/build/signing.cjs`: reads the variables and picks the settings (tested in `app/src/main/packaging.test.ts`).
-- `app/build/adhocSign.cjs`: the sign step of every build that isn't signed with a Developer ID. It
-  signs with `"-"` whatever electron-builder found. electron-builder first searches the keychain
-  for `"-"` as part of a name, so with a Developer ID in the keychain whose name has a hyphen, test
-  and unsigned builds were signed with it, at about an hour a build (18 Dec 2026).
+- `app/build/macSign.cjs`: the sign steps (`app/build/adhocSign.cjs` without a Developer ID,
+  `app/build/developerIdSign.cjs` with one). Both sign the engine's programs (its interpreter and
+  its .so and .dylib files, about 160) but not its data files (.pyc, .dat and the like), which the
+  app's signature seals. Electron's files are signed as electron-builder always signed them. A
+  signed build used to sign about 8,000 engine files, each with its own timestamp, which took
+  about an hour. The skip rules go to osx-sign as one function: osx-sign 1.3.3 drops an `ignore`
+  that is a list. A build without a Developer ID signs with `"-"` whatever electron-builder found.
+  electron-builder first searches the keychain for `"-"` as part of a name, so on a Mac with a
+  Developer ID whose name has a hyphen, test and unsigned builds were signed with it (18 Dec 2026).
 - `app/electron-builder.cjs`: the build settings (it replaced `electron-builder.yml`; with no
   certificate it holds the same values, checked by the test).
 - `app/build/entitlements.mac.plist`: the hardened runtime's three exceptions (JIT and unsigned
