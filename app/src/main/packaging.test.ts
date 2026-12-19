@@ -9,13 +9,16 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 
 const require = createRequire(import.meta.url)
 const APP = join(__dirname, '..', '..')
+const { adhocSign } = require(join(APP, 'build', 'adhocSign.cjs')) as {
+  adhocSign: (opts: Record<string, unknown>, signApp?: (opts: Record<string, unknown>) => Promise<void>) => Promise<void>
+}
 const { macSigning, notarizeWith, certificate } = require(join(APP, 'build', 'signing.cjs')) as {
   macSigning: (env: Record<string, string | undefined>) => { signed: boolean; notarize: string | null; why: string; mac: Record<string, unknown>; publish: unknown[] | null }
   notarizeWith: (env: Record<string, string | undefined>) => string | null
   certificate: (env: Record<string, string | undefined>) => string | null
 }
 
-const UNSIGNED_MAC = { target: [{ target: 'dir', arch: 'arm64' }], identity: '-', hardenedRuntime: false, notarize: false }
+const UNSIGNED_MAC = { target: [{ target: 'dir', arch: 'arm64' }], identity: '-', sign: 'build/adhocSign.cjs', hardenedRuntime: false, notarize: false }
 const APPLE_ID = { APPLE_ID: 'a@example.com', APPLE_APP_SPECIFIC_PASSWORD: 'abcd-efgh-ijkl-mnop', APPLE_TEAM_ID: 'ABCDE12345' }
 
 describe('signing is off until a certificate is in the environment', () => {
@@ -94,5 +97,25 @@ describe('electron-builder.cjs', () => {
     const keys = [...plist.matchAll(/<key>([^<]+)<\/key>/g)].map((m) => m[1])
     expect(keys).toEqual(['com.apple.security.cs.allow-jit', 'com.apple.security.cs.allow-unsigned-executable-memory', 'com.apple.security.cs.disable-library-validation'])
     expect(plist).not.toMatch(/app-sandbox|allow-dyld/)
+  })
+})
+
+describe('build/adhocSign.cjs, the sign step of a build without a Developer ID', () => {
+  // electron-builder reads identity "-" as a name to search for first, and a hyphen in a keychain
+  // identity's name matched it, so unsigned and test builds signed with a Developer ID (18 Dec 2026).
+  test('it signs ad hoc, whatever identity electron-builder found', async () => {
+    const calls: Record<string, unknown>[] = []
+    const signApp = async (opts: Record<string, unknown>) => {
+      calls.push(opts)
+    }
+    const opts = { app: '/dist/mac-arm64/Tearsheet.app', platform: 'darwin', type: 'distribution', identity: '0123456789ABCDEF0123456789ABCDEF01234567', identityValidation: false }
+    await adhocSign(opts, signApp)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ app: '/dist/mac-arm64/Tearsheet.app', platform: 'darwin', type: 'distribution', identity: '-', identityValidation: false, timestamp: 'none' })
+  })
+
+  test('it uses the signing library electron-builder signs with', async () => {
+    const mod = require(join(APP, 'build', 'adhocSign.cjs')) as { osxSign: () => { signApp: unknown } }
+    expect(typeof mod.osxSign().signApp).toBe('function')
   })
 })

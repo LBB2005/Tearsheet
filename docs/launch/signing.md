@@ -19,6 +19,10 @@ you sign.
 Where it lives:
 
 - `app/build/signing.cjs`: reads the variables and picks the settings (tested in `app/src/main/packaging.test.ts`).
+- `app/build/adhocSign.cjs`: the sign step of every build that isn't signed with a Developer ID. It
+  signs with `"-"` whatever electron-builder found. electron-builder first searches the keychain
+  for `"-"` as part of a name, so with a Developer ID in the keychain whose name has a hyphen, test
+  and unsigned builds were signed with it, at about an hour a build (18 Dec 2026).
 - `app/electron-builder.cjs`: the build settings (it replaced `electron-builder.yml`; with no
   certificate it holds the same values, checked by the test).
 - `app/build/entitlements.mac.plist`: the hardened runtime's three exceptions (JIT and unsigned

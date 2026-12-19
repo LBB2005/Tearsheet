@@ -51,10 +51,13 @@ function macSigning(env = process.env) {
       why: env.TEARSHEET_TEST_BUILD === '1' ? 'a test build is never signed with a Developer ID' : 'no CSC_LINK or CSC_NAME',
       mac: {
         target: [{ target: 'dir', arch: 'arm64' }],
-        // "-" signs ad hoc, which Apple silicon needs for the renamed app to run. The hardened
-        // runtime waits for Developer ID signing: with ad-hoc signing it would refuse Electron's
-        // own frameworks.
+        // Ad-hoc signing, which Apple silicon needs for the renamed app to run. "-" makes sure
+        // electron-builder reaches its sign step even on a Mac with no certificate, and
+        // build/adhocSign.cjs then signs with "-", whatever identity electron-builder found (a
+        // hyphen in a keychain identity's name matches "-"). The hardened runtime waits for
+        // Developer ID signing: with ad-hoc signing it would refuse Electron's own frameworks.
         identity: '-',
+        sign: 'build/adhocSign.cjs',
         hardenedRuntime: false,
         notarize: false
       },

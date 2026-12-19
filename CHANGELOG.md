@@ -58,6 +58,9 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ### Fixed
 
+- Test builds, and builds with no certificate set, are signed ad hoc again on a Mac whose keychain
+  holds a Developer ID with a hyphen in its name. electron-builder had matched the hyphen and signed
+  them with that Developer ID, which took about an hour a build.
 - Setup no longer says "You're ready" while a Claude sign-in is still open.
 - **Get a free key**, in setup and in Settings → Data keys, opens Massive's sign-up and keys page, not
   its front page.
