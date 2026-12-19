@@ -122,15 +122,11 @@ Keys are kept in your Mac's Keychain, never in a file.
 
 ### Download
 
-Download the `.dmg` from [Releases](https://github.com/LBB2005/Tearsheet/releases) and drag Tearsheet to Applications.
+Download the `.dmg` from [Releases](https://github.com/LBB2005/Tearsheet/releases), open it, drag Tearsheet to Applications, and double-click it there.
 
-Tearsheet isn't signed with an Apple Developer ID yet, so macOS blocks it the first time. To open it:
+Tearsheet is signed with an Apple Developer ID and notarized by Apple (from 0.2.0-beta), so macOS opens it like any other app from the web: the first time, it asks whether to open it, and you click **Open**.
 
-1. Double-click Tearsheet. When macOS says it couldn't check it, click **Done** (not Move to Trash).
-2. Open **System Settings → Privacy & Security**, scroll to Security, and click **Open Anyway** next to Tearsheet. Do it soon after step 1; the button doesn't stay long.
-3. Click **Open Anyway** again, and type your Mac password if asked.
-
-The full steps, including what to do if a second box names Tearsheet Engine, come in the download as "How to open Tearsheet.txt".
+Coming from 0.1.0-beta, macOS asks once for your Mac password so Tearsheet can use the keys it saved. Type it and click **Always Allow**. Your reports and settings stay.
 
 ### Build from source
 
@@ -193,8 +189,8 @@ It stays on your Mac, apart from the requests listed in [What leaves your Mac](#
 **Can I check a claim?**
 Yes. Every point links to its source. If one looks wrong, click **Flag** next to it.
 
-**Why does macOS block it?**
-It isn't signed with an Apple Developer ID yet. See [Download](#download) for the steps.
+**Why does macOS ask before opening it?**
+It asks the first time you open any app from the web. Tearsheet is signed with an Apple Developer ID and notarized by Apple, so click **Open**.
 
 **Does it work on Windows, on an Intel Mac or on an older macOS?**
 No. Only on Macs with Apple silicon running macOS 15 or later.
@@ -223,14 +219,13 @@ This product uses the FRED® API but is not endorsed or certified by the Federal
 
 ## Status
 
-### Beta (0.1.0-beta)
+### Beta (0.2.0-beta)
 
 The first download is a beta for a few friends. What to expect:
 
 - **Rough edges.** It works on the builder's Mac; yours is the real test. Reports take a few minutes (about 20 for your first), and a step can fail and need a retry.
 - **The numbers aren't settled.** The rating rules use first-draft settings, so treat ratings and ranges as a work in progress.
-- **macOS will block it at first,** and again after each update, because it isn't signed with an Apple Developer ID yet. The steps are under [Download](#download).
-- **No automatic updates yet.** When a new version is out, a line under the toolbar says so (at most one check a day; turn it off with **Check for updates** in Settings → About and help). Download its `.dmg` from [Releases](https://github.com/LBB2005/Tearsheet/releases) and drag Tearsheet onto Applications again. Your reports, settings and keys stay.
+- **Updates install themselves.** From 0.2.0-beta, a new version downloads in the background (at most one check a day) and installs when you quit Tearsheet. Turn it off with **Check for updates** in Settings → About and help. Your reports, settings and keys stay. On 0.1.0-beta, a line under the toolbar says a new version is out: download its `.dmg` from [Releases](https://github.com/LBB2005/Tearsheet/releases) once and drag Tearsheet onto Applications again.
 - **Nothing is sent to the builder.** Feedback only arrives if you send it.
 
 **To send feedback:** choose **Help → Send Feedback…** in the app, or email [lbb.aifinance@gmail.com](mailto:lbb.aifinance@gmail.com). For a bug, say what you did and what happened, and paste in **Settings → About and help → Copy diagnostics** (versions and the end of the log, with emails, keys and your home folder taken out).

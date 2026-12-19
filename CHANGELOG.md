@@ -6,6 +6,8 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0-beta] - 2026-12-19
+
 ### Added
 
 - Refresh, section by section. **Refresh** now makes a new, dated version of a report that rewrites
@@ -52,6 +54,12 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ### Changed
 
+- Tearsheet is signed with an Apple Developer ID and notarized by Apple. macOS opens it like any
+  other app from the web, with no Open Anyway steps. Coming from 0.1.0-beta, macOS asks once for
+  your Mac password so Tearsheet can use the keys it saved: type it and click Always Allow.
+- From this version on, a new version downloads in the background and installs when you quit
+  Tearsheet, instead of a line under the toolbar. **Check for updates** in Settings → About and help
+  still turns it off. Copies of 0.1.0-beta still show the line and need this download once.
 - First-time setup asks one question at a time, in large type, with three bars at the top and what
   is done at the foot. The clicks are the same. The install commands open with **Show the
   commands**, and **Start Tearsheet** shows on the last screen.
@@ -112,5 +120,6 @@ to click **Open Anyway** the first time.
   filings and web pages is fenced so it can't pose as instructions.
 - An online off switch for the Install button, for copies already handed out.
 
-[Unreleased]: https://github.com/LBB2005/Tearsheet/compare/v0.1.0-beta...HEAD
+[Unreleased]: https://github.com/LBB2005/Tearsheet/compare/v0.2.0-beta...HEAD
+[0.2.0-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.1.0-beta...v0.2.0-beta
 [0.1.0-beta]: https://github.com/LBB2005/Tearsheet/releases/tag/v0.1.0-beta

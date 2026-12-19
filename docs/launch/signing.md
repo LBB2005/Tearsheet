@@ -1,15 +1,16 @@
 # Signing, notarization and auto-update
 
-Status (11 Nov 2026): **wired, switched off.** Nothing is signed with a Developer ID yet. Every build
-today is signed ad hoc, so macOS asks people to click **Open Anyway** the first time, and the app
-can't update itself. It shows an update banner instead.
+Status (19 Dec 2026): **on from 0.2.0-beta.** Releases are signed with the owner's Developer ID and
+notarized by Apple (a notarytool keychain profile, below), so macOS opens them without **Open
+Anyway**, and a signed copy updates itself with electron-updater. 0.1.0-beta and every build
+without the variables are signed ad hoc and show the update banner instead.
 
 Everything below switches on from environment variables alone. No code change is needed on the day
 you sign.
 
 ## What happens with and without the variables
 
-| | No certificate in the environment (today) | `CSC_LINK` or `CSC_NAME` set |
+| | No certificate in the environment | `CSC_LINK` or `CSC_NAME` set |
 |---|---|---|
 | `npm run package` | Same as before: target `dir`, signed ad hoc (`identity: "-"`), no hardened runtime, no notarization, no `publish` block | Signed with your Developer ID, hardened runtime with `app/build/entitlements.mac.plist`, DMG + zip, `latest-mac.yml` |
 | Notarized? | No | Yes, if one full set of `APPLE_*` variables is set too (below) |
