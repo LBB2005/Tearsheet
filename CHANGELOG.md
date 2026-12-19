@@ -6,6 +6,8 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1-beta] - 2026-12-19
+
 ### Changed
 
 - First-time setup has a new look: the question sits in a sky over a lit horizon, with what is done
@@ -126,6 +128,7 @@ to click **Open Anyway** the first time.
   filings and web pages is fenced so it can't pose as instructions.
 - An online off switch for the Install button, for copies already handed out.
 
-[Unreleased]: https://github.com/LBB2005/Tearsheet/compare/v0.2.0-beta...HEAD
+[Unreleased]: https://github.com/LBB2005/Tearsheet/compare/v0.2.1-beta...HEAD
+[0.2.1-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.2.0-beta...v0.2.1-beta
 [0.2.0-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.1.0-beta...v0.2.0-beta
 [0.1.0-beta]: https://github.com/LBB2005/Tearsheet/releases/tag/v0.1.0-beta
