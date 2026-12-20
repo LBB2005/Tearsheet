@@ -393,6 +393,18 @@ button.status4:focus-visible { outline: var(--focus); outline-offset: -4px; }
   border: 1px solid var(--rim); border-right: 0; border-radius: var(--r-pane) 0 0 var(--r-pane); box-shadow: -1px 0 14px rgb(var(--shade) / calc(.28 * var(--shade-k))); transition: border-radius var(--dur-3) var(--slide); }
 .sbhidden .mainarea, .narrow .mainarea { border-color: transparent; border-left: 0; border-radius: 0; box-shadow: none; }
 
+/* The gaps behind the sheet's two rounded corners take the sidebar's colour, so the sidebar runs
+   right up to the curve; left bare, the window's lights show there, a darker patch beside the
+   sidebar. A mark of no width between the sidebar and the sheet, so it keeps to the sheet's left
+   edge as the sidebar slides; each piece is a square the size of the corner with the quarter
+   circle cut out, and shrinks with the corner as the sidebar hides. Over the sheet's shadow, as
+   the sidebar is, so the two match. */
+.notch { position: relative; z-index: 2; flex: none; width: 0; pointer-events: none; }
+.notch::before, .notch::after { content: ''; position: absolute; left: 0; width: var(--r-pane); height: var(--r-pane); transition: width var(--dur-3) var(--slide), height var(--dur-3) var(--slide); }
+.notch::before { top: 0; background: radial-gradient(circle farthest-side at 100% 100%, transparent calc(100% - .5px), var(--pane) calc(100% + .5px)); }
+.notch::after { bottom: 0; background: radial-gradient(circle farthest-side at 100% 0, transparent calc(100% - .5px), var(--pane) calc(100% + .5px)); }
+.sbhidden .notch::before, .sbhidden .notch::after, .narrow .notch::before, .narrow .notch::after { width: 0; height: 0; }
+
 /* ---------- the toolbar: 52 px, and it drags the window ---------- */
 .top { height: 52px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--rim); position: relative; z-index: 4; user-select: none; -webkit-app-region: drag; transition: padding-left var(--dur-3) var(--slide); }
 .top.bare { border-bottom-color: transparent; }
@@ -716,7 +728,7 @@ table.t.sticky thead th { position: sticky; top: 0; z-index: 2; background: var(
    take their new places in the frame the window reached them, and never glide after it. Only
    the parts the change moves are named: a rule on every element would make the browser work out
    the whole page's style twice in that frame (some 50 ms on the prediction log). */
-:root[data-snap] .side4, :root[data-snap] .side4 .in, :root[data-snap] .top, :root[data-snap] .mainarea, :root[data-snap] .sbt { transition: none !important; }
+:root[data-snap] .side4, :root[data-snap] .side4 .in, :root[data-snap] .top, :root[data-snap] .mainarea, :root[data-snap] .notch::before, :root[data-snap] .notch::after, :root[data-snap] .sbt { transition: none !important; }
 
 /* ---------- Reduce motion, or Animations Off: nothing moves ---------- */
 @media (prefers-reduced-motion: reduce) {

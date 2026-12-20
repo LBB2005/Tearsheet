@@ -951,6 +951,8 @@ export function App() {
         {/* The sidebar's right edge, which sets its width, while the sidebar shows. */}
         {sideShown && <SidebarSizer onClosing={setSideClosing} onClose={closeSidebar} />}
         {!wide && sideOver && !sideClosing && <div className="sidescrim" onMouseDown={() => setSideOver(false)} />}
+        {/* Fills the gaps behind the sheet's rounded corners with the sidebar's colour (styles.css, .notch). */}
+        <i className="notch" aria-hidden="true" />
         <div className="mainarea">
           {page === 'setup' ? (
             buttonOn !== null && (
