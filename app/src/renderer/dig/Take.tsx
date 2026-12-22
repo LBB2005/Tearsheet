@@ -112,7 +112,7 @@ export function Take({ cik, onDone, onTool }: { cik: number; onDone: () => void;
   const newest = list?.takes[0] ?? null
   const shown = (chosen && list?.takes.find((t) => t.take_id === chosen)) || newest
   return (
-    <section ref={card} className="glass p dpart wide dtake" aria-label="AI take">
+    <section ref={card} className="dpart wide dtake" aria-label="AI take">
       <h3>
         <span>{SPARK}AI take</span>
         <small>{shown ? writtenLine(shown) : 'five questions an investor asks, with sources'}</small>

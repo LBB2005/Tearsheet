@@ -2,9 +2,10 @@
 // picture beside the report: the sector, the market, the peers, the analysts, insiders and news,
 // all worked out by the engine (engine dig/) and saved as a dated snapshot. It opens from the stock
 // menu, a Watchlist company's panel and the report's toolbar, whose place it takes: the way back to
-// the report, the page's name, and Write a take (dig/DigBar.tsx). The cards run as the design has
-// them (today's numbers, the range and the year, peers and news, the AI take), then the parts it
-// had no picture of: the sector's line, the analysts, insiders, the market and the sources.
+// the report, the page's name, and Write a take (dig/DigBar.tsx). The parts lie flat on the main
+// sheet, as the report, the Watchlist and the prediction log do: today's numbers, the range and the
+// year, peers and news, the AI take, then the sector's line, the analysts, insiders, the market and
+// the sources, with hairlines between them and no boxes (dig/dig.css).
 
 import { useCallback, useEffect, useState, type HTMLAttributes, type ReactNode } from 'react'
 
@@ -111,7 +112,7 @@ export function Dig({ cik, ticker, onTop, onTake }: DigProps) {
           Loading…
         </p>
       ) : !page.has_report ? (
-        <div className="glass p empty">
+        <div className="empty">
           <b>No report on {shown} yet. Write one first, then dig deeper beside it.</b>
         </div>
       ) : snap ? (
@@ -135,16 +136,18 @@ interface PartProps extends Pick<HTMLAttributes<HTMLElement>, 'onContextMenu' | 
   part?: { state: PartState; note: string | null; as_of: string | null }
   source?: string
   wide?: boolean
+  // The second part of a two-part row: it gets the hairline down the middle.
+  right?: boolean
   // The quiet words at the right of the heading, in place of the part's date.
   aside?: string | null
   children: ReactNode
 }
 
-function Part({ title, part, source, wide, aside, children, ...rest }: PartProps) {
+function Part({ title, part, source, wide, right, aside, children, ...rest }: PartProps) {
   const note = part && source ? partNote(part, source) : null
   const beside = aside ?? (part?.as_of && part.state !== 'stale' ? dayOf(part.as_of) : null)
   return (
-    <section className={wide ? 'glass p dpart wide' : 'glass p dpart'} aria-label={title} {...rest}>
+    <section className={wide ? 'dpart wide' : right ? 'dpart right' : 'dpart'} aria-label={title} {...rest}>
       <h3>
         <span>{title}</span>
         {beside && <small>{beside}</small>}
@@ -205,15 +208,17 @@ function Today({ snap, older, refreshing, onRefresh, menu }: { snap: DigSnapshot
   const h = snap.header
   const lv = h.levels
   const past = (period: string) => snap.sector.returns.find((r) => r.period === period)?.stock ?? null
+  const ranged = lv !== null && (lv.bear !== null || lv.base !== null || lv.bull !== null)
   // `look`: the colour of a gain or a loss, or words set in the page's own type.
   const facts: { label: string; value: ReactNode; look?: string }[] = [
     { label: 'Price', value: usd(h.close) },
     { label: `Since the ${lv?.source === 'prediction' ? 'prediction' : 'report'}`, value: signedPct(h.since_report, 1), look: tone(h.since_report) },
     { label: 'Past month', value: signedPct(past('1M'), 1), look: tone(past('1M')) },
     { label: 'Past year', value: signedPct(past('12M'), 1), look: tone(past('12M')) },
-    { label: lv ? `Rating, as of ${shortDate(lv.report_date)}` : 'Rating', value: lv?.rating ? <span className={`tag4 ${lv.rating.toLowerCase()}`}>{lv.rating}</span> : 'Withheld', look: 'words' },
+    { label: lv ? `Rating, as of ${shortDate(lv.report_date)}` : 'Rating', value: lv?.rating ?? 'Withheld', look: lv?.rating ? `words ${lv.rating.toLowerCase()}` : 'words' },
     { label: 'Score against peers', value: lv?.score_percentile == null ? '—' : ordinal(Math.round(lv.score_percentile)) },
-    { label: 'Low – base – high', value: lv ? `${whole(lv.bear)} – ${whole(lv.base)} – ${whole(lv.bull)}` : '—' },
+    // A report with no range stored gets one dash, set like the other blanks, not three in a row.
+    { label: 'Low – base – high', value: ranged ? `${whole(lv.bear)} – ${whole(lv.base)} – ${whole(lv.bull)}` : '—', look: ranged ? undefined : 'words' },
     { label: 'Uncertainty', value: riskLabel(lv?.uncertainty), look: 'words' }
   ]
   return (
@@ -305,7 +310,7 @@ function Range({ levels, close, wide }: { levels: WatchLevels | null; close: num
 function Year({ bars, sector, ticker }: { bars: YearBar[]; sector: string | null; ticker: string }) {
   const peers = bars.length - 1
   return (
-    <Part title={sector ? `${sector}, past year` : 'The past year'} aside={`total return, ${ticker} and ${peers === YEAR_PEERS ? `its ${peers} highest-scored peers` : 'its peers'}`}>
+    <Part title={sector ? `${sector}, past year` : 'The past year'} aside={`total return, ${ticker} and ${peers === YEAR_PEERS ? `its ${peers} highest-scored peers` : 'its peers'}`} right>
       <ul className="dyear">
         {bars.map((b) => (
           <li key={b.cik} className={b.me ? 'me' : undefined}>
@@ -436,7 +441,7 @@ function Peers({ snap, menu }: { snap: DigSnapshot; menu: StockMenu }) {
                       </button>
                       <span>{r.name}</span>
                     </th>
-                    <td>{r.rating ? <span className={`tag4 ${r.rating.toLowerCase()}`}>{r.rating}</span> : <span className="faint">—</span>}</td>
+                    <td>{r.rating ? <span className={`rate ${r.rating.toLowerCase()}`}>{r.rating}</span> : <span className="faint">—</span>}</td>
                     <td className="r">{r.score === null ? '—' : Math.round(r.score)}</td>
                     {shownColumns.map((c) => (
                       <td key={c.key} className="r">
@@ -548,7 +553,7 @@ function Analysts({ snap }: { snap: DigSnapshot }) {
 function Insiders({ snap }: { snap: DigSnapshot }) {
   const s = snap.insiders
   return (
-    <Part title="Insiders" part={s} source="SEC Form 4 filings">
+    <Part title="Insiders" part={s} source="SEC Form 4 filings" right>
       {s.state !== 'off' && s.state !== 'down' && (
         <>
           <dl className="kv">
@@ -586,7 +591,7 @@ function News({ snap }: { snap: DigSnapshot }) {
   const open = (url: string) => void window.tearsheet.openExternal(url)
   const on = n.state !== 'off' && n.state !== 'down'
   return (
-    <Part title="News" part={n} source="Massive news" aside={on ? `${n.since ? `Since ${shortDate(n.since)}: ` : ''}${toneLine(n.tone)}` : null}>
+    <Part title="News" part={n} source="Massive news" aside={on ? `${n.since ? `Since ${shortDate(n.since)}: ` : ''}${toneLine(n.tone)}` : null} right>
       {on && (
         <>
           <ul className="dnews">

@@ -276,6 +276,18 @@ describe('a thin snapshot', () => {
     expect(within(region).getByText('not by price alone')).toBeInTheDocument()
     expect(within(region).getByText(/1 earlier look is saved\./)).toBeInTheDocument()
   })
+
+  test('a report with a rating and no range stored: the rating is a word in its colour, and the range is one dash', async () => {
+    const s = digSnapshot()
+    const lv = { ...s.header.levels!, rating: 'Hold' as const, bear: null, base: null, bull: null }
+    const { region } = await openDig(digPage(320193, { snapshot: digSnapshot(320193, { created_at: now(), header: { ...s.header, levels: lv } }) }))
+    const today = within(region).getByRole('region', { name: 'Today’s numbers' })
+    const fact = (label: string) => within(today).getByText(label).nextElementSibling
+    expect(fact('Rating, as of Nov 5')).toHaveTextContent('Hold')
+    expect(fact('Rating, as of Nov 5')).toHaveClass('words', 'hold')
+    expect(fact('Low – base – high')?.textContent).toBe('—')
+    expect(fact('Low – base – high')).toHaveClass('words')
+  })
 })
 
 describe('long lists', () => {
