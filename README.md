@@ -219,7 +219,7 @@ This product uses the FRED® API but is not endorsed or certified by the Federal
 
 ## Status
 
-### Beta (0.2.1-beta)
+### Beta (0.2.2-beta)
 
 The first download is a beta for a few friends. What to expect:
 

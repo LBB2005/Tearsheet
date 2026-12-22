@@ -6,6 +6,21 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2-beta] - 2026-12-22
+
+### Changed
+
+- Dig deeper matches the rest of the app. Its parts lie flat on the page with thin lines between
+  them, in place of white boxes. Ratings are words in their colour, the past-year bars are thinner,
+  and Refresh is a word until the mouse is on it. Every number and button is the same.
+
+### Fixed
+
+- The two small gaps behind the main sheet's rounded corners, beside the sidebar, take the
+  sidebar's colour in place of a darker patch.
+- In Dig deeper, a report with no price range stored shows one dash under "Low – base – high",
+  not three in a row.
+
 ## [0.2.1-beta] - 2026-12-19
 
 ### Changed
@@ -128,7 +143,8 @@ to click **Open Anyway** the first time.
   filings and web pages is fenced so it can't pose as instructions.
 - An online off switch for the Install button, for copies already handed out.
 
-[Unreleased]: https://github.com/LBB2005/Tearsheet/compare/v0.2.1-beta...HEAD
+[Unreleased]: https://github.com/LBB2005/Tearsheet/compare/v0.2.2-beta...HEAD
+[0.2.2-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.2.1-beta...v0.2.2-beta
 [0.2.1-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.2.0-beta...v0.2.1-beta
 [0.2.0-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.1.0-beta...v0.2.0-beta
 [0.1.0-beta]: https://github.com/LBB2005/Tearsheet/releases/tag/v0.1.0-beta
