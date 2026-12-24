@@ -1,6 +1,7 @@
 // The prediction log (the spec's "Prediction log"; its rules are in
 // docs/superpowers/specs/2026-11-08-prediction-log-page-design.md), in the Floating design's flat
-// layout: at the left Ranked or On track, the good-pick consensus and the filters (log/Side.tsx);
+// layout: under a notice with the log's label, each batch's totals (log/Totals.tsx); then at the
+// left Ranked or On track, the good-pick consensus and the filters (log/Side.tsx);
 // at the right how the prices have moved since the reports, by rating (log/Scoreboard.tsx), every
 // prediction on one line (log/List.tsx), the good picks (log/Goods.tsx), a chart comparing the
 // ticked ones with the S&P 500 (log/CompareChart.tsx), and the average move by sector and rating
@@ -14,7 +15,7 @@ import '../log/log.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { CallResult } from '../../preload/api'
-import type { GradeResult, PredictionPrices, PredictionSummary } from '../../shared/protocol'
+import type { GradeResult, LogTotals, PredictionPrices, PredictionSummary } from '../../shared/protocol'
 import { ADVICE_SHORT } from '../../shared/wording'
 import { CompareChart } from '../log/CompareChart'
 import { compareSeries, sinceFor, type CompareRange, type CompareSeries, type Pick } from '../log/compare'
@@ -25,6 +26,7 @@ import { Matrix } from '../log/Matrix'
 import { Scoreboard } from '../log/Scoreboard'
 import { applyExcept, applyFilters, csvFileName, csvText, loadRule, logRows, NO_FILTERS, only, saveRule, sortRows, toggled, togglePick, type Facet, type Filters, type LogRow, type Rule, type SortKey } from '../log/screen'
 import { Side } from '../log/Side'
+import { Totals } from '../log/Totals'
 import { at, Changes, Spinner } from '../setup/parts'
 import { Menu } from '../shell/Menu'
 import { useStockMenu } from '../stock/StockMenu'
@@ -47,6 +49,11 @@ export function Log({ grading, refresh, onGrade, onSubtitle, onOpenReport }: Log
   const [all, setAll] = useState<PredictionSummary[] | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [tries, setTries] = useState(0)
+  // The label and every batch's figures, in one answer. The last one stays up while a newer one is
+  // worked out; a failed one takes the label and the figures away together.
+  const [totals, setTotals] = useState<LogTotals | null>(null)
+  const [totalsFailed, setTotalsFailed] = useState<string | null>(null)
+  const [totalsTries, setTotalsTries] = useState(0)
   const [line, setLine] = useState<string | null>(null)
   const [rule, setRuleState] = useState<Rule>(() => loadRule())
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
@@ -87,6 +94,28 @@ export function Log({ grading, refresh, onGrade, onSubtitle, onOpenReport }: Log
       live = false
     }
   }, [refresh, tries])
+
+  // Asked for on its own, so the list never waits for it.
+  useEffect(() => {
+    let live = true
+    const fail = (why?: string) => {
+      setTotals(null)
+      setTotalsFailed(why || 'Tearsheet’s engine didn’t answer.')
+    }
+    window.tearsheet.getLogTotals().then(
+      (r) => {
+        if (!live) return
+        if (r.ok && r.result) {
+          setTotals(r.result)
+          setTotalsFailed(null)
+        } else fail(r.error?.message)
+      },
+      (e: unknown) => live && fail(e instanceof Error ? e.message : undefined)
+    )
+    return () => {
+      live = false
+    }
+  }, [refresh, tries, totalsTries])
 
   useEffect(
     () =>
@@ -222,7 +251,12 @@ export function Log({ grading, refresh, onGrade, onSubtitle, onOpenReport }: Log
         <path d="M12 11v5.5M12 7.6v.1" />
       </svg>
       <p>
-        <b>Descriptive, not conclusive.</b> This log grades the companies you chose to look up, not the method as a whole. Good picks are a filter on the method’s own numbers. {ADVICE_SHORT}
+        {totals && (
+          <>
+            <b>{totals.label}.</b> {totals.why}{' '}
+          </>
+        )}
+        This log grades the companies you chose to look up, not the method as a whole. Good picks are a filter on the method’s own numbers. {ADVICE_SHORT}
       </p>
     </div>
   )
@@ -306,6 +340,14 @@ export function Log({ grading, refresh, onGrade, onSubtitle, onOpenReport }: Log
   return (
     <div className="logv panels">
       {notice}
+      <Totals
+        totals={totals}
+        failed={totalsFailed}
+        onRetry={() => {
+          setTotalsFailed(null)
+          setTotalsTries((n) => n + 1)
+        }}
+      />
       <div className="split">
         <Side
           rows={rows}

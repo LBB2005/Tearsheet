@@ -9,9 +9,12 @@ company or peer that is bought out or delisted is held at its last price as cash
 
 Grades depend only on the stored prediction and stored prices, and carry the grading-rules
 version, so a rule change grades everything again as new rows; old rows are never overwritten.
-Statistics use one official prediction per company per rolling 12 months, are grouped by method
-code version and methodology hash, and are labelled "descriptive, not conclusive" until enough
-12-month grades exist.
+
+The log's totals are worked out batch by batch: the predictions made under one method version in
+one half-year, counting each company's first one only. Batches are never added together. Each
+batch gets one of five results from its 12-month grades, and the results together give one label
+for the whole log. The marks are in grading.yaml (`verdict`). Nothing about a result or the label
+is stored: both are worked out again each time.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ import sqlite3
 import statistics
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
+from pathlib import Path
 from typing import Any
 
 from tearsheet.data.prices import SPY_CIK, PriceStore, last_completed_session
@@ -252,18 +256,68 @@ def grade_due(
 # --- statistics -------------------------------------------------------------------------------
 
 
-def headline(predictions: list[dict], *, min_gap_days: int) -> list[dict]:
-    """One official prediction per company per rolling 12 months: the first, then the next one
-    made at least `min_gap_days` later, and so on."""
-    kept: list[dict] = []
-    last: dict[int, datetime] = {}
-    for p in sorted(predictions, key=lambda r: (r["run_at"], r["prediction_id"])):
-        when = datetime.fromisoformat(p["run_at"])
-        previous = last.get(p["cik"])
-        if previous is None or when - previous >= timedelta(days=min_gap_days):
-            kept.append(p)
-            last[p["cik"]] = when
-    return kept
+# The results of a batch, and the label of a log, in the words the app shows.
+PENDING, NOT_JUDGED, PASSES, FAILS, UNCLEAR = (
+    "Pending",
+    "Not judged",
+    "Passes",
+    "Fails",
+    "Unclear",
+)
+JUDGED = frozenset({PASSES, FAILS, UNCLEAR})
+TOO_EARLY, WORKS, WORKS_AFTER_FAILING, DOES_NOT_WORK, CANNOT_TELL = (
+    "Too early to tell",
+    "Works so far",
+    "Works so far, after a failed batch",
+    "Does not work",
+    "Cannot tell yet",
+)
+# Only the 12-month result is judged.
+JUDGED_MONTHS = 12
+# The method version whose split fixes the batches before it don't have.
+SPLIT_FIXES = 5
+
+
+def made_on(run_at: str) -> date:
+    """The day a prediction was made, in New York."""
+    return datetime.fromisoformat(run_at).astimezone(EASTERN).date()
+
+
+def is_left_out(run_at: str, *, graded: bool, market: date | None, rules: dict[str, Any]) -> bool:
+    """Whether a prediction could not be graded: it has no 12-month grade under the current rules
+    (`graded`), and the market's latest stored close is too far past its 12-month date for one
+    still to come. Never stored, so a prediction graded later is no longer left out."""
+    if graded or market is None:
+        return False
+    wait = timedelta(days=int(rules["verdict"]["left_out_after_days"]))
+    return market > add_months(made_on(run_at), JUDGED_MONTHS) + wait
+
+
+def market_day(store: PriceStore) -> date | None:
+    """The market's latest stored close: the clock grading goes by (is_due)."""
+    latest = store.latest_close(SPY_CIK)
+    return latest[0] if latest else None
+
+
+def _batches(predictions: list[dict]) -> list[dict[str, Any]]:
+    """The log's batches, newest first. Within one, a company's first prediction counts."""
+    found: dict[tuple[int, int, bool], dict[int, dict]] = defaultdict(dict)
+    for p in sorted(
+        predictions, key=lambda r: (datetime.fromisoformat(r["run_at"]), r["prediction_id"])
+    ):
+        day = made_on(p["run_at"])
+        batch = found[(p["method_code_version"], day.year, day.month > 6)]
+        batch.setdefault(p["cik"], p)
+    batches = [
+        {
+            "method_code_version": code,
+            "half_year": f"{'July to December' if second else 'January to June'} {year}",
+            "start": min(made_on(p["run_at"]) for p in companies.values()),
+            "predictions": list(companies.values()),
+        }
+        for (code, year, second), companies in found.items()
+    ]
+    return sorted(batches, key=lambda b: (b["start"], b["method_code_version"]), reverse=True)
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> dict[str, float | None]:
@@ -281,12 +335,31 @@ def bootstrap_mean(
     if not values:
         return {"value": None, "low": None, "high": None}
     rnd = random.Random(seed)
-    means = sorted(statistics.fmean(rnd.choices(values, k=len(values))) for _ in range(runs))
-    cut = (1 - confidence) / 2
+    means = [statistics.fmean(rnd.choices(values, k=len(values))) for _ in range(runs)]
+    return _margin(statistics.fmean(values), means, confidence)
+
+
+def bootstrap_difference(
+    first: list[float], second: list[float], *, seed: int, runs: int, confidence: float
+) -> dict[str, float | None]:
+    """The average of `first` minus the average of `second`, each resampled on its own."""
+    if not first or not second:
+        return {"value": None, "low": None, "high": None}
+    rnd = random.Random(seed)
+    gaps = [
+        statistics.fmean(rnd.choices(first, k=len(first)))
+        - statistics.fmean(rnd.choices(second, k=len(second)))
+        for _ in range(runs)
+    ]
+    return _margin(statistics.fmean(first) - statistics.fmean(second), gaps, confidence)
+
+
+def _margin(value: float, draws: list[float], confidence: float) -> dict[str, float | None]:
+    draws, runs, cut = sorted(draws), len(draws), (1 - confidence) / 2
     return {
-        "value": statistics.fmean(values),
-        "low": means[int(cut * runs)],
-        "high": means[min(runs - 1, int((1 - cut) * runs))],
+        "value": value,
+        "low": draws[int(cut * runs)],
+        "high": draws[min(runs - 1, int((1 - cut) * runs))],
     }
 
 
@@ -314,8 +387,17 @@ def _naive_coverage(store: PriceStore, rows: list[tuple[dict, dict]], months: in
     return sum(inside) / len(inside) if inside else None
 
 
+def _in_fine_band(months: int, coverage: float | None, rules: dict[str, Any]) -> bool | None:
+    """At 12 months, whether the share of prices inside the range is within its mark. The figure
+    is judged, not its margin."""
+    if months != JUDGED_MONTHS or coverage is None:
+        return None
+    marks = rules["verdict"]
+    return float(marks["range_fine_low"]) <= coverage <= float(marks["range_fine_high"])
+
+
 def _horizon_stats(
-    store: PriceStore | None,
+    store: PriceStore,
     rows: list[tuple[dict, dict]],
     months: int,
     rules: dict[str, Any],
@@ -340,6 +422,21 @@ def _horizon_stats(
                 [g["excess"] for _, g in group], seed=seed + len(rating), runs=boot, confidence=conf
             ),
         }
+    gaps = {r: [g["excess"] for p, g in scored if p["rating"] == r] for r in ("Buy", "Sell")}
+    # The gap to the fund, for every grade that has one. Each margin has a seed of its own.
+    fund = {
+        rating: bootstrap_mean(
+            [
+                g["company_return"] - g["spy_return"]
+                for p, g in rows
+                if p["rating"] == rating and g.get("spy_return") is not None
+            ],
+            seed=seed + extra,
+            runs=boot,
+            confidence=conf,
+        )
+        for rating, extra in (("Buy", 13), ("Sell", 17))
+    }
     # Random ratings in the same mix, simulated with a fixed seed.
     rnd = random.Random(seed)
     ratings = [p["rating"] for p, _ in scored]
@@ -357,6 +454,7 @@ def _horizon_stats(
     briers = [g["brier"] for _, g in rows if g.get("brier")]
     base_rate = statistics.fmean(b["outcome"] for b in briers) if briers else None
     ranges = [g["range"] for _, g in rows if g.get("range")]
+    coverage = wilson(sum(r["inside"] for r in ranges), len(ranges))
     return {
         "count": len(rows),
         "hit_rate": wilson(hits, len(scored)),
@@ -364,6 +462,10 @@ def _horizon_stats(
         "mean_excess": bootstrap_mean(
             [g["excess"] for _, g in scored], seed=seed, runs=boot, confidence=conf
         ),
+        "buys_minus_sells": bootstrap_difference(
+            gaps["Buy"], gaps["Sell"], seed=seed + 11, runs=boot, confidence=conf
+        ),
+        "fund_gap": fund,
         "brier": None
         if not briers
         else {
@@ -377,7 +479,8 @@ def _horizon_stats(
         "range": None
         if not ranges
         else {
-            "coverage": wilson(sum(r["inside"] for r in ranges), len(ranges)),
+            "coverage": coverage,
+            "in_fine_band": _in_fine_band(months, coverage["value"], rules),
             "below_bear": sum(r["below"] for r in ranges) / len(ranges),
             "above_bull": sum(r["above"] for r in ranges) / len(ranges),
             "mean_interval_score": statistics.fmean(r["interval_score"] for r in ranges),
@@ -395,55 +498,261 @@ def _horizon_stats(
             else None,
             "naive_range_coverage": _naive_coverage(
                 store, [(p, g) for p, g in rows if g.get("range")], months
-            )
-            if store
-            else None,
+            ),
         },
     }
 
 
+def batch_result(twelve: dict[str, Any], *, waiting: int, rules: dict[str, Any]) -> str:
+    """One batch's result from its 12-month totals (_horizon_stats). `waiting` is how many of its
+    predictions have no 12-month grade and are not left out."""
+    if waiting:
+        return PENDING
+    marks, by_rating = rules["verdict"], twelve["by_rating"]
+    if by_rating["Buy"]["count"] < int(marks["min_buys"]) or by_rating["Sell"]["count"] < int(
+        marks["min_sells"]
+    ):
+        return NOT_JUDGED
+    gap, hits, baselines = twelve["buys_minus_sells"], twelve["hit_rate"], twelve["baselines"]
+    if gap["high"] < 0:
+        return FAILS
+    beats_both = hits["low"] > max(
+        baselines["random_mix_hit_rate"], baselines["always_hold_hit_rate"]
+    )
+    return PASSES if gap["low"] > 0 and beats_both else UNCLEAR
+
+
+def _count(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _batch_line(
+    result: str,
+    *,
+    total: int,
+    waiting: int,
+    buys: int,
+    sells: int,
+    left_out: int,
+    rules: dict[str, Any],
+) -> str:
+    if result == PENDING:
+        return f"Waiting for {waiting} of {total} 12-month grades."
+    line = {
+        NOT_JUDGED: f"It has {_count(buys, 'Buy')} and {_count(sells, 'Sell')} with a 12-month gap"
+        f" to peers. A batch needs at least {rules['verdict']['min_buys']} of each.",
+        PASSES: "Passed both tests.",
+        FAILS: "Sells did better than Buys beyond the margin of error.",
+        UNCLEAR: "Judged. It passed one test or neither, and Sells did not beat Buys beyond the"
+        " margin of error.",
+    }[result]
+    if left_out:
+        line += (
+            f" {left_out} could not be graded and {'was' if left_out == 1 else 'were'} left out."
+        )
+    return line
+
+
+def _written(day: date) -> str:
+    return f"{day.day} {calendar.month_name[day.month]} {day.year}"
+
+
+def _whole_months(first: date, last: date) -> int:
+    months = (last.year - first.year) * 12 + last.month - first.month
+    return months if add_months(first, months) <= last else months - 1
+
+
+def _marks_failure(
+    start: date, result: str, batches: list[tuple[date, str]], rules: dict[str, Any]
+) -> bool:
+    """Whether this batch marks a failure: it fails, or it is the last of enough judged batches,
+    over long enough, with no pass among them and none that started by then still pending."""
+    if result == FAILS:
+        return True
+    by_then = [(s, r) for s, r in batches if s <= start]
+    if result not in JUDGED or any(r in (PENDING, PASSES) for _, r in by_then):
+        return False
+    judged = [s for s, r in by_then if r in JUDGED]
+    marks = rules["verdict"]
+    return (
+        len(judged) >= int(marks["fails_min_batches"])
+        and add_months(min(judged), int(marks["fails_span_months"])) <= start
+    )
+
+
+def log_label(batches: list[tuple[date, str]], rules: dict[str, Any]) -> dict[str, Any]:
+    """The whole log's label, the sentence that says why, and the failure date, from nothing but
+    each batch's start date and result."""
+    marks = rules["verdict"]
+    failure = max((s for s, r in batches if _marks_failure(s, r, batches, rules)), default=None)
+
+    def answer(label: str, why: str) -> dict[str, Any]:
+        return {"label": label, "why": why, "failure_date": failure}
+
+    if not batches:
+        return answer(TOO_EARLY, "No prediction has been logged yet.")
+    if all(r == PENDING for _, r in batches):
+        return answer(TOO_EARLY, "No batch has finished its 12 months yet.")
+    passes = [s for s, r in batches if r == PASSES and (failure is None or s > failure)]
+    works = bool(passes) and (
+        add_months(min(passes), int(marks["works_months_apart"])) <= max(passes)
+    )
+    if failure is not None:
+        batch_failed = (failure, FAILS) in batches
+        judged = [s for s, r in batches if r in JUDGED and s <= failure]
+        if works:
+            return answer(
+                WORKS_AFTER_FAILING,
+                (
+                    f"After the batch that started on {_written(failure)} failed, two later"
+                    if batch_failed
+                    else f"After {len(judged)} judged batches with none that passed, two later"
+                )
+                + " batches that started at least six months apart passed both tests.",
+            )
+        return answer(
+            DOES_NOT_WORK,
+            f"In the batch that started on {_written(failure)}, Sells did better than Buys beyond"
+            " the margin of error."
+            if batch_failed
+            else f"By the batch that started on {_written(failure)}, {len(judged)} batches had been"
+            f" judged, the first of them started {_whole_months(min(judged), failure)} months"
+            " earlier, and none had passed both tests.",
+        )
+    if works:
+        return answer(
+            WORKS, "Two batches that started at least six months apart passed both tests."
+        )
+    if not any(r in JUDGED for _, r in batches):
+        return answer(
+            CANNOT_TELL,
+            "No finished batch on this Mac is big enough to judge. A batch needs at least"
+            f" {marks['min_buys']} Buys and {marks['min_sells']} Sells with a 12-month gap to"
+            " peers.",
+        )
+    return answer(
+        CANNOT_TELL,
+        "No failure so far, and no two batches that started at least six months apart have both"
+        " passed.",
+    )
+
+
 def summary(
-    conn: sqlite3.Connection, rules: dict[str, Any], *, store: PriceStore | None = None
+    conn: sqlite3.Connection, rules: dict[str, Any], *, store: PriceStore
 ) -> dict[str, Any]:
-    """The log's statistics under the current grading rules."""
+    """The log's totals under the current grading rules: its label, the sentence that says why,
+    and each batch with its result and its figures, newest first."""
     version = int(rules["version"])
-    predictions = [dict(r) for r in conn.execute("SELECT * FROM predictions")]
-    chosen = {
-        p["prediction_id"]: p
-        for p in headline(predictions, min_gap_days=int(rules["headline_min_gap_days"]))
-    }
-    graded: dict[tuple, dict[int, list]] = defaultdict(lambda: defaultdict(list))
+    graded: dict[str, dict[int, dict]] = defaultdict(dict)
     for r in conn.execute(
         "SELECT prediction_id, horizon_months, results_json FROM grades WHERE grading_version = ?",
         (version,),
     ):
-        p = chosen.get(r["prediction_id"])
-        if p is None:
-            continue
-        graded[(p["method_code_version"], p["methodology_hash"])][r["horizon_months"]].append(
-            (p, json.loads(r["results_json"]))
+        graded[r["prediction_id"]][r["horizon_months"]] = json.loads(r["results_json"])
+    market = market_day(store)
+    batches = []
+    for b in _batches([dict(r) for r in conn.execute("SELECT * FROM predictions")]):
+        predictions = b["predictions"]
+        horizons = {
+            str(m): _horizon_stats(
+                store,
+                [
+                    (p, graded[p["prediction_id"]][m])
+                    for p in predictions
+                    if m in graded.get(p["prediction_id"], {})
+                ],
+                m,
+                rules,
+                version,
+            )
+            for m in map(int, rules["horizons_months"])
+        }
+        ungraded = [
+            p for p in predictions if JUDGED_MONTHS not in graded.get(p["prediction_id"], {})
+        ]
+        left_out = sum(
+            is_left_out(p["run_at"], graded=False, market=market, rules=rules) for p in ungraded
         )
-    groups = []
-    for (code, method_hash), horizons in sorted(graded.items()):
-        groups.append(
+        waiting = len(ungraded) - left_out
+        twelve = horizons[str(JUDGED_MONTHS)]
+        buys, sells = (twelve["by_rating"][r]["count"] for r in ("Buy", "Sell"))
+        result = batch_result(twelve, waiting=waiting, rules=rules)
+        batches.append(
             {
-                "method_code_version": code,
-                "methodology_hash": method_hash,
-                "grading_version": version,
-                "horizons": {
-                    str(m): _horizon_stats(store, rows, m, rules, version)
-                    for m, rows in sorted(horizons.items())
-                },
+                "method_code_version": b["method_code_version"],
+                "half_year": b["half_year"],
+                "start_date": b["start"].isoformat(),
+                "predictions": len(predictions),
+                "buys": buys,
+                "sells": sells,
+                "left_out": left_out,
+                "result": result,
+                "line": _batch_line(
+                    result,
+                    total=len(predictions),
+                    waiting=waiting,
+                    buys=buys,
+                    sells=sells,
+                    left_out=left_out,
+                    rules=rules,
+                ),
+                "note": f"Made before two split bugs were fixed in method version {SPLIT_FIXES}."
+                if b["method_code_version"] < SPLIT_FIXES
+                else None,
+                "horizons": horizons,
             }
         )
-    twelve = sum(len(h.get(12, [])) for h in graded.values())
+    verdict = log_label(
+        [(date.fromisoformat(b["start_date"]), b["result"]) for b in batches], rules
+    )
     return {
-        "label": "conclusive"
-        if twelve >= int(rules["conclusive_after"])
-        else "descriptive, not conclusive",
-        "headline_graded_12m": twelve,
-        "groups": groups,
+        "label": verdict["label"],
+        "why": verdict["why"],
         "note": "This log grades the companies you chose to look up, not the method as a whole.",
+        "batches": batches,
+    }
+
+
+def _span(months: int, h: dict[str, Any], rules: dict[str, Any]) -> dict[str, Any]:
+    def margin(figure: dict[str, float | None]) -> dict[str, float | None] | None:
+        return None if figure["value"] is None else figure
+
+    return {
+        "months": months,
+        "graded": h["count"],
+        "hit_rate": margin(h["hit_rate"]),
+        "random_ratings": h["baselines"]["random_mix_hit_rate"],
+        "always_hold": h["baselines"]["always_hold_hit_rate"],
+        "buys_vs_peers": margin(h["by_rating"]["Buy"]["mean_excess"]),
+        "sells_vs_peers": margin(h["by_rating"]["Sell"]["mean_excess"]),
+        "buys_minus_sells": margin(h["buys_minus_sells"]),
+        "buys_vs_fund": margin(h["fund_gap"]["Buy"]),
+        "sells_vs_fund": margin(h["fund_gap"]["Sell"]),
+        "range_coverage": h["range"] and margin(h["range"]["coverage"]),
+        "range_aim": float(rules["range"]["coverage_target"]),
+        "range_in_band": h["range"] and h["range"]["in_fine_band"],
+    }
+
+
+def log_totals(db_path: Path) -> dict[str, Any]:
+    """What the Log page shows (protocol.LogTotals), from the database at `db_path`, opened
+    read-only and read as it stands at one moment."""
+    rules = load_rules()
+    conn = sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("BEGIN")
+        stats = summary(conn, rules, store=PriceStore(conn))
+    finally:
+        conn.close()
+    return {
+        "label": stats["label"],
+        "why": stats["why"],
+        "batches": [
+            {k: v for k, v in b.items() if k != "horizons"}
+            | {"spans": [_span(int(m), h, rules) for m, h in b["horizons"].items()]}
+            for b in stats["batches"]
+        ],
     }
 
 

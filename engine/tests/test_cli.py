@@ -229,3 +229,56 @@ def test_prices_backfill_needs_a_massive_key(tmp_path, capsys):
 
     assert main(["--data-dir", str(tmp_path / "d"), "prices", "backfill"]) == 1
     assert "No Massive key" in capsys.readouterr().out
+
+
+def test_grade_prints_the_label_and_each_batch(tmp_path, monkeypatch, capsys):
+    from tearsheet import grading
+    from tests.test_grading import log_batch
+
+    data = tmp_path / "data"
+    db = open_database(data / "tearsheet.sqlite")
+    log_batch(db)
+    db.close()
+
+    async def nothing_new(*args, **kwargs):
+        return {"graded": 3}
+
+    monkeypatch.setattr(grading, "grade_job", nothing_new)
+    assert cli.main(["--data-dir", str(data), "grade"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:4] == [
+        "Graded 3 new horizons.",
+        "Cannot tell yet. No failure so far, and no two batches that started at least six months apart have both passed.",
+        "This log grades the companies you chose to look up, not the method as a whole.",
+        "Method version 5, January to June 2025, started 2025-01-06: Passes. Passed both tests.",
+    ]
+    assert lines[4:6] == ["  3 months: None graded yet.", "  6 months: None graded yet."]
+    [twelve] = lines[6:]
+    assert twelve.startswith(
+        "  12 months: 90 graded; hit rate 100% (95% margin 96%-100%); random ratings "
+    )
+    assert "; always Hold 33%; Buys minus Sells +20.0 points (" in twelve
+    assert twelve.endswith("; gap to the fund: Buys +5.0, Sells -5.0; price in the range n/a")
+
+
+def test_grade_prints_the_note_of_a_batch_from_before_the_split_fixes(
+    tmp_path, monkeypatch, capsys
+):
+    from tearsheet import grading
+    from tests.test_grading import log_prediction
+
+    data = tmp_path / "data"
+    db = open_database(data / "tearsheet.sqlite")
+    log_prediction(db, "a", 1, "2026-12-08T15:00:00+00:00", version=4)
+    db.close()
+
+    async def nothing_new(*args, **kwargs):
+        return {"graded": 0}
+
+    monkeypatch.setattr(grading, "grade_job", nothing_new)
+    assert cli.main(["--data-dir", str(data), "grade"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[3:5] == [
+        "Method version 4, July to December 2026, started 2026-12-08: Pending. Waiting for 1 of 1 12-month grades.",
+        "  Made before two split bugs were fixed in method version 5.",
+    ]

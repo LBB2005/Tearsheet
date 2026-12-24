@@ -1,6 +1,6 @@
 // The top of the prediction log (pages/Log.tsx): how the prices have moved since the reports, for
-// every prediction and by rating. Picking a rating filters the list under it. At the foot, how the
-// grades stand.
+// every prediction and by rating. Picking a rating filters the list under it. At the foot, how
+// many grades are in. It is not judged: the totals above it are (log/Totals.tsx).
 
 import type { PredictionSummary } from '../../shared/protocol'
 import { shortDate } from '../nav'
@@ -32,11 +32,12 @@ export function Scoreboard({ rows, all, ratings, onRating, onOpen }: ScoreboardP
       '—'
     )
   return (
-    <section className="lsec mv" style={at(1)} aria-label="Since the report, by rating">
+    <section className="lsec mv" style={at(1)} aria-label="Price moves since each report">
       <div className="lh">
-        <h3>Since the report, by rating</h3>
+        <h3>Price moves since each report</h3>
         <span className="lsub">{close && `report day close to the ${shortDate(close)} close · `}pick a row to filter the list below</span>
       </div>
+      <p className="lsub plain">Every prediction together, not compared with peers. This table is not judged. The pass marks apply to the batches above.</p>
       <table className="ftab score">
         <thead>
           <tr>

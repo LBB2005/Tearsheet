@@ -44,3 +44,10 @@ test('every width has as many columns as cells', () => {
   expect(third).toMatch(/\.c-range \{ display: none; \}/)
   expect(checks(third)).toBe(6)
 })
+
+// Look at the page, 24 Dec 2026: the column is 112px and its lines don't wrap, so the words were cut
+// to "Could not be grade".
+test('“Could not be graded” wraps in its column in place of being cut', () => {
+  expect(css).toMatch(/\.logv \.c-next \.gone \{ white-space: normal; \}/)
+  expect(readFileSync(new URL('./List.tsx', import.meta.url), 'utf8')).toContain('<span className="gone">Could not be graded</span>')
+})

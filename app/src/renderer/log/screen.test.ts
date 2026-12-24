@@ -202,6 +202,14 @@ describe('the CSV', () => {
     expect(line).toContain(',0.2,')
     expect(line.endsWith('Very high,3,yes,yes,,,')).toBe(true)
   })
+
+  it('says when a prediction could not be graded, and the Grades filter still files it as waiting', () => {
+    const rows = logRows([p({ ticker: 'GONE', left_out: true })], DEFAULT_RULE)
+    const [, line] = csvText(rows).trim().split('\n')
+    expect(line.endsWith(',,,could not be graded')).toBe(true)
+    expect(applyFilters(rows, { ...NO_FILTERS, grades: ['waiting'] })).toHaveLength(1)
+    expect(applyFilters(rows, { ...NO_FILTERS, grades: ['graded'] })).toHaveLength(0)
+  })
 })
 
 describe('company names', () => {

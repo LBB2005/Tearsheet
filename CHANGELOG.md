@@ -6,6 +6,16 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The prediction log shows its totals batch by batch as soon as grades exist, with a margin of error
+  beside every figure that has one, under one of five labels that starts at "Too early to tell". Only
+  a batch's 12-month result is judged. A prediction that could not be graded says so.
+- The table of price moves on that page is now headed "Price moves since each report" and says it is
+  not judged. The `grade` command prints the same label and totals.
+- Grading rules version 2: a company's first prediction counts in each batch, in place of one a year
+  across every method version. Grades are worked out as before.
+
 ### Fixed
 
 - Earnings per share over the last 12 months comes out right when a stock split falls between two

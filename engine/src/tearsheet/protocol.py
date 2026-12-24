@@ -303,6 +303,7 @@ METHODS: dict[str, type[Strict]] = {
     "get_report": GetReportParams,
     "list_reports": ListReportsParams,
     "list_predictions": NoParams,
+    "get_log_totals": NoParams,
     "flag_claim": FlagClaimParams,
     "reread_filing": RereadFilingParams,
     "set_key": SetKeyParams,
@@ -876,6 +877,70 @@ class PredictionSummary(Strict):
     # shares, and its day: the log's move since the report is `price` over this, less one.
     report_price: float | None = None
     report_price_date: str | None = None
+    # It could not be graded at 12 months, and its batch is judged without it
+    # (grading.is_left_out). Worked out each time, never stored.
+    left_out: bool = False
+
+
+class Margin(Strict):
+    """A figure with the low and high end of its 95% margin of error. All are fractions."""
+
+    value: float
+    low: float
+    high: float
+
+
+class LogSpan(Strict):
+    """One batch's totals at 3, 6 or 12 months. A figure with nothing behind it is None."""
+
+    months: int
+    graded: int
+    hit_rate: Margin | None
+    # What random ratings and "always Hold" scored on the same grades. They have no margin.
+    random_ratings: float | None
+    always_hold: float | None
+    # The average gap to the peers, and to the S&P 500 fund.
+    buys_vs_peers: Margin | None
+    sells_vs_peers: Margin | None
+    buys_minus_sells: Margin | None
+    buys_vs_fund: Margin | None
+    sells_vs_fund: Margin | None
+    # How often the price ended inside the report's range, and how often it aims to.
+    range_coverage: Margin | None
+    range_aim: float
+    # At 12 months only: whether that share is within its mark.
+    range_in_band: bool | None
+
+
+class LogBatch(Strict):
+    """The predictions made under one method version in one half-year, each company's first."""
+
+    method_code_version: int
+    half_year: str
+    start_date: str
+    predictions: int
+    # How many of its Buys and Sells have a 12-month gap to peers.
+    buys: int
+    sells: int
+    left_out: int
+    result: Literal["Pending", "Not judged", "Passes", "Fails", "Unclear"]
+    line: str
+    note: str | None
+    spans: list[LogSpan]
+
+
+class LogTotals(Strict):
+    """The prediction log's label and each batch's result and totals, newest batch first."""
+
+    label: Literal[
+        "Too early to tell",
+        "Works so far",
+        "Works so far, after a failed batch",
+        "Does not work",
+        "Cannot tell yet",
+    ]
+    why: str
+    batches: list[LogBatch]
 
 
 class PriceLine(Strict):
@@ -1865,6 +1930,10 @@ ALL_MODELS: tuple[type[BaseModel], ...] = (
     EraseResult,
     Grade,
     PredictionSummary,
+    Margin,
+    LogSpan,
+    LogBatch,
+    LogTotals,
     PriceLine,
     PredictionPrices,
     ReviewResult,

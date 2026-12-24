@@ -287,6 +287,7 @@ export function csvText(rows: LogRow[]): string {
   const head = ['Made', 'Ticker', 'Company', 'Sector', 'Rating', 'Peer score', 'Chance of beating peers', 'Price', 'Price date', 'Bear', 'Base', 'Bull', 'Upside to base', 'Risk', 'Checks met', 'Good pick', 'Newest for company', '3-month grade', '6-month grade', '12-month grade']
   const lines = rows.map((r) => {
     const grade = (m: number) => {
+      if (m === 12 && r.p.left_out) return 'could not be graded'
       const g = latest(r.p.grades).find((x) => x.horizon_months === m)
       return g ? (g.hit === null ? 'no peer data' : g.hit ? 'hit' : 'miss') : ''
     }

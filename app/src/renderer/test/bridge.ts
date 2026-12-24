@@ -14,7 +14,7 @@ import type { ViewId } from '../../main/navigation'
 import type { UpdateStatus } from '../../main/updates'
 import type { CallResult, EngineNotification, TearsheetApi, ToolStatus } from '../../preload/api'
 import type { InstallProgress, InstallStatus, RunResult } from '../../shared/install'
-import type { ChartSeries, CompanyRow, KeyNumbers, KeyRow, LineGroups, LineItem, LinePlan, LineState, PredictionPrices, PredictionSummary, ReportBar, ReportNumbers, ReportResult, ReportSummary, SearchHit, SettingsResult } from '../../shared/protocol'
+import type { ChartSeries, CompanyRow, KeyNumbers, KeyRow, LineGroups, LineItem, LinePlan, LineState, LogBatch, LogSpan, LogTotals, PredictionPrices, PredictionSummary, ReportBar, ReportNumbers, ReportResult, ReportSummary, SearchHit, SettingsResult } from '../../shared/protocol'
 import { toolFlags, type ToolCommands, type ToolKind, type ToolState } from '../../shared/tools'
 import { analysts } from './analysts'
 import { digPage, digSnapshot, takeList } from './dig'
@@ -216,6 +216,39 @@ export function search(query: string): SearchHit[] {
 export const PREDICTIONS: PredictionSummary[] = [
   { prediction_id: 'p-aapl', cik: 320193, ticker: 'AAPL', run_at: '2026-08-01T14:00:00Z', rating: 'Buy', bear: 190, base: 250, bull: 290, grades: [], name: 'Apple Inc.', sector: 'Information Technology', share_class: '', score: 72, probability: 0.61, uncertainty: 'medium', report_id: 'rep-aapl', price: 212.4, price_date: '2026-11-06' }
 ]
+
+// The log's label and totals. A span with no grades has no figures.
+export const logSpan = (months: number, over: Partial<LogSpan> = {}): LogSpan => ({
+  months,
+  graded: 0,
+  hit_rate: null,
+  random_ratings: null,
+  always_hold: null,
+  buys_vs_peers: null,
+  sells_vs_peers: null,
+  buys_minus_sells: null,
+  buys_vs_fund: null,
+  sells_vs_fund: null,
+  range_coverage: null,
+  range_aim: 0.8,
+  range_in_band: null,
+  ...over
+})
+export const logBatch = (over: Partial<LogBatch> = {}): LogBatch => ({
+  method_code_version: 5,
+  half_year: 'July to December 2026',
+  start_date: '2026-11-08',
+  predictions: 4,
+  buys: 0,
+  sells: 0,
+  left_out: 0,
+  result: 'Pending',
+  line: 'Waiting for 4 of 4 12-month grades.',
+  note: null,
+  spans: [logSpan(3), logSpan(6), logSpan(12)],
+  ...over
+})
+export const logTotals = (over: Partial<LogTotals> = {}): LogTotals => ({ label: 'Too early to tell', why: 'No batch has finished its 12 months yet.', batches: [logBatch()], ...over })
 
 // The log's compare chart: each company's total return and the S&P 500 on the chart's days.
 export function comparePrices(ciks: number[]): PredictionPrices {
@@ -452,6 +485,7 @@ function makeBridge(): FakeBridge {
       return ok({ ok: true })
     }),
     listPredictions: vi.fn<TearsheetApi['listPredictions']>(async () => ok(PREDICTIONS)),
+    getLogTotals: vi.fn<TearsheetApi['getLogTotals']>(async () => ok(logTotals())),
     predictionPrices: vi.fn<TearsheetApi['predictionPrices']>(async (ciks: number[]) => ok(comparePrices(ciks))),
     saveCsv: vi.fn<TearsheetApi['saveCsv']>(async (name: string) => ({ ok: true as const, name, path: `/Users/liam/Downloads/${name}` })),
     exportAll: vi.fn<TearsheetApi['exportAll']>(async () => ({ state: 'saved' as const, kind: 'xlsx' as const, reportId: '', all: true, name: 'Tearsheet all data 16 Nov 2026.xlsx', path: '/Users/liam/Downloads/Tearsheet all data 16 Nov 2026.xlsx' })),

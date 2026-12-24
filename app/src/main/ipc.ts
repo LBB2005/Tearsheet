@@ -31,6 +31,7 @@ export const CALLS: Record<string, string> = {
   getReport: 'get_report',
   listReports: 'list_reports',
   listPredictions: 'list_predictions',
+  getLogTotals: 'get_log_totals',
   flagClaim: 'flag_claim',
   rereadFiling: 'reread_filing',
   setKey: 'set_key',

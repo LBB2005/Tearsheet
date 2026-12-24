@@ -150,6 +150,8 @@ export interface TearsheetApi {
   // The quick adds, with how many companies each holds.
   lineGroups(): Promise<CallResult<import('../shared/protocol').LineGroups>>
   listPredictions(): Promise<CallResult<import('../shared/protocol').PredictionSummary[]>>
+  // The log's label, and each batch's result and totals, worked out afresh each time.
+  getLogTotals(): Promise<CallResult<import('../shared/protocol').LogTotals>>
   // The prediction log's compare chart: total-return lines on SPY's days from `since` (read only).
   predictionPrices(ciks: number[], since: string): Promise<CallResult<import('../shared/protocol').PredictionPrices>>
   // The watchlist (engine watchlist.py). getWatchlist loads the whole page in one call; the

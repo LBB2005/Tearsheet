@@ -137,7 +137,7 @@ function CheckCells({ r, on, now, onTick, onOpen }: { r: LogRow; on: boolean; no
       <span role="cell" className="c-next">
         <span>
           <Grades r={r} now={now} />
-          {next ? <span title={`The ${next.months}-month grade`}>{next.when === 'due now' ? 'Due now' : next.when}</span> : !r.graded && '—'}
+          {next ? <span title={`The ${next.months}-month grade`}>{next.when === 'due now' ? 'Due now' : next.when}</span> : r.p.left_out ? <span className="gone">Could not be graded</span> : !r.graded && '—'}
         </span>
         <span className="sub">
           Made {shortDate(r.p.run_at.slice(0, 10), now)}

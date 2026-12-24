@@ -1,6 +1,6 @@
 # Grading rules (Technical Plan §10). Versioned on their own; the version is stored on every
 # grade row, and a change grades every prediction again as new rows (old rows stay).
-version: 1
+version: 2
 
 # Horizons in calendar months. The end price is the last close on or before the start date
 # plus that many months; a prediction is due once a close on or after that date is stored.
@@ -21,12 +21,25 @@ range:
   tail_target: 0.10
   alpha: 0.20          # for the interval score
 
-# Headline statistics use one official prediction per company per rolling 12 months.
-headline_min_gap_days: 365
-
-# Results are labelled "descriptive, not conclusive" until this many headline predictions are
-# graded at 12 months.
-conclusive_after: 200
+# The marks a batch and the whole log are judged by (docs/how-we-will-judge-it.md, rules 2 to
+# 4). A batch is the predictions made under one method version in one half-year.
+verdict:
+  # A finished batch is judged only with at least this many Buys and Sells that have a 12-month
+  # gap to peers.
+  min_buys: 30
+  min_sells: 30
+  # Two passing batches must have started at least this many calendar months apart.
+  works_months_apart: 6
+  # This many judged batches, the first and last started at least this many months apart, with
+  # none passing, count as a failure.
+  fails_min_batches: 3
+  fails_span_months: 12
+  # At 12 months, how often the price landed in the range is fine between these two.
+  range_fine_low: 0.70
+  range_fine_high: 0.90
+  # A prediction with no 12-month grade is left out once the market's latest close is more than
+  # this many days past its 12-month date.
+  left_out_after_days: 60
 
 # Baselines and intervals.
 random_baseline_runs: 1000

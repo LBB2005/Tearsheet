@@ -649,25 +649,47 @@ def cmd_grade(args: argparse.Namespace) -> int:
     finally:
         database.close()
     print(f"Graded {result['graded']} new horizons. {result.get('note') or ''}".strip())
-    print(
-        f"Results are {stats['label']} ({stats['headline_graded_12m']} headline predictions graded at 12 months). {stats['note']}"
-    )
-    for group in stats["groups"]:
+    print(f"{stats['label']}. {stats['why']}")
+    print(stats["note"])
+    for b in stats["batches"]:
         print(
-            f"Method code {group['method_code_version']}, methodology {group['methodology_hash'][:8]}, grading rules v{group['grading_version']}:"
+            f"Method version {b['method_code_version']}, {b['half_year']}, started {b['start_date']}: {b['result']}. {b['line']}"
         )
-        for months, h in group["horizons"].items():
-            hit = h["hit_rate"]
-            rate = (
-                "n/a"
-                if hit["value"] is None
-                else f"{hit['value']:.0%} (95% interval {hit['low']:.0%}-{hit['high']:.0%})"
-            )
-            base = h["baselines"]["random_mix_hit_rate"]
-            print(
-                f"  {months} months: {h['count']} graded; hit rate {rate}; random-mix baseline {'n/a' if base is None else f'{base:.0%}'}"
-            )
+        if b["note"]:
+            print(f"  {b['note']}")
+        for months, h in b["horizons"].items():
+            print(f"  {months} months: {_span_line(h)}")
     return 0
+
+
+def _span_line(h: dict) -> str:
+    """One time span's figures in a batch, for the `grade` command."""
+    if not h["count"]:
+        return "None graded yet."
+
+    def share(v: float | None) -> str:
+        return "n/a" if v is None else f"{v:.0%}"
+
+    def points(v: float | None) -> str:
+        return "n/a" if v is None else f"{v * 100:+.1f}"
+
+    hit, gap, base = h["hit_rate"], h["buys_minus_sells"], h["baselines"]
+    margin = "" if hit["value"] is None else f" (95% margin {hit['low']:.0%}-{hit['high']:.0%})"
+    spread = (
+        "" if gap["value"] is None else f" points ({points(gap['low'])} to {points(gap['high'])})"
+    )
+    return "; ".join(
+        [
+            f"{h['count']} graded",
+            f"hit rate {share(hit['value'])}{margin}",
+            f"random ratings {share(base['random_mix_hit_rate'])}",
+            f"always Hold {share(base['always_hold_hit_rate'])}",
+            f"Buys minus Sells {points(gap['value'])}{spread}",
+            f"gap to the fund: Buys {points(h['fund_gap']['Buy']['value'])},"
+            f" Sells {points(h['fund_gap']['Sell']['value'])}",
+            f"price in the range {share(h['range'] and h['range']['coverage']['value'])}",
+        ]
+    )
 
 
 def cmd_news_sites(args: argparse.Namespace) -> int:

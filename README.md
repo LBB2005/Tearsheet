@@ -77,7 +77,7 @@ Every report saves as a PDF company note, a slide deck or an Excel workbook with
 
 ### The prediction log
 
-Every official prediction, with filters, its due grades, and a chart that compares any of them with the S&P 500. Results say "descriptive, not conclusive" until enough have been graded to mean something. Export the whole log as a CSV.
+Every official prediction, with filters, its due grades, and a chart that compares any of them with the S&P 500. Totals show as soon as grades exist, under a label that starts at "Too early to tell". Export the whole log as a CSV.
 
 <img src="docs/images/prediction-log.webp" alt="The prediction log: 251 predictions, none graded yet, a table with each company's rating, its 3-month grade date and its range, and a chart of six companies' returns against the S&P 500.">
 
@@ -170,7 +170,7 @@ Code makes the rating. The AI only writes the text around it.
 - **There is no track record yet.** The first official predictions were logged in November 2026, and their first 3-month grades come due in February 2027.
 - **Expect modest results.** For large US stocks, the best published models explain under 5% of a stock's 12-month return. Tearsheet aims to be accurate, traceable and honest about uncertainty, not to out-predict anyone.
 - **Graded in the open.** A Buy is a hit if it beats its peers; a Sell, if it trails them; a Hold, if it ends close to them. The log also checks how often prices end inside the bear-to-bull range (the target is 80%), and compares the ratings with random ratings and with "always Hold".
-- **Labelled until it counts.** Results say "descriptive, not conclusive" until 200 predictions have been graded at 12 months, and they always show their margins of error.
+- **Labelled from the first grade.** The Log page shows its totals as soon as grades exist, with a margin of error beside every figure that has one, under one of five labels: "Too early to tell", "Cannot tell yet", "Works so far", "Works so far, after a failed batch" or "Does not work". Only 12-month results are judged. The 3- and 6-month figures are shown early and are not a verdict. What this page says about results is about the author's own log. The label in your own app describes the log on your Mac.
 
 ## FAQ
 

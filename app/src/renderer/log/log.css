@@ -119,6 +119,25 @@
 .logv .share.none { background: var(--line); }
 .logv .share i { display: block; height: 100%; background: linear-gradient(90deg, rgb(var(--up-rgb) / .5), var(--up)); }
 
+/* ---------- the totals, batch by batch ----------
+   No figure is larger or bolder than the label in the notice above them. */
+.logv .totals > p { margin: 0; }
+.logv .totals .batch { padding: 18px 0; border-bottom: 1px solid var(--line); }
+.logv .totals .batch:last-of-type { border-bottom: 0; }
+.logv .totals .batch p { margin: 2px 0 0; }
+.logv .totals .bline { line-height: 20px; }
+.logv .totals .bline b { font-weight: calc(600 + var(--wt)); }
+.logv .bscroll { margin-top: 8px; overflow-x: auto; }
+.logv .btab th .sub, .logv .btab td .sub { display: block; font-size: var(--fs-xs); line-height: 15px; font-weight: 400; color: var(--muted); }
+.logv .btab td, .logv .btab tbody th { padding-top: 4px; padding-bottom: 4px; border-bottom: 0; vertical-align: top; font-size: var(--fs-sm); line-height: 18px; }
+.logv .btab tbody th { font-weight: 400; color: var(--text); }
+.logv .btab tbody th.under { padding-left: 26px; color: var(--muted); }
+.logv .btab td { font-variant-numeric: tabular-nums; }
+/* The same columns in every batch, so the figures line up down the page. */
+.logv .btab { table-layout: fixed; min-width: 600px; }
+.logv .btab .sub { white-space: normal; }
+.logv .plain { margin: 0 0 8px; }
+
 /* Flush squares: the further the average has moved, the stronger the tint (--k). */
 .logv .mx th.c, .logv .mx .cell { width: 104px; }
 .logv .mx .cell { padding: 0; text-align: center; background: color-mix(in srgb, var(--card) calc(100% - var(--k, 0%) * .4), var(--tint, var(--card))); }
@@ -188,6 +207,7 @@
 .logv .checks .sub { display: block; font-size: var(--fs-xs); line-height: 15px; color: var(--muted); }
 .logv .checks .c-next { font-size: var(--fs-sm); }
 .logv .c-next > span:first-child { display: flex; flex-wrap: wrap; gap: 0 6px; }
+.logv .c-next .gone { white-space: normal; }
 .logv .checks .lrow:not(.lhead) { min-height: 46px; padding-top: 4px; padding-bottom: 4px; }
 .logv .checks .c-peer, .logv .checks .upv { font-size: var(--fs-sm); line-height: 16px; }
 .logv .c-checks { white-space: nowrap; }

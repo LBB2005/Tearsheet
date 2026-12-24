@@ -38,6 +38,7 @@ test('the safety check can be stopped from the window', () => {
 test('the report’s numbers have a call of their own', () => {
   expect(engineMethod('getReportNumbers')).toBe('get_report_numbers')
   expect(engineMethod('getAnalysts')).toBe('get_analysts')
+  expect(engineMethod('getLogTotals')).toBe('get_log_totals')
   expect(engineMethod('getDigDeeper')).toBe('get_dig_deeper')
   expect(engineMethod('refreshDigDeeper')).toBe('refresh_dig_deeper')
   expect(engineMethod('listTakes')).toBe('list_takes')

@@ -99,6 +99,7 @@ contextBridge.exposeInMainWorld('tearsheet', {
   carryOnLine: () => call('carryOnLine', {}),
   lineGroups: () => call('lineGroups', {}),
   listPredictions: () => call('listPredictions', {}),
+  getLogTotals: () => call('getLogTotals', {}),
   predictionPrices: (ciks: number[], since: string) => call('predictionPrices', { ciks, since }),
   // The watchlist (engine watchlist.py).
   getWatchlist: () => call('getWatchlist', {}),

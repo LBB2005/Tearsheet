@@ -35,9 +35,10 @@ function describe(g: Grade): GradedHorizon {
   return { months: g.horizon_months, label: `${g.horizon_months} months`, verdict, text: verdict === 'none' ? 'no peer data' : verdict, detail }
 }
 
-// The horizons not graded yet, with their due dates (the run's calendar day plus the months, as
-// the engine counts them).
+// The horizons not graded yet, with their due dates (the run's calendar day plus the months). A
+// prediction the engine left out could not be graded, so nothing is due for it.
 function ungraded(p: PredictionSummary): { months: number; due: string }[] {
+  if (p.left_out) return []
   const graded = new Set(p.grades.map((g) => g.horizon_months))
   return HORIZONS.filter(([months]) => !graded.has(months)).map(([months]) => ({ months, due: addMonths(p.run_at.slice(0, 10), months) }))
 }
@@ -89,18 +90,14 @@ export function firstGrade(predictions: PredictionSummary[], now: Date = new Dat
 // The line under the scoreboard: how the grades stand, in the bold part, and what comes next.
 export function gradesLine(predictions: PredictionSummary[], now: Date = new Date()): { bold: string; rest: string } {
   const grades = predictions.flatMap((p) => latest(p.grades))
-  const withPeers = grades.filter((g) => g.hit !== null)
   const first = firstGrade(predictions, now)
-  if (grades.length > 0) {
-    const hits = withPeers.filter((g) => g.hit === true).length
-    return {
-      bold: `${grades.length} ${grades.length === 1 ? 'grade' : 'grades'} so far`,
-      rest: withPeers.length ? `${hits} of ${withPeers.length} ${withPeers.length === 1 ? 'was a hit' : 'were hits'} against the peers.` : grades.length === 1 ? 'it had no peer data.' : 'none had peer data.'
-    }
-  }
+  if (grades.length > 0) return { bold: `${grades.length} ${grades.length === 1 ? 'grade' : 'grades'} so far`, rest: 'The totals above show how each batch did.' }
   const next = !first ? '' : first.when === 'Due now' ? 'the first is due now. ' : `the first is due ${first.when}. `
   return { bold: 'Nothing graded yet', rest: `${next}Each prediction is graded at 3, 6 and 12 months: a hit or a miss against the peers, and whether the price ended inside the range.` }
 }
+
+// A gap in percentage points: "+2.4", "−1.1" (log/Totals.tsx).
+export const pointsText = (v: number) => moveText(v).slice(0, -1)
 
 // The toolbar's line under "Prediction log".
 export function logSubtitle(predictions: PredictionSummary[]): string {

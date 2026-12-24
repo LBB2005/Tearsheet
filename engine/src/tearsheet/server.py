@@ -147,6 +147,7 @@ OFF_LOOP = frozenset(
         "check_key",
         "get_analysts",
         "export_all",
+        "get_log_totals",
         "refresh_dig_deeper",
         "plan_line",
         "add_to_line",
@@ -2692,8 +2693,11 @@ class Server:
         return {"ok": True}
 
     async def m_list_predictions(self, p) -> list[dict[str, Any]]:
+        from tearsheet.data.prices import PriceStore
+        from tearsheet.grading import JUDGED_MONTHS, is_left_out, load_rules, market_day
         from tearsheet.predictions import summary_extras
 
+        rules, market = load_rules(), market_day(PriceStore(self.db.conn))
         out = []
         for r in self.db.conn.execute("SELECT * FROM predictions ORDER BY run_at DESC").fetchall():
             grades = [
@@ -2719,8 +2723,28 @@ class Server:
                 }
                 | {"grades": grades}
                 | summary_extras(self.db.conn, r)
+                | {
+                    "left_out": is_left_out(
+                        r["run_at"],
+                        graded=any(
+                            g["horizon_months"] == JUDGED_MONTHS
+                            and g["grading_version"] == rules["version"]
+                            for g in grades
+                        ),
+                        market=market,
+                        rules=rules,
+                    )
+                }
             )
         return out
+
+    async def m_get_log_totals(self, p) -> dict[str, Any]:
+        """The log's label and each batch's totals (grading.log_totals), worked out afresh from
+        what is stored. The sums run in a thread on a read-only connection of their own, so the
+        engine keeps answering while they are done."""
+        from tearsheet import grading
+
+        return await asyncio.to_thread(grading.log_totals, self.paths.db)
 
     async def m_prediction_prices(self, p) -> dict[str, Any]:
         from tearsheet.predictions import compare_prices

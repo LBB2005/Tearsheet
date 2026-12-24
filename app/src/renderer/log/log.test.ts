@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { CallResult } from '../../preload/api'
 import type { Grade, GradeResult, PredictionSummary } from '../../shared/protocol'
-import { firstGrade, gradeCells, gradedLine, gradesLine, latest, logSubtitle, rateClass } from './log'
+import { firstGrade, gradeCells, gradedLine, gradesLine, latest, logSubtitle, nextGrade, rateClass } from './log'
 
 const NOW = new Date(2026, 10, 6, 10, 0) // Nov 6, 2026, local time
 
@@ -91,6 +91,21 @@ describe('the first grade to come', () => {
   })
 })
 
+describe('a prediction that could not be graded', () => {
+  const gone: PredictionSummary = { ...prediction('GONE', '2025-08-01T21:00:00+00:00'), left_out: true }
+
+  it('has no next grade, whatever its dates say', () => {
+    expect(nextGrade(gone, NOW)).toBeNull()
+    expect(gradeCells(gone, NOW)).toEqual({ graded: [], next: null })
+    expect(nextGrade({ ...gone, left_out: false }, NOW)).toEqual({ months: 3, when: 'due now' })
+  })
+
+  it('is not counted as waiting', () => {
+    expect(firstGrade([gone], NOW)).toBeNull()
+    expect(firstGrade([gone, prediction('NVDA', '2026-11-05T21:00:00+00:00')], NOW)).toMatchObject({ when: 'Feb 5, 2027', count: 1 })
+  })
+})
+
 describe('how the grades stand', () => {
   it('logged but not graded yet: the first grade’s date, and what a grade says', () => {
     expect(gradesLine([prediction('NVDA', '2026-11-05T21:00:00+00:00'), prediction('AAPL', '2026-10-20T21:00:00+00:00')], NOW)).toEqual({
@@ -103,14 +118,14 @@ describe('how the grades stand', () => {
     expect(gradesLine([prediction('AAPL', '2026-08-01T21:00:00+00:00')], NOW).rest).toMatch(/^the first is due now\. /)
   })
 
-  it('once graded: how many were hits against the peers, out of those with peer data', () => {
+  it('once graded: how many, and that the totals above show how each batch did', () => {
     const log = [
       prediction('NVDA', '2026-02-05T21:00:00+00:00', [grade(3), grade(6, { hit: false }), grade(6, { grading_version: 0, hit: true })]),
       prediction('AAPL', '2026-07-01T21:00:00+00:00', [grade(3, { hit: null })])
     ]
-    expect(gradesLine(log, NOW)).toEqual({ bold: '3 grades so far', rest: '1 of 2 were hits against the peers.' })
-    expect(gradesLine([prediction('NVDA', '2026-07-01T21:00:00+00:00', [grade(3)])], NOW)).toEqual({ bold: '1 grade so far', rest: '1 of 1 was a hit against the peers.' })
-    expect(gradesLine([prediction('NVDA', '2026-07-01T21:00:00+00:00', [grade(3, { hit: null })])], NOW)).toEqual({ bold: '1 grade so far', rest: 'it had no peer data.' })
+    expect(gradesLine(log, NOW)).toEqual({ bold: '3 grades so far', rest: 'The totals above show how each batch did.' })
+    expect(gradesLine([prediction('NVDA', '2026-07-01T21:00:00+00:00', [grade(3)])], NOW)).toEqual({ bold: '1 grade so far', rest: 'The totals above show how each batch did.' })
+    expect(gradesLine([prediction('NVDA', '2026-07-01T21:00:00+00:00', [grade(3, { hit: null })])], NOW)).toEqual({ bold: '1 grade so far', rest: 'The totals above show how each batch did.' })
   })
 })
 

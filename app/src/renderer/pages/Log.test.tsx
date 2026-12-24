@@ -9,9 +9,9 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, test } from 'vitest'
 
-import type { PredictionSummary } from '../../shared/protocol'
+import type { LogBatch, LogTotals, Margin, PredictionSummary } from '../../shared/protocol'
 import { renderApp } from '../test/app'
-import { bridge, download, ok } from '../test/bridge'
+import { bridge, download, fail, logBatch, logSpan, logTotals, ok } from '../test/bridge'
 import { dragAreas, describe as named } from '../test/dragMap'
 
 const p = (ticker: string, cik: number, over: Partial<PredictionSummary> = {}): PredictionSummary => ({
@@ -62,7 +62,7 @@ async function openLog() {
 const list = () => within(screen.getByRole('region', { name: 'Predictions' }))
 const rowOf = (ticker: string) => list().getAllByRole('row').find((r) => r.querySelector('.tk')?.textContent === ticker) as HTMLElement
 const tickers = () => list().getAllByRole('row').slice(1).map((r) => r.querySelector('.tk')?.textContent)
-const board = () => within(screen.getByRole('region', { name: 'Since the report, by rating' }))
+const board = () => within(screen.getByRole('region', { name: 'Price moves since each report' }))
 const side = () => within(screen.getByRole('complementary', { name: 'Filters' }))
 // Today's columns (the checks, the bear-to-bull bar, the next grade) are the list's second face.
 const checksFace = (user: Awaited<ReturnType<typeof renderApp>>['user']) => user.click(screen.getByRole('button', { name: 'Checks and grades' }))
@@ -430,5 +430,167 @@ describe('once a prediction is graded', () => {
   test('nothing graded: no empty Grades column', async () => {
     await openLog()
     expect(list().queryByRole('columnheader', { name: 'Grades' })).not.toBeInTheDocument()
+  })
+})
+
+// The label and the totals (get_log_totals), case by case.
+describe('the label and the totals', () => {
+  const OPENING = 'Only a batch’s 12-month result is judged. The 3- and 6-month figures are shown early and are not a verdict.'
+  const FOOT = 'Gaps are in percentage points. A gap to peers is the company’s return minus its peers’ average return. The two tests are Buys minus Sells on the gap to peers, and the hit rate.'
+  const m = (value: number, low: number, high: number): Margin => ({ value, low, high })
+  const figures = { graded: 119, hit_rate: m(0.47, 0.38, 0.56), random_ratings: 0.41, always_hold: 0.49, buys_vs_peers: m(0.024, -0.019, 0.067), sells_vs_peers: m(-0.011, -0.056, 0.034), buys_minus_sells: m(0.035, -0.027, 0.097), buys_vs_fund: m(0.016, -0.03, 0.062), sells_vs_fund: m(-0.007, -0.054, 0.04), range_coverage: m(0.66, 0.57, 0.74) }
+  const judged = (over: Partial<LogBatch> = {}) =>
+    logBatch({
+      method_code_version: 4,
+      start_date: '2025-12-08',
+      half_year: 'July to December 2025',
+      predictions: 120,
+      result: 'Unclear',
+      line: 'Judged. It passed one test or neither, and Sells did not beat Buys beyond the margin of error. 1 could not be graded and was left out.',
+      note: 'Made before two split bugs were fixed in method version 5.',
+      spans: [logSpan(3, figures), logSpan(6, figures), logSpan(12, { ...figures, range_in_band: false })],
+      ...over
+    })
+  const show = async (totals: Partial<LogTotals>) => {
+    bridge.getLogTotals.mockResolvedValue(ok(logTotals(totals)))
+    const app = await openLog()
+    await screen.findByText(OPENING)
+    return app
+  }
+  const block = () => screen.getByRole('region', { name: OPENING })
+  const notice = () => document.querySelector('.lbanner') as HTMLElement
+  const others = 'This log grades the companies you chose to look up, not the method as a whole. Good picks are a filter on the method’s own numbers.'
+  const cells = (table: HTMLElement, row: string, nth = 0) =>
+    within(within(table).getAllByRole('rowheader', { name: row })[nth].closest('tr') as HTMLElement)
+      .getAllByRole('cell')
+      .map((c) => c.textContent)
+
+  test('while the answer is worked out: no label yet, one line with the spinner, and the list is up', async () => {
+    bridge.getLogTotals.mockReturnValue(new Promise(() => undefined))
+    await openLog()
+    expect(screen.getByText('Working out the totals…')).toBeInTheDocument()
+    expect(notice().querySelector('b')).toBeNull()
+    expect(notice()).toHaveTextContent(others)
+    expect(screen.queryByText(OPENING)).not.toBeInTheDocument()
+    expect(tickers()).toHaveLength(4)
+  })
+
+  test('when the answer fails: the engine’s words, no label, the list stays, and Try again asks once more', async () => {
+    bridge.getLogTotals.mockResolvedValue(fail('The database is locked.'))
+    const { user } = await openLog()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('The totals didn’t load. The database is locked.')
+    expect(notice().querySelector('b')).toBeNull()
+    expect(tickers()).toHaveLength(4)
+    bridge.getLogTotals.mockResolvedValue(ok(logTotals()))
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText(OPENING)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(notice().querySelector('b')).toHaveTextContent('Too early to tell.')
+  })
+
+  test('an empty log: the label with its sentence, and no totals block', async () => {
+    bridge.listPredictions.mockResolvedValue(ok([]))
+    bridge.getLogTotals.mockResolvedValue(ok(logTotals({ why: 'No prediction has been logged yet.', batches: [] })))
+    const app = await renderApp()
+    await app.user.click(within(screen.getByRole('complementary', { name: 'Sidebar' })).getByRole('button', { name: /Prediction log/ }))
+    expect(await screen.findByText('No official predictions yet')).toBeInTheDocument()
+    await waitFor(() => expect(notice()).toHaveTextContent(`Too early to tell. No prediction has been logged yet. ${others}`))
+    expect(screen.queryByText(OPENING)).not.toBeInTheDocument()
+    expect(screen.queryByText('Working out the totals…')).not.toBeInTheDocument()
+  })
+
+  test('no grade yet: the label, the batch with its result and line, and none graded in each time span', async () => {
+    await show({})
+    expect(notice()).toHaveTextContent(`Too early to tell. No batch has finished its 12 months yet. ${others}`)
+    expect(notice().querySelector('b')).toHaveTextContent(/^Too early to tell\.$/)
+    expect(within(block()).getByRole('heading', { name: /^Method version 5 · July to December 2026 · started Nov 8/ })).toBeInTheDocument()
+    expect(block()).toHaveTextContent('4 predictions (each company’s first prediction)')
+    expect(block()).toHaveTextContent('Pending. Waiting for 4 of 4 12-month grades.')
+    expect(within(block()).getAllByText('None graded yet.')).toHaveLength(3)
+    expect(within(block()).queryByRole('rowheader', { name: 'Hit rate' })).not.toBeInTheDocument()
+  })
+
+  test('grades: every figure of a batch, with its margin when it has one', async () => {
+    await show({ label: 'Cannot tell yet', why: 'No failure so far.', batches: [judged()] })
+    const table = within(block()).getByRole('table')
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['', '3 monthsnot judged', '6 monthsnot judged', '12 months'])
+    expect(cells(table, 'Graded')).toEqual(['119', '119', '119'])
+    expect(cells(table, 'Hit rate')[2]).toBe('47% (38% to 56%)')
+    expect(cells(table, 'Random ratings')[2]).toBe('41%')
+    expect(cells(table, '“Always Hold”')[2]).toBe('49%')
+    expect(cells(table, 'Buys')[2]).toBe('+2.4 (−1.9 to +6.7)')
+    expect(cells(table, 'Sells')[2]).toBe('−1.1 (−5.6 to +3.4)')
+    expect(cells(table, 'Buys minus Sells')[2]).toBe('+3.5 (−2.7 to +9.7)')
+    expect(cells(table, 'Buys', 1)[2]).toBe('+1.6 (−3.0 to +6.2)')
+    expect(cells(table, 'Sells', 1)[2]).toBe('−0.7 (−5.4 to +4.0)')
+    expect(block()).toHaveTextContent('Unclear. Judged. It passed one test or neither, and Sells did not beat Buys beyond the margin of error. 1 could not be graded and was left out.')
+  })
+
+  test('a time span with no grades says so beside those that have them', async () => {
+    await show({ batches: [judged({ result: 'Pending', line: 'Waiting for 120 of 120 12-month grades.', spans: [logSpan(3, figures), logSpan(6, figures), logSpan(12)] })] })
+    const table = within(block()).getByRole('table')
+    expect(cells(table, 'Graded')).toEqual(['119', '119', 'None graded yet.'])
+    expect(cells(table, 'Hit rate')[2]).toBe('')
+  })
+
+  test('a figure with nothing behind it is a dash', async () => {
+    await show({ batches: [judged({ spans: [logSpan(3, { graded: 2 }), logSpan(6), logSpan(12)] })] })
+    const table = within(block()).getByRole('table')
+    expect(cells(table, 'Hit rate')).toEqual(['—', '', ''])
+    expect(cells(table, 'Price in the range')).toEqual(['—', '', ''])
+  })
+
+  test('the 12-month range figure says when it is out of the band, and not when it is in it', async () => {
+    await show({ batches: [judged(), judged({ method_code_version: 5, spans: [logSpan(3, figures), logSpan(6, figures), logSpan(12, { ...figures, range_in_band: true })] })] })
+    const [out, fine] = within(block()).getAllByRole('table')
+    expect(cells(out, 'Price in the range')).toEqual(['66% (57% to 74%)Aim: 80%', '66% (57% to 74%)Aim: 80%', '66% (57% to 74%)Aim: 80%Outside the 70% to 90% band.'])
+    expect(cells(fine, 'Price in the range')[2]).toBe('66% (57% to 74%)Aim: 80%')
+  })
+
+  test('a batch’s note shows under its line, and a batch without one shows none', async () => {
+    await show({ batches: [logBatch(), judged()] })
+    const notes = within(block()).getAllByText('Made before two split bugs were fixed in method version 5.')
+    expect(notes).toHaveLength(1)
+    expect(notes[0].previousElementSibling).toHaveTextContent(/^Unclear\. Judged\./)
+    // The foot line is there once, under the last batch.
+    expect(within(block()).getAllByText(FOOT)).toHaveLength(1)
+    expect(block().lastElementChild).toHaveTextContent(FOOT)
+  })
+
+  test('the block sits under the notice and above the table of price moves', async () => {
+    await show({})
+    expect(notice().nextElementSibling).toBe(block())
+    expect(block().compareDocumentPosition(screen.getByRole('region', { name: 'Price moves since each report' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  test('grading finished: the totals are asked for again, and the last ones stay up meanwhile', async () => {
+    const { user } = await show({})
+    expect(bridge.getLogTotals).toHaveBeenCalledTimes(1)
+    let answer: (v: ReturnType<typeof ok<LogTotals>>) => void = () => undefined
+    bridge.getLogTotals.mockReturnValue(new Promise((done) => (answer = done)))
+    await user.click(screen.getByRole('button', { name: 'Grade what is due' }))
+    await waitFor(() => expect(bridge.getLogTotals).toHaveBeenCalledTimes(2))
+    expect(screen.getByText(OPENING)).toBeInTheDocument()
+    expect(screen.queryByText('Working out the totals…')).not.toBeInTheDocument()
+    answer(ok(logTotals({ label: 'Does not work', why: 'Sells did better.' })))
+    await waitFor(() => expect(notice()).toHaveTextContent('Does not work. Sells did better.'))
+  })
+
+  test('the table of price moves says it is not judged, and picking a row still filters the list', async () => {
+    const { user } = await openLog()
+    expect(board().getByRole('heading', { name: 'Price moves since each report' })).toBeInTheDocument()
+    expect(board().getByText('Every prediction together, not compared with peers. This table is not judged. The pass marks apply to the batches above.')).toBeInTheDocument()
+    await user.click(board().getByRole('button', { name: 'Sell' }))
+    expect(tickers()).toEqual(['BLK'])
+  })
+
+  test('a prediction that could not be graded says so where its next grade would be', async () => {
+    bridge.listPredictions.mockResolvedValue(ok([{ ...LOG[0], left_out: true }, LOG[2]]))
+    const { user } = await openLog()
+    await checksFace(user)
+    expect(within(rowOf('MU')).getByText('Could not be graded')).toBeInTheDocument()
+    expect(within(rowOf('MU')).queryByTitle('The 3-month grade')).not.toBeInTheDocument()
+    expect(within(rowOf('F')).queryByText('Could not be graded')).not.toBeInTheDocument()
   })
 })

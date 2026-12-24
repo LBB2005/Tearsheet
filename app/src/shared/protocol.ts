@@ -571,6 +571,31 @@ export type Price2 = number | null;
 export type PriceDate3 = string | null;
 export type ReportPrice1 = number | null;
 export type ReportPriceDate = string | null;
+export type LeftOut1 = boolean;
+export type Value9 = number;
+export type Low1 = number;
+export type High1 = number;
+export type Months = number;
+export type Graded = number;
+export type RandomRatings = number | null;
+export type AlwaysHold = number | null;
+export type RangeAim = number;
+export type RangeInBand = boolean | null;
+export type MethodCodeVersion = number;
+export type HalfYear = string;
+export type StartDate = string;
+export type Predictions = number;
+export type Buys = number;
+export type Sells = number;
+export type LeftOut2 = number;
+export type Result = "Pending" | "Not judged" | "Passes" | "Fails" | "Unclear";
+export type Line = string;
+export type Note12 = string | null;
+export type Spans = LogSpan[];
+export type Label11 =
+  "Too early to tell" | "Works so far" | "Works so far, after a failed batch" | "Does not work" | "Cannot tell yet";
+export type Why = string;
+export type Batches = LogBatch[];
 export type Cik24 = number;
 export type Total2 = (number | null)[];
 export type Dates2 = string[];
@@ -578,8 +603,8 @@ export type Spy3 = (number | null)[];
 export type Series1 = PriceLine1[];
 export type ReviewId = string;
 export type Deleted = number;
-export type Graded = number;
-export type Note12 = string | null;
+export type Graded1 = number;
+export type Note13 = string | null;
 export type Name15 = string;
 export type Key9 = string;
 export type Cost = string;
@@ -628,7 +653,7 @@ export type Finished = boolean;
 export type EngineVersion = string;
 export type ProtocolVersion = number;
 export type MethodologyHash = string;
-export type MethodCodeVersion = number;
+export type MethodCodeVersion1 = number;
 export type RunId6 = string;
 export type Step2 = number;
 export type StepName = string;
@@ -685,7 +710,7 @@ export type Key10 = "business" | "risks" | "results" | "news" | "trends" | "watc
 export type Title2 = string;
 export type WrittenAt = string | null;
 export type OutOfDate = boolean;
-export type Why = string;
+export type Why1 = string;
 export type FromReportId = string | null;
 export type Calls = number;
 export type Ticker14 = string;
@@ -771,7 +796,7 @@ export type ReportAgeDays = number | null;
 export type Queued = ("waiting" | "writing") | null;
 export type TakeAt = string | null;
 export type TakeQueued = ("waiting" | "writing") | null;
-export type Note13 = string;
+export type Note14 = string;
 export type Unseen = number;
 export type Reasons1 = WatchReason[];
 export type Watched = number;
@@ -787,7 +812,7 @@ export type Kind4 = "unknown" | "twice" | "in_list";
 export type Cik26 = number;
 export type WatchTicker1 = string;
 export type WatchCompany1 = string;
-export type Note14 = string | null;
+export type Note15 = string | null;
 export type Added = WatchAdded[];
 export type Skipped1 = WatchSkip[];
 export type Removed1 = WatchItemBack[];
@@ -813,7 +838,7 @@ export type Events = WatchEvent[];
 export type Notify = boolean;
 
 /**
- * App-engine protocol, version 13.
+ * App-engine protocol, version 14.
  */
 export interface TearsheetProtocol {
   [k: string]: unknown;
@@ -2137,6 +2162,69 @@ export interface PredictionSummary {
   price_date?: PriceDate3;
   report_price?: ReportPrice1;
   report_price_date?: ReportPriceDate;
+  left_out?: LeftOut1;
+}
+/**
+ * A figure with the low and high end of its 95% margin of error. All are fractions.
+ *
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "Margin".
+ */
+export interface Margin {
+  value: Value9;
+  low: Low1;
+  high: High1;
+}
+/**
+ * One batch's totals at 3, 6 or 12 months. A figure with nothing behind it is None.
+ *
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "LogSpan".
+ */
+export interface LogSpan {
+  months: Months;
+  graded: Graded;
+  hit_rate: Margin | null;
+  random_ratings: RandomRatings;
+  always_hold: AlwaysHold;
+  buys_vs_peers: Margin | null;
+  sells_vs_peers: Margin | null;
+  buys_minus_sells: Margin | null;
+  buys_vs_fund: Margin | null;
+  sells_vs_fund: Margin | null;
+  range_coverage: Margin | null;
+  range_aim: RangeAim;
+  range_in_band: RangeInBand;
+}
+/**
+ * The predictions made under one method version in one half-year, each company's first.
+ *
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "LogBatch".
+ */
+export interface LogBatch {
+  method_code_version: MethodCodeVersion;
+  half_year: HalfYear;
+  start_date: StartDate;
+  predictions: Predictions;
+  buys: Buys;
+  sells: Sells;
+  left_out: LeftOut2;
+  result: Result;
+  line: Line;
+  note: Note12;
+  spans: Spans;
+}
+/**
+ * The prediction log's label and each batch's result and totals, newest batch first.
+ *
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "LogTotals".
+ */
+export interface LogTotals {
+  label: Label11;
+  why: Why;
+  batches: Batches;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2174,8 +2262,8 @@ export interface RereadResult {
  * via the `definition` "GradeResult".
  */
 export interface GradeResult {
-  graded: Graded;
-  note?: Note12;
+  graded: Graded1;
+  note?: Note13;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2321,7 +2409,7 @@ export interface Hello {
   engine_version: EngineVersion;
   protocol_version?: ProtocolVersion;
   methodology_hash: MethodologyHash;
-  method_code_version: MethodCodeVersion;
+  method_code_version: MethodCodeVersion1;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2408,7 +2496,7 @@ export interface SectionStatus {
   title: Title2;
   written_at: WrittenAt;
   out_of_date: OutOfDate;
-  why: Why;
+  why: Why1;
   from_report_id: FromReportId;
   calls: Calls;
 }
@@ -2608,7 +2696,7 @@ export interface WatchRow {
   queued: Queued;
   take_at: TakeAt;
   take_queued: TakeQueued;
-  note: Note13;
+  note: Note14;
   alerts: WatchAlertSettings;
   unseen: Unseen;
   reasons: Reasons1;
@@ -2650,7 +2738,7 @@ export interface WatchAdded {
   cik: Cik26;
   ticker: WatchTicker1;
   name: WatchCompany1;
-  note?: Note14;
+  note?: Note15;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2722,4 +2810,4 @@ export interface WatchChanged {
   notify: Notify;
 }
 
-export const PROTOCOL_VERSION = 13
+export const PROTOCOL_VERSION = 14

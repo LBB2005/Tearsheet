@@ -645,3 +645,90 @@ def test_protocol_version_is_13():
     assert defs["Updated"]["properties"]["sections"]["title"] == "SectionCount"
     assert defs["LineItem"]["properties"]["sections"]["title"] == "LineSections"
     assert defs["LineItem"]["properties"]["kind"]["title"] == "LineKind"
+
+
+def test_protocol_14_answers_the_logs_totals(tmp_path):
+    from tearsheet.protocol import LogTotals
+    from tearsheet.server import OFF_LOOP
+    from tests.test_grading import log_batch, log_prediction
+
+    assert PROTOCOL_VERSION >= 14
+    # Worked out off the request loop, so the engine keeps answering meanwhile.
+    assert "get_log_totals" in OFF_LOOP
+    h = Harness(tmp_path)
+
+    async def go():
+        await h.server.start()
+        empty = await h.call("get_log_totals")
+        log_batch(h.server.db, buys=(30, -0.10), sells=(30, 0.10))
+        log_prediction(h.server.db, "new", 1, "2026-01-08T15:00:00+00:00")
+        return empty["result"], (await h.call("get_log_totals", id_=2))["result"]
+
+    empty, full = run(go())
+    assert empty == {
+        "label": "Too early to tell",
+        "why": "No prediction has been logged yet.",
+        "batches": [],
+    }
+    answer = LogTotals.model_validate(full)
+    assert answer.label == "Does not work"
+    new, old = answer.batches
+    assert (new.result, new.half_year, new.start_date) == (
+        "Pending",
+        "January to June 2026",
+        "2026-01-08",
+    )
+    assert [(s.months, s.graded) for s in new.spans] == [(3, 0), (6, 0), (12, 0)]
+    assert new.spans[2].hit_rate is None and new.spans[2].random_ratings is None
+    assert (old.result, old.predictions, old.buys, old.sells, old.left_out) == (
+        "Fails",
+        90,
+        30,
+        30,
+        0,
+    )
+    twelve = old.spans[2]
+    assert twelve.graded == 90
+    assert twelve.buys_vs_peers.value == pytest.approx(-0.10)
+    assert twelve.sells_vs_peers.value == pytest.approx(0.10)
+    assert twelve.buys_minus_sells.high < 0
+    assert twelve.buys_vs_fund.value == pytest.approx(-0.05)
+    assert twelve.hit_rate.low <= twelve.hit_rate.value <= twelve.hit_rate.high
+    assert twelve.range_aim == 0.8
+    assert twelve.range_coverage is None and twelve.range_in_band is None
+    h.server.close()
+
+
+def test_the_log_says_which_prediction_was_left_out(tmp_path):
+    from datetime import date
+
+    from tests.test_grading import log_prediction, with_no_price_after
+
+    h = Harness(tmp_path)
+
+    async def go():
+        await h.server.start()
+        with_no_price_after(h.server.db, market_until=date(2026, 3, 31))
+        log_prediction(h.server.db, "waiting", 1, "2026-01-08T15:00:00+00:00")
+        return await h.call("list_predictions")
+
+    listed = {r["prediction_id"]: r["left_out"] for r in run(go())["result"]}
+    assert listed == {"gone": True, "waiting": False}
+    h.server.close()
+
+
+def test_a_prediction_is_not_left_out_unless_the_engine_says_so():
+    from tearsheet.protocol import PredictionSummary
+
+    row = PredictionSummary(
+        prediction_id="p",
+        cik=1,
+        ticker="T1",
+        run_at="2026-11-05T02:00:00+00:00",
+        rating="Hold",
+        bear=None,
+        base=None,
+        bull=None,
+        grades=[],
+    )
+    assert row.left_out is False
