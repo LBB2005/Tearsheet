@@ -6,11 +6,13 @@ import asyncio
 import json
 import math
 import random
+import shutil
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 import pytest
 
-from tearsheet import config
+from tearsheet import config, methodology
 from tearsheet.ai.client import AIClient, AIUnavailable, AIUsageLimit, ToolState
 from tearsheet.ai.schemas import (
     DraftSentence,
@@ -1375,7 +1377,7 @@ class WithFilingList(FakeData):
         return (day, 0.042)
 
 
-def logged(database, tmp_path, *, now=NOW, log=True, mode="full", ai=True):
+def logged(database, tmp_path, *, now=NOW, log=True, mode="full", ai=True, rules=None):
     state = ToolState(database.conn, "claude")
     state.record_check(
         version="1.0", model_ids=["fake-small", "fake-large"], form="full", passed=True
@@ -1385,7 +1387,7 @@ def logged(database, tmp_path, *, now=NOW, log=True, mode="full", ai=True):
         database.conn,
         WithFilingList(),
         client,
-        load(),
+        load(rules),
         mode=mode,
         now=now,
         out_dir=tmp_path / "r",
@@ -1462,6 +1464,50 @@ def test_a_run_with_no_ai_still_logs_the_code_made_rating(database, tmp_path):
     run, _ = logged(database, tmp_path, ai=False)
     [p] = prediction_rows(database)
     assert p["ai_tool"] == "none" and json.loads(p["model_ids_json"]) == []
+
+
+def edited_rules(tmp_path, name, old, new):
+    """A copy of the shipped rule files with one value changed."""
+    rules = tmp_path / "rules"
+    shutil.copytree(
+        Path(methodology.__file__).parent,
+        rules,
+        ignore=shutil.ignore_patterns("*.py", "__pycache__"),
+    )
+    path = rules / f"{name}.yaml"
+    assert old in path.read_text()
+    path.write_text(path.read_text().replace(old, new))
+    return rules
+
+
+def test_a_report_made_under_edited_rating_rules_logs_no_prediction_and_says_why(
+    database, tmp_path
+):
+    rules = edited_rules(
+        tmp_path, "valuation", "terminal_growth_cap: 0.025", "terminal_growth_cap: 0.02"
+    )
+    run, result = logged(database, tmp_path, rules=rules)
+    assert prediction_rows(database) == [] and run.prediction_id is None
+    note = (
+        "No prediction is logged: the rating rules on this Mac differ from the ones shipped with "
+        "this version."
+    )
+    assert run.prediction_note == note
+    assert note in result.html_path.read_text()
+    # The slot is still open: a report under the shipped rules logs one.
+    logged(database, tmp_path)
+    assert len(prediction_rows(database)) == 1
+
+
+def test_a_report_made_under_the_shipped_rules_logs_one(database, tmp_path):
+    run, _ = logged(database, tmp_path, rules=Path(methodology.__file__).parent)
+    assert [r["prediction_id"] for r in prediction_rows(database)] == [run.prediction_id]
+
+
+def test_edited_grading_rules_do_not_stop_a_prediction(database, tmp_path):
+    rules = edited_rules(tmp_path, "grading", "min_buys: 30", "min_buys: 20")
+    run, _ = logged(database, tmp_path, rules=rules)
+    assert [r["prediction_id"] for r in prediction_rows(database)] == [run.prediction_id]
 
 
 def test_logged_predictions_can_never_be_changed(database, tmp_path):

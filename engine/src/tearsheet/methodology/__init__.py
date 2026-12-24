@@ -17,10 +17,28 @@ from typing import Any
 
 import yaml
 
+from tearsheet import METHOD_CODE_VERSION
+
 HERE = Path(__file__).parent
 HASHED_FILES = ("weights", "rating_lines", "valuation", "peers")
 REFERENCE_FILES = ("aliases", "allowlist", "fred", "names", "instruction_phrases")
 LOCAL_ALLOWLIST = "allowlist.local.yaml"
+
+# What the rule files must hash to: the four rating rule files by method version, and
+# grading.yaml by its own version. Add an entry with each new version; never edit an old one.
+RATING_FINGERPRINTS = {
+    3: "be106209ff4200691237beacf4b1f0cceec85fe10f1a9074a688a726ad03df30",
+    4: "be106209ff4200691237beacf4b1f0cceec85fe10f1a9074a688a726ad03df30",
+    5: "be106209ff4200691237beacf4b1f0cceec85fe10f1a9074a688a726ad03df30",
+}
+GRADING_FINGERPRINTS = {
+    2: "6085546987739185fce77c6fa2f9e75dc0abc1d9d58152bcb9ead07e32d60ffd",
+}
+RULES_CHANGED = (
+    "The rule files changed but their version did not. For a rating rule file, raise the method "
+    "version. For the grading rules file, raise its own version. Then add a new entry to the "
+    "table of fingerprints. Never edit an old entry."
+)
 
 
 class MethodologyError(ValueError):
@@ -111,6 +129,16 @@ class Methodology:
     def grading_version(self) -> int:
         return int(self.grading.get("version", 0))
 
+    @property
+    def grading_hash(self) -> str:
+        return _hash(self.grading)
+
+    @property
+    def rating_rules_are_shipped(self) -> bool:
+        """Whether these are the rating rules shipped with this method version. Worked out from
+        the contents each time, so it holds for rules loaded any way (load, from_stored)."""
+        return self.methodology_hash == RATING_FINGERPRINTS.get(METHOD_CODE_VERSION)
+
     def allowlist_sites(self) -> list[str]:
         seen: list[str] = []
         for sites in self.allowlist.values():
@@ -145,6 +173,13 @@ def load(directory: Path | None = None, *, local_allowlist: Path | None = None) 
     grading_path = directory / "grading.yaml"
     grading = _read(grading_path) if grading_path.exists() else {}
     return Methodology(**files, grading=grading)
+
+
+def check_fingerprints(m: Methodology) -> None:
+    """Fail when the rule files don't match the entries for their versions."""
+    grading_matches = m.grading_hash == GRADING_FINGERPRINTS.get(m.grading_version)
+    if not (m.rating_rules_are_shipped and grading_matches):
+        raise MethodologyError(RULES_CHANGED)
 
 
 def from_stored(methodology_json: bytes, reference_json: bytes) -> Methodology:

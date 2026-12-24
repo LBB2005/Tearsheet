@@ -171,6 +171,7 @@ Code makes the rating. The AI only writes the text around it.
 - **Expect modest results.** For large US stocks, the best published models explain under 5% of a stock's 12-month return. Tearsheet aims to be accurate, traceable and honest about uncertainty, not to out-predict anyone.
 - **Graded in the open.** A Buy is a hit if it beats its peers; a Sell, if it trails them; a Hold, if it ends close to them. The log also checks how often prices end inside the bear-to-bull range (the target is 80%), and compares the ratings with random ratings and with "always Hold".
 - **Labelled from the first grade.** The Log page shows its totals as soon as grades exist, with a margin of error beside every figure that has one, under one of five labels: "Too early to tell", "Cannot tell yet", "Works so far", "Works so far, after a failed batch" or "Does not work". Only 12-month results are judged. The 3- and 6-month figures are shown early and are not a verdict. What this page says about results is about the author's own log. The label in your own app describes the log on your Mac.
+- **Judged by marks written first.** What will count as a pass and as a failure is in [How Tearsheet's results will be judged](docs/how-we-will-judge-it.md), written before any prediction was graded.
 
 ## FAQ
 

@@ -1984,6 +1984,12 @@ class Run:
                 "(not offline runs on stored data, replays or resumes)."
             )
             return
+        if not self.method.rating_rules_are_shipped:
+            self.prediction_note = (
+                "No prediction is logged: the rating rules on this Mac differ from the ones "
+                "shipped with this version."
+            )
+            return
         if rating.rating is None or self.withheld:
             # Stale or missing prices withhold the rating as shown (sections 1-3), even though
             # the rating code still returns a placeholder; neither uses up the slot.

@@ -6,6 +6,13 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- [How Tearsheet's results will be judged](docs/how-we-will-judge-it.md): what will count as a pass
+  and as a failure, written before any prediction was graded.
+- A lock on the rule files. A changed rule file with no new version fails a test, and a report made
+  under edited rating rules logs no official prediction and says so.
+
 ### Changed
 
 - The prediction log shows its totals batch by batch as soon as grades exist, with a margin of error
