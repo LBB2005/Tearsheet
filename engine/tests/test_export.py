@@ -14,21 +14,22 @@ import pytest
 from openpyxl import load_workbook
 from pptx import Presentation
 
+from tearsheet import METHOD_CODE_VERSION
 from tearsheet.export import data as export_data
 from tearsheet.export import deck, pdf, style, workbook
 from tearsheet.export.data import LABEL
 from tearsheet.protocol import ExportResult
 from tearsheet.wording import PRICES_LINE
-from tests.test_pipeline import company_facts
+from tests.test_pipeline import COMPANY, FakeData, company_facts
 from tests.test_protocol import Harness, run
 from tests.test_server_lookups import _one_report
 
 
-def _report(tmp_path, *, facts: bool = True) -> tuple[Harness, dict]:
+def _report(tmp_path, *, facts: bool = True, data_cls=FakeData) -> tuple[Harness, dict]:
     """One saved report from the engine's fakes (company T0). With `facts`, the run's SEC
     company facts are put in the raw store too, as a live run stores them, for the workbook's
     Financials tab."""
-    h = Harness(tmp_path)
+    h = Harness(tmp_path, data_cls=data_cls)
 
     async def go():
         return await _one_report(h)
@@ -201,6 +202,77 @@ def test_a_wrong_figure_fails_its_check(tmp_path):
         c["result"] == "CHECK" and c["what"].startswith("Revenue") for c in workbook._plan_checks(d)
     )
     h.server.close()
+
+
+def _split_on(day: str):
+    """The fakes, with a 2-for-1 split of company T0's stock on `day`."""
+
+    class Split(FakeData):
+        async def fill_prices(self, store, members, *, end):
+            await super().fill_prices(store, members, end=end)
+            split = {"ticker": "T0", "execution_date": day, "split_from": 1, "split_to": 2}
+            store.store_splits({"results": [split]}, {"T0": (COMPANY, "")})
+
+    return Split
+
+
+def _eps_check(d: export_data.ExportData) -> dict:
+    (row,) = [c for c in workbook._plan_checks(d) if c["what"].startswith("Diluted EPS, last 12")]
+    return row
+
+
+def test_the_eps_check_ties_when_the_split_came_after_the_newest_filing(tmp_path):
+    # The newest filing is of 30 October 2026 and the report's price date is 4 November.
+    h, ready = _report(tmp_path, data_cls=_split_on("2026-11-02"))
+    d = _load(h, ready["report_id"])
+    assert d.method_code_version == METHOD_CODE_VERSION
+    assert d.history.ltm["diluted_eps"].value == pytest.approx(
+        d.history.report_inputs["diluted_eps"]
+    )
+    assert _eps_check(d)["result"] == "OK"
+    h.server.close()
+
+
+def test_a_method_version_4_report_split_between_filings_shows_its_old_eps_error(tmp_path):
+    # Split after the annual filing (February) and before the newest quarterly one (October).
+    # Under method version 4 the report's figure was the plain sum of old and new share units.
+    h, ready = _report(tmp_path, data_cls=_split_on("2026-06-15"))
+    conn = h.server.db.conn
+    rows = company_facts(0)["facts"]["us-gaap"]["EarningsPerShareDiluted"]["units"]["USD/shares"]
+    year, before, now = (r["val"] for r in rows)
+    mixed = year + now - before
+    with conn:
+        for name, text in conn.execute(
+            "SELECT name, inputs_json FROM metrics WHERE run_id = ? AND cik = ?",
+            (_run_of(conn, ready), COMPANY),
+        ).fetchall():
+            inputs = json.loads(text or "{}")
+            if "diluted_eps" in inputs:
+                conn.execute(
+                    "UPDATE metrics SET inputs_json = ? WHERE run_id = ? AND cik = ? AND name = ?",
+                    (
+                        json.dumps({**inputs, "diluted_eps": mixed}),
+                        _run_of(conn, ready),
+                        COMPANY,
+                        name,
+                    ),
+                )
+        conn.execute(
+            "UPDATE runs SET method_code_version = 4 WHERE run_id = ?", (_run_of(conn, ready),)
+        )
+    d = _load(h, ready["report_id"])
+    assert d.method_code_version == 4
+    # The report keeps the figure it stored; the download works its own out in today's shares.
+    assert d.history.report_inputs["diluted_eps"] == pytest.approx(mixed)
+    assert d.history.ltm["diluted_eps"].value == pytest.approx((year - before) / 2 + now)
+    assert _eps_check(d)["result"] == "CHECK"
+    h.server.close()
+
+
+def _run_of(conn, ready: dict) -> str:
+    return conn.execute(
+        "SELECT run_id FROM reports WHERE report_id = ?", (ready["report_id"],)
+    ).fetchone()[0]
 
 
 def _section(ws, title: str) -> list[tuple]:

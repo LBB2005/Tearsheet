@@ -22,6 +22,7 @@ from tearsheet.data.prices import (
     previous_session,
     split_factor_after,
 )
+from tearsheet.valuation import saved as valuation_inputs
 
 FRED_LABELS = {
     "UNRATE": "Unemployment rate",
@@ -269,9 +270,13 @@ def _metrics(conn: sqlite3.Connection, run_id: str, cik: int) -> list[dict] | No
 
 
 def run_price_date(conn: sqlite3.Connection, run_id: str) -> date | None:
-    """The close the run's report is priced at: the last NYSE close in when the run started,
-    as the pipeline chose it. The report's price, range and triggers are in this day's shares.
-    It is not the run's calendar date in UTC, which is a day later most evenings."""
+    """The day of the close the run's report is priced at. The report's price, range and triggers
+    are in this day's shares. It is the day the run saved: the last session's close can still be
+    missing when a report is made. A run from before it was saved gives the last NYSE session
+    completed when it started, which is not its calendar date in UTC (a day later most evenings)."""
+    saved = valuation_inputs.price_day(conn, run_id)
+    if saved is not None:
+        return saved
     row = conn.execute("SELECT started_at FROM runs WHERE run_id = ?", (run_id,)).fetchone()
     if not row:
         return None

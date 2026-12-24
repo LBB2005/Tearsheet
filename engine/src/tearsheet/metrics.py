@@ -302,7 +302,8 @@ def inputs_from(
     market_value: float | None,
     momentum: float | None,
 ) -> CompanyInputs:
-    """The metric inputs from one company's normalized facts."""
+    """The metric inputs from one company's normalized facts. `price_date` is the day `price`
+    closed: the per-share figures and share counts are put into that day's shares."""
     years = fin.annual("income_tax"), fin.annual("pretax_income")
     tax = years[0][-1].value if years[0] else None
     pretax = years[1][-1].value if years[1] else None

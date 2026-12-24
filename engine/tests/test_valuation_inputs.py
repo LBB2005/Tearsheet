@@ -169,18 +169,23 @@ def test_the_new_row_is_left_out_of_replay_and_a_full_run_still_matches(
     assert result.compared == len(COMPARED_STEPS)
 
 
-def test_runs_from_before_the_row_was_saved_still_replay_and_say_so():
+def test_runs_from_before_the_row_was_saved_still_replay_and_say_so(tmp_path):
+    # A copy of the stored test runs with the row taken out, as in a run made before it was saved.
+    import shutil
     import sqlite3
 
-    conn = sqlite3.connect(
-        f"{(FIXTURES / 'tearsheet.sqlite').resolve().as_uri()}?mode=ro", uri=True
-    )
+    runs = tmp_path / "runs"
+    shutil.copytree(FIXTURES, runs)
+    conn = sqlite3.connect(runs / "tearsheet.sqlite")
     try:
+        with conn:
+            removed = conn.execute("DELETE FROM step_outputs WHERE step = 'valuation_inputs'")
+        assert removed.rowcount == 2
         for run_id in ("run-fixture-slice", "run-fixture-full"):
             assert saved.load(conn, run_id) is None
     finally:
         conn.close()
-    result = replay(FIXTURES / "tearsheet.sqlite", "run-fixture-full", raw_dir=FIXTURES / "raw")
+    result = replay(runs / "tearsheet.sqlite", "run-fixture-full", raw_dir=runs / "raw")
     assert result.identical, result.differences
 
 

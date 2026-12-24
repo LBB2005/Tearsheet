@@ -6,6 +6,20 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Earnings per share over the last 12 months comes out right when a stock split falls between two
+  of the filings it is added up from.
+- Dividend yield comes out right after a stock split: dividends paid before it are counted in the
+  shares of the day the price is from.
+- A report made on the evening a stock split takes effect, before that day's price has arrived, no
+  longer sets a price in old shares beside earnings per share and a share count in new ones. The
+  price, earnings per share, share count, market value and price range are all in the shares of the
+  day the price is from. That holds for the companies it is compared with too, and the chart, the
+  watchlist, the downloads and later grading all read the report by that day.
+- Reports from now on carry method version 5, because of these three fixes. No stored report, rating
+  or grade is changed.
+
 ## [0.2.2-beta] - 2026-12-22
 
 ### Changed

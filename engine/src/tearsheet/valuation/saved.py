@@ -13,6 +13,7 @@ import json
 import math
 import sqlite3
 from dataclasses import asdict
+from datetime import date
 from typing import Any
 
 from tearsheet.valuation.combine import Combined
@@ -28,6 +29,8 @@ def record(
     cik: int,
     financial_class: str,
     risk_free: float | None,
+    price_day: date | None,
+    price_days: dict[int, date],
     inputs: ValuationInputs | None,
     stats: GroupStats | None,
     valuation: Combined | None,
@@ -41,6 +44,11 @@ def record(
         "cik": cik,
         "financial_class": financial_class,
         "risk_free": risk_free,
+        # The day the price closed: every per-share figure and share count is in its shares.
+        "price_day": price_day.isoformat() if price_day else None,
+        # The same for every company of the group and SPY, for a run that is resumed. Empty when
+        # the report was withheld: it was never rated, so there is no close to keep.
+        "price_days": {str(c): day.isoformat() for c, day in price_days.items()},
         "company": asdict(inputs) if inputs else None,
         "peer_stats": asdict(stats) if stats else None,
         "methods": [
@@ -100,3 +108,19 @@ def load(conn: sqlite3.Connection, run_id: str) -> dict[str, Any] | None:
         "SELECT json FROM step_outputs WHERE run_id = ? AND step = ?", (run_id, STEP)
     ).fetchone()
     return json.loads(row[0]) if row else None
+
+
+def price_day(conn: sqlite3.Connection, run_id: str) -> date | None:
+    """The day of the close the run was priced at, or None for a run from before it was saved."""
+    row = conn.execute(
+        "SELECT json_extract(json, '$.price_day') FROM step_outputs WHERE run_id = ? AND step = ?",
+        (run_id, STEP),
+    ).fetchone()
+    return date.fromisoformat(row[0]) if row and row[0] else None
+
+
+def price_days(conn: sqlite3.Connection, run_id: str) -> dict[int, date]:
+    """The day of the close each company of the group and SPY was read up to in a rated run.
+    Empty for a withheld run, or one from before they were saved."""
+    found = (load(conn, run_id) or {}).get("price_days") or {}
+    return {int(cik): date.fromisoformat(day) for cik, day in found.items()}

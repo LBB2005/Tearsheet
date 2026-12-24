@@ -29,6 +29,7 @@ from typing import Any
 
 from tearsheet.data.prices import SPY_CIK, PriceStore, last_completed_session
 from tearsheet.http import EASTERN
+from tearsheet.report_numbers import run_price_date
 
 CLOSE = time(16, 0)
 Z_10_90 = 1.2816
@@ -174,8 +175,16 @@ def grade_one(
         "brier": None,
     }
     if p["bear"] is not None and p["base"] is not None and p["bull"] is not None:
+        # The prediction's range is in the shares of the close it was priced at, a session or
+        # more before the start: put on the start date's basis, for a split between the two.
+        priced = run_price_date(store.conn, p["run_id"]) or last_completed_session(run_at)
+        factor = store.split_factor(p["cik"], after=priced, up_to=start_date)
         bear, base, bull = horizon_range(
-            start_price=start_price, bear=p["bear"], base=p["base"], bull=p["bull"], months=months
+            start_price=start_price,
+            bear=p["bear"] / factor,
+            base=p["base"] / factor,
+            bull=p["bull"] / factor,
+            months=months,
         )
         # The end price on the start date's share basis.
         outcome = end[1] * store.split_factor(p["cik"], after=start_date, up_to=end[0])

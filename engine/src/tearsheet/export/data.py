@@ -292,10 +292,12 @@ def _figure(v: Any) -> Figure | None:
 
 
 def _history(
-    conn: sqlite3.Connection, raw_dir: Path | None, run_id: str, cik: int
+    conn: sqlite3.Connection, raw_dir: Path | None, run_id: str, cik: int, price_day: date | None
 ) -> History | None:
     """The run's own stored SEC company facts, read the engine's way. None when the file isn't
-    in the raw store (a report from a copy of the data without its raw folder, say)."""
+    in the raw store (a report from a copy of the data without its raw folder, say). The last 12
+    months' earnings per share are in the shares of `price_day`, the report's price date, as the
+    report's own figure is."""
     from tearsheet.data.prices import PriceStore
     from tearsheet.normalize import Financials
 
@@ -343,7 +345,10 @@ def _history(
     ltm: dict[str, Figure | None] = {}
     for item in FLOW_ITEMS:
         try:
-            ltm[item] = _figure(fin.ttm(item))
+            if item == "diluted_eps" and price_day is not None:
+                ltm[item] = _figure(fin.per_share_ttm(item, price_date=price_day))
+            else:
+                ltm[item] = _figure(fin.ttm(item))
         except KeyError:
             ltm[item] = None
     for item in POINT_ITEMS:
@@ -443,7 +448,7 @@ def load(conn: sqlite3.Connection, report_id: str, *, raw_dir: Path | None = Non
         methodology_hash=str(row[7] or ""),
         ai_tool=row[8],
         split_factor=_split_factor(conn, cik, price_day),
-        history=_history(conn, raw_dir, run_id, cik),
+        history=_history(conn, raw_dir, run_id, cik, price_day),
         methodology=[str(x) for x in report.get("methodology") or []],
         checks=[str(x) for x in report.get("checks") or []],
         skeptic=report.get("skeptic") or None,

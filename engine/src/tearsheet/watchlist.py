@@ -668,14 +668,23 @@ def _levels_from_row(row: sqlite3.Row) -> Levels | None:
     )
 
 
-def _levels_from_prediction(p: sqlite3.Row, then: tuple[date, float] | None) -> Levels:
+def _priced(conn: sqlite3.Connection, run_id: str, started_at: str) -> date:
+    """The day of the close a run was priced at (report_numbers.run_price_date)."""
+    from tearsheet.report_numbers import run_price_date
+
+    return run_price_date(conn, run_id) or last_completed_session(_when(started_at))
+
+
+def _levels_from_prediction(
+    p: sqlite3.Row, then: tuple[date, float] | None, priced: date
+) -> Levels:
     """An official prediction with no report on show (a run that logged it, then stopped
     before its report, or a hidden report): its rating and range, and no triggers."""
     return Levels(
         ref=p["prediction_id"],
         report_id=None,
         report_date=p["run_at"][:10],
-        price_date=last_completed_session(_when(p["run_at"])),
+        price_date=priced,
         official=True,
         rating=p["rating"],
         capped=False,
@@ -726,13 +735,13 @@ def _choose(
     made_at = None
     if row is not None and row["report_id"] is not None:
         made_at = row["report_created_at"]
-        # As the sidebar measures its move (companies.since_report): the last close in
-        # when the run started.
-        then = _close_up_to(conn, cik, last_completed_session(_when(row["started_at"])))
+        # As the sidebar measures its move (companies.since_report).
+        then = _close_up_to(conn, cik, _priced(conn, row["run_id"], row["started_at"]))
     elif prediction is not None:
         made_at = prediction["run_at"]
-        then = _close_up_to(conn, cik, last_completed_session(_when(prediction["run_at"])))
-        levels = _levels_from_prediction(prediction, then)
+        priced = _priced(conn, prediction["run_id"], prediction["run_at"])
+        then = _close_up_to(conn, cik, priced)
+        levels = _levels_from_prediction(prediction, then, priced)
     return levels, (then if then is not None and then[1] > 0 else None), made_at
 
 

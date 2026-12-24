@@ -17,10 +17,11 @@ import logging
 import sqlite3
 import uuid
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from tearsheet.db import backup
+from tearsheet.http import EASTERN
 
 log = logging.getLogger(__name__)
 
@@ -167,11 +168,18 @@ def as_dict(p: Prediction) -> dict:
 # --- the prediction log page (docs/superpowers/specs/2026-11-08-prediction-log-page-design.md) ---
 
 
+def _made_on(run_at: str) -> date:
+    """The New York day a run was made: most evenings there are already the next day in UTC."""
+    at = datetime.fromisoformat(run_at)
+    return (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(EASTERN).date()
+
+
 def summary_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     """What the log page shows beside a prediction: the company, the run's numbers, its report,
     and the report's price and today's, both in the prediction's shares. Reads only."""
     from tearsheet.companies import report_close
     from tearsheet.data.prices import PriceStore, split_factor_after
+    from tearsheet.valuation import saved as valuation_inputs
 
     company = conn.execute(
         "SELECT name, sector FROM companies WHERE cik = ?", (row["cik"],)
@@ -183,7 +191,10 @@ def summary_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     store = PriceStore(conn)
     share_class = row["share_class"] or ""
     latest = store.latest_close(row["cik"], share_class)
-    made = datetime.fromisoformat(row["run_at"]).date()
+    # The prediction's figures are in the shares of the day its price closed. A run from before
+    # that day was saved gives the day it was made, in New York.
+    priced = valuation_inputs.price_day(conn, row["run_id"])
+    made = priced or _made_on(row["run_at"])
     splits = store.splits(row["cik"], share_class)
     price = price_date = None
     if latest is not None:
@@ -191,7 +202,9 @@ def summary_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         factor = split_factor_after(splits, made, up_to=latest[0])
         price, price_date = round(latest[1] * factor, 6), latest[0].isoformat()
     # report_close reads a company's main shares, so a prediction on another class has none.
-    then = report_close(store, row["cik"], row["run_at"]) if not share_class else None
+    then = (
+        report_close(store, row["cik"], row["run_at"], priced=priced) if not share_class else None
+    )
     report_price = report_price_date = None
     if then is not None:
         # That close is from before the run: a split between the two is already in its shares.

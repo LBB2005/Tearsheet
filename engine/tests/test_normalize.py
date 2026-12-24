@@ -6,6 +6,7 @@ from datetime import date
 
 import pytest
 
+from tearsheet.data.prices import split_factor_after
 from tearsheet.normalize import Financials
 
 
@@ -249,6 +250,67 @@ def test_earnings_per_share_is_trailing_12_months():
     f = Financials(facts({"EarningsPerShareDiluted": eps}), as_of=date(2026, 6, 1))
     assert f.ttm("diluted_eps").value == pytest.approx(4.3)
     assert f.per_share_ttm("diluted_eps", price_date=date(2026, 6, 1)).value == pytest.approx(4.3)
+
+
+# Last-12-month earnings per share around a split: each filing reports in the share units of its
+# own day, so each piece of the sum is scaled by the splits after its own filing date.
+PRICE_DAY = date(2026, 6, 1)
+
+
+def trailing_eps(rows: list[dict], splits: dict[date, float]) -> float:
+    f = Financials(
+        facts({"EarningsPerShareDiluted": ("USD/shares", rows)}),
+        as_of=PRICE_DAY,
+        split_factor=lambda after, up_to: split_factor_after(splits, after, up_to=up_to),
+    )
+    return f.per_share_ttm("diluted_eps", price_date=PRICE_DAY).value
+
+
+def test_eps_with_a_split_between_the_annual_filing_and_a_later_quarter():
+    rows = [
+        fact("2024-09-29", "2025-09-27", 4.0, "2025-10-31", form="10-K", fp="FY"),
+        # Last year's first half as filed at the time: old share units, like the year.
+        fact("2024-09-29", "2025-03-29", 2.2, "2025-05-02", fp="Q2"),
+        # Filed after the split: new share units.
+        fact("2025-09-28", "2026-03-28", 1.25, "2026-05-01", fp="Q2"),
+    ]
+    split = {date(2026, 2, 10): 2.0}
+    # 4.00 ÷ 2 + 1.25 − 2.20 ÷ 2.
+    assert trailing_eps(rows, split) == pytest.approx(2.15)
+    # The new quarterly filing restates last year's first half in new units: that piece's own
+    # filing date is after the split, so it is not scaled again.
+    restated = [*rows, fact("2024-09-29", "2025-03-29", 1.1, "2026-05-01", fp="Q2")]
+    assert trailing_eps(restated, split) == pytest.approx(2.15)
+
+
+# Four quarters in a row, each from its own filing, and no annual figure.
+def four_quarters(values: tuple[float, float, float, float]) -> list[dict]:
+    periods = (
+        ("2025-03-30", "2025-06-28", "2025-08-01"),
+        ("2025-06-29", "2025-09-27", "2025-10-31"),
+        ("2025-09-28", "2025-12-27", "2026-01-30"),
+        ("2025-12-28", "2026-03-28", "2026-05-01"),
+    )
+    return [fact(a, b, v, filed) for (a, b, filed), v in zip(periods, values, strict=True)]
+
+
+def test_eps_with_a_split_between_two_quarters():
+    # 4-for-1 in December: the two older quarters are in old units.
+    rows = four_quarters((4.0, 4.4, 1.2, 1.3))
+    assert trailing_eps(rows, {date(2025, 12, 1): 4.0}) == pytest.approx(1.0 + 1.1 + 1.2 + 1.3)
+
+
+def test_eps_with_two_splits():
+    # 2-for-1 in September, 3-for-1 in March: the oldest quarter crossed both, the next two one.
+    rows = four_quarters((6.0, 3.3, 3.6, 1.3))
+    splits = {date(2025, 9, 10): 2.0, date(2026, 3, 2): 3.0}
+    assert trailing_eps(rows, splits) == pytest.approx(1.0 + 1.1 + 1.2 + 1.3)
+
+
+def test_eps_with_a_reverse_split():
+    # 1-for-10 in December: old figures are multiplied by ten.
+    rows = four_quarters((0.10, 0.11, 1.2, 1.3))
+    assert trailing_eps(rows, {date(2025, 12, 1): 0.1}) == pytest.approx(1.0 + 1.1 + 1.2 + 1.3)
 
 
 def test_ebit_falls_back_to_pretax_income_plus_interest():

@@ -323,7 +323,13 @@ class Financials:
 
     # --- flow items -------------------------------------------------------------------------
 
-    def _ttm_from(self, tag: str, ending_by: date | None) -> Value | None:
+    def _ttm_from(
+        self, tag: str, ending_by: date | None, adjust: Callable[[_Fact], float] | None = None
+    ) -> Value | None:
+        """The last 12 months from one tag: a full year, a year plus this year to date minus
+        last year's, or four quarters. `adjust` gives the value to add for each piece (a
+        per-share figure in today's share units); without it, the value as filed."""
+        amount = adjust or (lambda f: f.value)
         facts = [
             f for f in self._facts(tag) if f.start and (ending_by is None or f.end <= ending_by)
         ]
@@ -333,7 +339,7 @@ class Financials:
         at_end = [f for f in facts if f.end == end]
         annual = next((f for f in at_end if _is_annual(f.start, f.end)), None)
         if annual:
-            return Value("", annual.value, tag, end, annual.filed, annual.start, annual.accn)
+            return Value("", amount(annual), tag, end, annual.filed, annual.start, annual.accn)
         # This year to date + the last full year − last year's same period.
         for ytd in sorted(at_end, key=lambda f: f.start):
             years = [
@@ -352,7 +358,7 @@ class Financials:
                 and abs((f.end - (end - YEAR)).days) <= 10
             ]
             if prior:
-                value = year.value + ytd.value - prior[-1].value
+                value = amount(year) + amount(ytd) - amount(prior[-1])
                 return Value("", value, tag, end, max(ytd.filed, year.filed), ytd.start, ytd.accn)
         # Four quarters in a row ending at `end`.
         quarters = [f for f in facts if _is_quarter(f.start, f.end)]
@@ -364,19 +370,34 @@ class Financials:
             chain.append(q)
             cursor = q.start - timedelta(days=1)
         return Value(
-            "", sum(q.value for q in chain), tag, end, max(q.filed for q in chain), chain[-1].start
+            "",
+            sum(amount(q) for q in chain),
+            tag,
+            end,
+            max(q.filed for q in chain),
+            chain[-1].start,
         )
 
-    def _ttm_item(self, item: str, ending_by: date | None) -> Value | None:
+    def _ttm_item(
+        self, item: str, ending_by: date | None, adjust: Callable[[_Fact], float] | None = None
+    ) -> Value | None:
         tags = self._candidates(self._flow_tags(item))
-        results = [v for v in (self._ttm_from(t, ending_by) for t in tags) if v]
+        results = [v for v in (self._ttm_from(t, ending_by, adjust) for t in tags) if v]
         if not results:
             return None
         newest = max(v.end for v in results)
         best = self._pick(item, [v for v in results if v.end == newest])
         return Value(item, best.value, best.tag, best.end, best.filed, best.start, best.accn)
 
-    def ttm(self, item: str, *, ending_by: date | None = None) -> Value | None:
+    def ttm(
+        self,
+        item: str,
+        *,
+        ending_by: date | None = None,
+        adjust: Callable[[_Fact], float] | None = None,
+    ) -> Value | None:
+        """The last 12 months of a flow item. `adjust` is for per-share items only
+        (per_share_ttm)."""
         if item == "gross_profit":
             reported = self._ttm_item("gross_profit_reported", ending_by)
             revenue = self._ttm_item("revenue", ending_by)
@@ -420,7 +441,7 @@ class Financials:
             )
             return Value("operating_income", pretax.value + add, tag, pretax.end, pretax.filed)
         if item in FLOW:
-            return self._ttm_item(item, ending_by)
+            return self._ttm_item(item, ending_by, adjust)
         raise KeyError(item)
 
     def ttm_tags(self, tags: tuple[str, ...], *, item: str = "custom") -> Value | None:
@@ -676,7 +697,8 @@ class Financials:
     # --- split adjustment -------------------------------------------------------------------
 
     def shares(self, item: str, *, price_date: date, year_ago: bool = False) -> Value | None:
-        """A share count or per-share value, adjusted for splits after its filing date."""
+        """A share count or per-share value in the shares of `price_date`, the day the price beside
+        it closed: adjusted for the splits between its filing date and that day."""
         value = self.year_ago(item) if year_ago else self.latest(item)
         if value is None:
             return None
@@ -686,11 +708,11 @@ class Financials:
         return value.scaled(factor)
 
     def per_share_ttm(self, item: str, *, price_date: date) -> Value | None:
-        """A trailing-12-month per-share figure, adjusted for splits after its filing date."""
-        value = self.ttm(item)
-        if value is None:
-            return None
-        return value.scaled(1 / self._split_factor(value.filed, price_date))
+        """A trailing-12-month per-share figure in the shares of `price_date`, the day the price
+        beside it closed. Each piece of the sum is adjusted for the splits between its own filing
+        date and that day, then added: a piece filed before a split is in old share units, one
+        filed after it in new ones."""
+        return self.ttm(item, adjust=lambda f: f.value / self._split_factor(f.filed, price_date))
 
     def latest_period_end(self) -> date | None:
         revenue = self.ttm("revenue")

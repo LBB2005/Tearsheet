@@ -25,6 +25,7 @@ from tearsheet.pipeline import _stored_copies, financial_class, twelve_month_ret
 from tearsheet.rawstore import RawStore
 from tearsheet.report_numbers import METRIC_LABELS, run_price_date
 from tearsheet.scoring import SLICE_METRICS, momentum_scaling, score_group
+from tearsheet.valuation.saved import price_days
 
 FINANCIAL_SECTORS = ("Financials", "Real Estate")
 RECOMPUTED_NOTE = "Scores recomputed from the report’s stored numbers."
@@ -99,7 +100,7 @@ def recompute_scores(
     sector: str | None = None,
 ) -> dict[int, float]:
     """Every member's composite percentile in the run's group, worked out again from the run's
-    stored metrics, methodology copy and mode, with SPY read up to the run's price date.
+    stored metrics, methodology copy and mode, with SPY read up to `price_date`, as the run did.
     Writes nothing. Raises NoMethodCopy without the run's methodology copy."""
     copies = _stored_copies(conn, run_id)
     if "methodology" not in copies or "reference" not in copies:
@@ -189,7 +190,7 @@ def peers_part(
     stored = _Stored(conn, run_id, target.cik)
     if not stored.values and not stored.peers:
         return {"state": "off", "note": "The report’s run stored no peer numbers."}
-    price_date = run_price_date(conn, run_id)
+    price_date = price_days(conn, run_id).get(SPY_CIK) or run_price_date(conn, run_id)
     note = RECOMPUTED_NOTE
     try:
         scores = (

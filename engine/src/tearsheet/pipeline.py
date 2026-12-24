@@ -336,8 +336,13 @@ def _payout(fin: Financials) -> float | None:
 
 
 def dividend_yield(store: PriceStore, cik: int, up_to: date, price: float) -> float:
+    """The dividends of the 365 days up to `up_to`, the price's own day, ÷ the price. A dividend
+    paid before a split is in old share units, so each is divided by the splits between its
+    ex-date and that day."""
     paid = sum(
-        amount for day, amount in store.dividends(cik).items() if 0 <= (up_to - day).days <= 365
+        amount / store.split_factor(cik, after=day, up_to=up_to)
+        for day, amount in store.dividends(cik).items()
+        if 0 <= (up_to - day).days <= 365
     )
     return paid / price if price else 0.0
 
@@ -417,6 +422,8 @@ class Run:
         self.notes: list[str] = []
         self.store = PriceStore(conn)
         self.members: dict[int, MemberData] = {}
+        # In a resumed run, each company's and SPY's last close when it was rated (`_closes_to`).
+        self._rated_at: dict[int, date] = {}
         self.ai_stopped: str | None = None
         self.stop_error: AIError | None = None
         self.cancel_requested = False
@@ -1109,6 +1116,9 @@ class Run:
             self._start_link_search(resolved)
             step = "fetch"
             self._step(step)
+            if resume:
+                # The closes it was rated at: newer ones, in other shares, may have come in.
+                self._rated_at = saved_valuation.price_days(self.conn, self.run_id)
             docs = await self.fetch(resolved, group)
             self.docs_used = docs
             group = self.group
@@ -1168,6 +1178,8 @@ class Run:
             rating, rng, level, mix = self.rate(score)
             self.rated = (rating, rng)
             self._tally(rating=rating.rating)
+            # First, so a logged prediction always has its price's day beside it.
+            self._save_valuation_inputs(rng)
             self._log_prediction(resolved, docs, score, rating, rng, level)
             self._save_step(
                 step,
@@ -1177,7 +1189,6 @@ class Run:
                     "gap_percentile": rating.gap_percentile,
                 },
             )
-            self._save_valuation_inputs(rng)
             step = "news"
             self._step(step)
             await self._recheck_carried(rating)
@@ -1382,7 +1393,7 @@ class Run:
                 ),
                 reit=member.financial_class == "reit",
             )
-            member.price = self.store.latest_close(cik, up_to=self.price_date)
+            member.price = self.store.latest_close(cik, up_to=self._closes_to(cik))
             await self._cover_shares(member)
             self.members[cik] = member
         self.group = group
@@ -1607,8 +1618,9 @@ class Run:
     async def _cover_shares(self, member: MemberData) -> None:
         """Per-class cover-page counts, when the company-facts file has no usable count. Each
         class is converted to the member's own ticker's units with the conversion ratios
-        (1 BRK.A = 1,500 BRK.B) and split-adjusted to the price date."""
+        (1 BRK.A = 1,500 BRK.B) and split-adjusted to the day its price closed."""
         fin, cover = member.fin, getattr(self.data, "cover_share_counts", None)
+        price_day = member.price[0] if member.price else self.price_date
         if fin is None or cover is None or fin.latest("shares_outstanding") is not None:
             return
         try:
@@ -1625,7 +1637,7 @@ class Run:
         total = 0.0
         for c in counts:
             factor = (
-                self.store.split_factor(member.cik, after=c.as_of, up_to=self.price_date)
+                self.store.split_factor(member.cik, after=c.as_of, up_to=price_day)
                 if c.as_of
                 else 1.0
             )
@@ -1644,11 +1656,13 @@ class Run:
         for cik, m in self.members.items():
             if m.fin is None or m.price is None:
                 continue
-            price = m.price[1]
+            # Every per-share figure and share count goes into the shares of the close's own day:
+            # on the evening of a split it can be the day before, in old shares.
+            price_day, price = m.price
             # Shares outstanding: the company-facts count, else the cover page's per-class
             # count, else the latest diluted average.
-            outstanding = m.fin.shares("shares_outstanding", price_date=self.price_date)
-            diluted = m.fin.shares("diluted_shares", price_date=self.price_date)
+            outstanding = m.fin.shares("shares_outstanding", price_date=price_day)
+            diluted = m.fin.shares("diluted_shares", price_date=price_day)
             count = (
                 outstanding.value
                 if outstanding
@@ -1659,14 +1673,14 @@ class Run:
                 m.fin,
                 cik=cik,
                 price=price,
-                price_date=self.price_date,
+                price_date=price_day,
                 market_value=market_value,
-                momentum=momentum(self.store, cik, self.price_date),
+                momentum=momentum(self.store, cik, self._closes_to(cik)),
             )
             m.metrics = compute_metrics(inputs, financial_class=m.financial_class)
-            m.volatility = volatility(self.store.log_returns(cik, up_to=self.price_date))
-            m.total_return_12m = twelve_month_return(self.store, cik, self.price_date)
-            m.dividend_yield = dividend_yield(self.store, cik, self.price_date, price)
+            m.volatility = volatility(self.store.log_returns(cik, up_to=self._closes_to(cik)))
+            m.total_return_12m = twelve_month_return(self.store, cik, self._closes_to(cik))
+            m.dividend_yield = dividend_yield(self.store, cik, price_day, price)
             m.inputs = inputs  # type: ignore[attr-defined]
             if cik == self.cik:
                 self.notes += [n for n in m.fin.corrections if n not in self.notes]
@@ -1691,8 +1705,8 @@ class Run:
             )
 
     def score(self) -> ScoreResult:
-        spy_returns = self.store.log_returns(SPY_CIK, up_to=self.price_date)
-        spy_year = twelve_month_return(self.store, SPY_CIK, self.price_date)
+        spy_returns = self.store.log_returns(SPY_CIK, up_to=self._closes_to(SPY_CIK))
+        spy_year = twelve_month_return(self.store, SPY_CIK, self._closes_to(SPY_CIK))
         scaling = momentum_scaling(
             spy_returns, spy_12m_return=spy_year, rules=self.method.weights["momentum_scaling"]
         )
@@ -1715,8 +1729,9 @@ class Run:
             return None
         c = m.inputs  # type: ignore[attr-defined]
         fin = m.fin
-        found = fin.shares("diluted_shares", price_date=self.price_date) or fin.shares(
-            "shares_outstanding", price_date=self.price_date
+        price_day, price = m.price
+        found = fin.shares("diluted_shares", price_date=price_day) or fin.shares(
+            "shares_outstanding", price_date=price_day
         )
         shares = found.value if found else m.cover_shares
         if shares is None or c.market_value is None:
@@ -1734,7 +1749,7 @@ class Run:
         lease_cost = fin.ttm("operating_lease_cost")
         return ValuationInputs(
             cik=m.cik,
-            price=m.price[1],
+            price=price,
             shares=shares,
             market_value=c.market_value,
             revenue=c.revenue,
@@ -1835,6 +1850,18 @@ class Run:
             m.valuation = combine(methods, settings, terminal_share=dcf_share)
         return self.risk_free
 
+    def _closes_to(self, cik: int) -> date:
+        """The last day whose close counts for a company (or SPY): the last completed session's,
+        or, in a run resumed after its rating, the day of the close it was rated at."""
+        return self._rated_at.get(cik, self.price_date)
+
+    def _price_days(self) -> dict[int, date]:
+        if self.withheld:
+            return {}
+        days = {cik: m.price[0] for cik, m in self.members.items() if m.price}
+        spy = self.store.latest_close(SPY_CIK, up_to=self._closes_to(SPY_CIK))
+        return days | ({SPY_CIK: spy[0]} if spy else {})
+
     def _save_valuation_inputs(self, rng: Range | None) -> None:
         """Each method's assumptions and the range inputs for the rated company, for the
         Excel download (`valuation.saved`; replay leaves this row out)."""
@@ -1846,6 +1873,8 @@ class Run:
                 cik=self.cik,
                 financial_class=company.financial_class,
                 risk_free=self.risk_free,
+                price_day=company.price[0] if company.price else None,
+                price_days=self._price_days(),
                 inputs=company.valuation_inputs,
                 stats=self.stats,
                 valuation=company.valuation,
@@ -3140,7 +3169,7 @@ class Run:
                 else "Full method: every metric, all three valuation methods, the red-flag caps, news and the skeptic. "
                 + self.prediction_note
             ),
-            f"Prices as of {format_value('date', self.price_date)}. 10-year Treasury yield: {self._fmt_pct(self.risk_free)}.",
+            f"Prices as of {format_value('date', company.price[0] if company.price else self.price_date)}. 10-year Treasury yield: {self._fmt_pct(self.risk_free)}.",
         ]
         if group.left_out:
             methodology.append(
@@ -3270,7 +3299,7 @@ class Run:
                     report_id=report_id,
                     run_id=self.run_id,
                     cik=self.cik,
-                    price_date=self.price_date,
+                    price_date=company.price[0] if company.price else self.price_date,
                     price=company.price[1] if company.price else None,
                     rating=rating,
                     rng=rng,

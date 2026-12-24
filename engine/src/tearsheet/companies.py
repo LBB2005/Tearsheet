@@ -22,6 +22,7 @@ from tearsheet.data import membership
 from tearsheet.data.prices import PriceStore, last_completed_session
 from tearsheet.peers import build_peer_group
 from tearsheet.report_marks import pinned_ciks
+from tearsheet.valuation import saved as valuation_inputs
 
 
 def normalise_ticker(text: str) -> str:
@@ -88,27 +89,37 @@ def rating_of(row: sqlite3.Row) -> str | None:
     return str(rating) if rating else None
 
 
-def report_close(prices: PriceStore, cik: int, started_at: str) -> tuple[date, float] | None:
-    """The close the report was priced at: the last close when its run started. None when it
-    isn't stored."""
-    try:
-        started = datetime.fromisoformat(started_at)
-    except ValueError:
-        return None
-    if started.tzinfo is None:
-        started = started.replace(tzinfo=UTC)
-    then = prices.latest_close(cik, up_to=last_completed_session(started))
+def report_close(
+    prices: PriceStore, cik: int, started_at: str, *, priced: date | None = None
+) -> tuple[date, float] | None:
+    """The close the report was priced at: `priced`'s, the day its run saved
+    (report_numbers.run_price_date), else the last close when its run started. None when it isn't
+    stored."""
+    if priced is None:
+        try:
+            started = datetime.fromisoformat(started_at)
+        except ValueError:
+            return None
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=UTC)
+        priced = last_completed_session(started)
+    then = prices.latest_close(cik, up_to=priced)
     return then if then is not None and then[1] > 0 else None
 
 
 def since_report(
-    prices: PriceStore, cik: int, started_at: str, latest: tuple[date, float] | None
+    prices: PriceStore,
+    cik: int,
+    started_at: str,
+    latest: tuple[date, float] | None,
+    *,
+    priced: date | None = None,
 ) -> float | None:
-    """How far the price has moved since the close the report was priced at (the last close
-    when its run started), with any split since then taken out. None without both closes."""
+    """How far the price has moved since the close the report was priced at (`report_close`),
+    with any split since then taken out. None without both closes."""
     if latest is None:
         return None
-    then = report_close(prices, cik, started_at)
+    then = report_close(prices, cik, started_at, priced=priced)
     if then is None:
         return None
     factor = prices.split_factor(cik, after=then[0], up_to=latest[0])
@@ -182,8 +193,10 @@ def list_companies(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         ticker = _ticker_of(row, holdings)
         name = display_name(holdings, cik, row["name"]) or ticker
         latest = prices.latest_close(cik)
-        since = since_report(prices, cik, row["started_at"], latest)
-        then = report_close(prices, cik, row["started_at"]) if since is not None else None
+        priced = valuation_inputs.price_day(conn, row["run_id"])
+        started = row["started_at"]
+        since = since_report(prices, cik, started, latest, priced=priced)
+        then = report_close(prices, cik, started, priced=priced) if since is not None else None
         rating = rating_of(row)
         note = (
             move_note.sentence(

@@ -486,6 +486,49 @@ def run_full(database, tmp_path, data=None):
     return run, asyncio.run(run.run("T0"))
 
 
+class SplitToday(FakeData):
+    """Company 0 paid $1.00 in August and splits 10 for 1 on the report's own date, 4 Nov."""
+
+    def __init__(self, *, todays_close: bool):
+        super().__init__()
+        self.todays_close = todays_close
+
+    async def fill_prices(self, store, members, *, end):
+        bars = [
+            {"t": int(datetime(2026, 11, day, 5, tzinfo=UTC).timestamp() * 1000), "c": c, "v": 1000}
+            for day, c in ((3, 50.0), (4, 5.0))  # an old share, then a new one
+        ]
+        store.store_bars(COMPANY, "", {"results": bars}, raw_hash="split")
+        await super().fill_prices(store, members, end=end)  # stored closes are kept
+        if not self.todays_close:
+            store.conn.execute(
+                "DELETE FROM prices_daily WHERE cik = ? AND date = ?", (COMPANY, end.isoformat())
+            )
+        paid = {"ex_dividend_date": "2026-08-10", "cash_amount": 1.0}
+        store.store_dividends(COMPANY, "", {"results": [paid]})
+        split = {
+            "ticker": "T0",
+            "execution_date": end.isoformat(),
+            "split_from": 1,
+            "split_to": 10,
+        }
+        store.store_splits({"results": [split]}, {"T0": (COMPANY, "")})
+
+
+@pytest.mark.parametrize(
+    ("todays_close", "price"),
+    [(False, (date(2026, 11, 3), 50.0)), (True, (date(2026, 11, 4), 5.0))],
+    ids=["the split day's close is not in yet", "the split day's close is in"],
+)
+def test_the_dividend_yield_counts_dividends_in_the_same_shares_as_the_price(
+    database, tmp_path, todays_close, price
+):
+    run, _, _ = run_slice(database, tmp_path, data=SplitToday(todays_close=todays_close))
+    company = run.members[COMPANY]
+    assert run.price_date == date(2026, 11, 4) and company.price == price
+    assert company.dividend_yield == pytest.approx(0.02)
+
+
 def test_the_full_method_uses_every_metric_and_three_valuation_methods(database, tmp_path):
     run, result = run_full(database, tmp_path)
     assert result.status == "done"

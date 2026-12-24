@@ -8,6 +8,7 @@ from math import log
 import pytest
 
 from tearsheet.data.prices import PriceStore, last_completed_session, ms_to_eastern_date
+from tearsheet.pipeline import dividend_yield
 
 CIK = 320193
 
@@ -69,6 +70,50 @@ def test_a_split_is_not_a_price_drop(database):
     assert store.total_return(CIK, "", date(2026, 11, 2), date(2026, 11, 3)) == pytest.approx(0.01)
     assert store.split_factor(CIK, after=date(2026, 10, 1), up_to=date(2026, 11, 4)) == 4.0
     assert store.unexplained_moves(CIK, "") == []
+
+
+PRICE_DAY = date(2026, 11, 4)
+
+
+def dividend_store(database, paid: dict[str, float], splits: dict[str, float]) -> PriceStore:
+    store = store_with(database, {"2026-11-04": 100.0})
+    store.store_dividends(
+        CIK,
+        "",
+        {"results": [{"ex_dividend_date": d, "cash_amount": a} for d, a in paid.items()]},
+    )
+    store.store_splits(
+        {
+            "results": [
+                {"ticker": "AAPL", "execution_date": d, "split_from": 1, "split_to": r}
+                for d, r in splits.items()
+            ]
+        },
+        {"AAPL": (CIK, "")},
+    )
+    return store
+
+
+def test_dividend_yield_puts_dividends_from_before_a_split_in_todays_shares(database):
+    # A 4-for-1 split in June: $2.00 paid on an old share is $0.50 on a new one.
+    store = dividend_store(
+        database,
+        {"2026-02-10": 2.0, "2026-05-11": 2.0, "2026-08-10": 0.5, "2026-10-12": 0.5},
+        {"2026-06-15": 4},
+    )
+    assert dividend_yield(store, CIK, PRICE_DAY, 100.0) == pytest.approx(0.02)
+
+
+def test_a_dividend_on_the_split_date_is_already_in_new_shares(database):
+    store = dividend_store(database, {"2026-06-15": 0.5, "2026-08-10": 0.5}, {"2026-06-15": 4})
+    assert dividend_yield(store, CIK, PRICE_DAY, 100.0) == pytest.approx(0.01)
+
+
+def test_dividend_yield_with_no_split_adds_the_last_365_days(database):
+    store = dividend_store(
+        database, {"2025-11-03": 9.0, "2025-11-05": 0.5, "2026-05-11": 0.75, "2026-11-05": 9.0}, {}
+    )
+    assert dividend_yield(store, CIK, PRICE_DAY, 100.0) == pytest.approx(0.0125)
 
 
 def test_a_big_move_without_a_split_is_flagged(database):

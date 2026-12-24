@@ -222,8 +222,13 @@ class PriceStore:
 
     def split_factor(self, cik: int, *, after: date, up_to: date, share_class: str = "") -> float:
         """New shares per old share for splits after `after`, up to and including `up_to`.
-        Share counts and per-share filing values are adjusted with it (Technical Plan §5)."""
-        return split_factor_after(self.splits(cik, share_class), after, up_to=up_to)
+        Share counts and per-share filing values are adjusted with it (Technical Plan §5). A
+        filing can be newer than the close it is set beside (made on a split's day, against the
+        close before it): with `up_to` the earlier day, the factor runs the other way."""
+        splits = self.splits(cik, share_class)
+        if up_to < after:
+            return 1 / split_factor_after(splits, up_to, up_to=after)
+        return split_factor_after(splits, after, up_to=up_to)
 
     def daily_gross_returns(
         self, cik: int, share_class: str = "", *, up_to: date | None = None
