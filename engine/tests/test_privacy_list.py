@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from tearsheet import config, server
+from tests.test_docs_links import ROOT
 
 
 def names(rows) -> list[str]:
@@ -28,6 +29,15 @@ def test_the_list_names_both_ai_tools_and_only_services_still_used(database):
     # The update banner's check (app/src/main/updates.ts), which can be turned off.
     update = next(r for r in rows if r["name"] == "GitHub (update check)")
     assert "a day" in update["sent"] and "Check for updates" in update["sent"]
+    # A copy that installs its own updates does more than ask once. The page adds the full stop.
+    assert update["sent"] == (
+        "At most once a day, asks GitHub for the newest version number. A copy that installs its "
+        "own updates also downloads the new version from GitHub and sends a random ID that it "
+        "made and keeps on this Mac. Nothing about you or your reports is sent. Turn it off with "
+        "Check for updates in Settings, About and help"
+    )
+    for page in ("README.md", "docs/what-leaves-your-mac.md"):
+        assert f"{update['sent']}." in (ROOT / page).read_text().replace("**", ""), page
     news = next(r for r in rows if r["name"] == "News sites")
     assert "doesn't download" in news["sent"]
 

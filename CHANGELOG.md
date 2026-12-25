@@ -10,6 +10,8 @@ All notable changes to Tearsheet are listed here. The format follows
 
 - [How Tearsheet's results will be judged](docs/how-we-will-judge-it.md): what will count as a pass
   and as a failure, written before any prediction was graded.
+- [What leaves your Mac](docs/what-leaves-your-mac.md): every site Tearsheet contacts or opens in your
+  browser, and what the list cannot promise. A test fails when the code names a site that is not listed.
 - A lock on the rule files. A changed rule file with no new version fails a test, and a report made
   under edited rating rules logs no official prediction and says so.
 
@@ -27,6 +29,8 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ### Fixed
 
+- What Tearsheet says about its update check is now true of every copy: one that installs its own
+  updates also downloads the new version and sends GitHub a random ID.
 - Earnings per share over the last 12 months comes out right when a stock split falls between two
   of the filings it is added up from.
 - Dividend yield comes out right after a stock split: dividends paid before it are counted in the

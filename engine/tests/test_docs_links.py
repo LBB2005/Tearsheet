@@ -11,7 +11,8 @@ import pytest
 
 ROOT = Path(__file__).parents[2]
 PASS_MARKS = "docs/how-we-will-judge-it.md"
-PAGES = ["README.md", PASS_MARKS]
+ADDRESSES_PAGE = "docs/what-leaves-your-mac.md"
+PAGES = ["README.md", PASS_MARKS, ADDRESSES_PAGE]
 
 LINK = re.compile(r"""\]\(([^)\s]+)[^)]*\)|(?:src|srcset|href)="([^"]+)\"""")
 WEB = re.compile(r"[a-z][a-z0-9+.-]*:|#|//", re.IGNORECASE)
@@ -41,3 +42,7 @@ def test_the_links_are_found():
 
 def test_the_readme_says_how_results_will_be_judged():
     assert f"]({PASS_MARKS})" in section("README.md", "## How accurate is it?")
+
+
+def test_the_readme_links_to_the_full_list_of_sites():
+    assert f"]({ADDRESSES_PAGE})" in section("README.md", "## What leaves your Mac")

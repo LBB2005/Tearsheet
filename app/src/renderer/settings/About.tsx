@@ -31,7 +31,7 @@ export const UNINSTALL: string[] = [
   'Files you downloaded from reports stay in your Downloads folder until you delete them.'
 ]
 
-export const UPDATES_ON = 'At launch and at most once a day, Tearsheet asks GitHub for its newest version and shows one line when a newer one is out. The request carries no personal data.'
+export const UPDATES_ON = 'At launch and at most once a day, Tearsheet asks GitHub for its newest version and shows one line when a newer one is out. A copy that installs its own updates also downloads the new version and sends a random ID it made. Nothing about you or your reports is sent.'
 export const UPDATES_OFF = 'Off: Tearsheet never asks. New versions are on the Releases page on GitHub.'
 
 // "Check for updates" (main/updates.ts), on unless turned off. Off also hides the banner.

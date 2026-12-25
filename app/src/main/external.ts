@@ -5,7 +5,7 @@
 import { NEWS_SITES } from './newsSites'
 
 // www.sec.gov: a company's filings on EDGAR, from a stock's right-click menu (renderer/stock).
-const HOSTS = new Set(['massive.com', 'www.massive.com', 'fred.stlouisfed.org', 'fredaccount.stlouisfed.org', 'claude.ai', 'www.sec.gov'])
+export const HOSTS: ReadonlySet<string> = new Set(['massive.com', 'www.massive.com', 'fred.stlouisfed.org', 'fredaccount.stlouisfed.org', 'claude.ai', 'www.sec.gov'])
 
 // The hosts a sign-in link may open on, used only by the installer's openSignInPage. Checked
 // against the tools on 2026-11-08: Claude Code 2.1.317 signs in to a plan at

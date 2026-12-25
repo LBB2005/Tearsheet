@@ -211,7 +211,7 @@ export function dataSentence({ writer, checker, installed, news }: DataInput): s
     parts.push(`${C.name} checks each draft on your ${C.plan}, so ${C.maker} sees the drafts too.`)
   }
   if (writer === 'codex' || checker === 'codex') parts.push('Codex also sends your own ~/.codex/AGENTS.md file to OpenAI with each call.')
-  parts.push('SEC gets your email with each filing download. Massive and FRED get your keys and the price and economy requests. GitHub gives Tearsheet one small file at each launch and, at most once a day, the newest version number, with nothing about you.')
+  parts.push('SEC gets your email with each filing download. Massive and FRED get your keys and the price and economy requests. GitHub gives Tearsheet one small file at each launch and, at most once a day, the newest version number. A copy that installs its own updates also downloads the new version and sends a random ID it made. Nothing about you is sent.')
   if (news) parts.push('The news sites on the allowlist get a request for each article a report reads.')
   const sites = (['claude', 'codex'] as const).filter((k) => installed.includes(k)).map((k) => TOOL_TEXT[k].site)
   if (sites.length) parts.push(`The install ${sites.length > 1 ? 'scripts' : 'script'} came from ${sites.join(' and ')}.`)

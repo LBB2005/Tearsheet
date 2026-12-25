@@ -108,8 +108,10 @@ SERVICES = [
         "name": "GitHub (update check)",
         "key": "None",
         "cost": "Free",
-        "sent": "At most one plain request a day for the newest version number, with no "
-        "personal data. Turn it off with Check for updates in Settings, About and help",
+        "sent": "At most once a day, asks GitHub for the newest version number. A copy that "
+        "installs its own updates also downloads the new version from GitHub and sends a random "
+        "ID that it made and keeps on this Mac. Nothing about you or your reports is sent. Turn "
+        "it off with Check for updates in Settings, About and help",
     },
     {
         "name": "claude.ai and chatgpt.com install scripts",

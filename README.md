@@ -212,8 +212,10 @@ Nothing leaves your Mac except what this table lists (design, Technical Plan §1
 | News sites | None | Free | Nothing unless you open a link. Tearsheet lists their articles as links and doesn't download them. |
 | A helper program on your own Mac | None | Free | Nothing unless you choose it in Settings, Data keys. Then requests for analyst ratings go to `127.0.0.1:8765` on your Mac and do not leave it |
 | GitHub (Tearsheet's off switch) | None | Free | One plain request at each launch, with no personal data |
-| GitHub (update check) | None | Free | At most one plain request a day for the newest version number, with no personal data. Turn it off with **Check for updates** in Settings → About and help |
+| GitHub (update check) | None | Free | At most once a day, asks GitHub for the newest version number. A copy that installs its own updates also downloads the new version from GitHub and sends a random ID that it made and keeps on this Mac. Nothing about you or your reports is sent. Turn it off with **Check for updates** in Settings, About and help. |
 | claude.ai and chatgpt.com install scripts | None | Free | A download of Claude Code's or Codex's install script, only when you press Install |
+
+The same list, site by site, and what it cannot promise: [What leaves your Mac](docs/what-leaves-your-mac.md).
 
 Most news sites' terms forbid automated reading, so by default section 7 reads only the company's own press releases from SEC and lists other coverage as links. `tearsheet-engine set-setting news_articles on` turns article reading back on for the allowlisted sites; use it only where their terms allow it. Tearsheet also no longer downloads the iShares holdings file (BlackRock's site terms forbid automated copying): the S&P 500 list ships with each release. The checks behind these choices are in [docs/launch/launch-readiness.md](docs/launch/launch-readiness.md).
 
