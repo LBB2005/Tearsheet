@@ -12,7 +12,8 @@ import pytest
 ROOT = Path(__file__).parents[2]
 PASS_MARKS = "docs/how-we-will-judge-it.md"
 ADDRESSES_PAGE = "docs/what-leaves-your-mac.md"
-PAGES = ["README.md", "SUPPORT.md", PASS_MARKS, ADDRESSES_PAGE]
+HARD_QUESTIONS = "docs/hard-questions.md"
+PAGES = ["README.md", "SUPPORT.md", PASS_MARKS, ADDRESSES_PAGE, HARD_QUESTIONS]
 
 LINK = re.compile(r"""\]\(([^)\s]+)[^)]*\)|(?:src|srcset|href)="([^"]+)\"""")
 WEB = re.compile(r"[a-z][a-z0-9+.-]*:|#|//", re.IGNORECASE)
@@ -46,3 +47,36 @@ def test_the_readme_says_how_results_will_be_judged():
 
 def test_the_readme_links_to_the_full_list_of_sites():
     assert f"]({ADDRESSES_PAGE})" in section("README.md", "## What leaves your Mac")
+
+
+def test_the_readme_headings_the_website_links_to_still_exist():
+    site = (ROOT / "site/index.html").read_text()
+    linked = set(re.findall(r"github\.com/LBB2005/Tearsheet#([\w-]+)", site))
+    assert linked == {
+        "faq",
+        "how-accurate-is-it",
+        "how-the-rating-works",
+        "what-it-does",
+        "what-leaves-your-mac",
+        "what-you-need",
+    }
+    headings = re.findall(r"^#+ (.+)$", (ROOT / "README.md").read_text(), re.MULTILINE)
+    # GitHub's address for a heading: lower case, no punctuation, a hyphen for each space.
+    assert linked <= {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in headings}
+
+
+def test_every_hard_question_says_what_backs_its_answer():
+    questions = re.split(r"^## ", (ROOT / HARD_QUESTIONS).read_text(), flags=re.MULTILINE)[1:]
+    assert len(questions) == 11
+    for question in questions:
+        title, _, answer = question.partition("\n")
+        assert title.endswith("?"), title
+        *words, backing = answer.strip().split("\n\n")
+        assert words, title
+        assert backing.startswith("Backed by:") and LINK.search(backing), title
+
+
+def test_the_readme_and_the_website_link_to_the_hard_questions():
+    assert f"]({HARD_QUESTIONS})" in section("README.md", "## FAQ")
+    link = f"https://github.com/LBB2005/Tearsheet/blob/main/{HARD_QUESTIONS}"
+    assert f'<a href="{link}">Hard questions</a>' in (ROOT / "site/index.html").read_text()

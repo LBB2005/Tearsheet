@@ -199,6 +199,8 @@ No. Only on Macs with Apple silicon running macOS 15 or later.
 **How do I send feedback or report a bug?**
 In the app, choose **Help → Send Feedback…** (or **Settings → About and help → Send feedback**). It opens an email to [lbb.aifinance@gmail.com](mailto:lbb.aifinance@gmail.com) in your own Mail app, with the version numbers filled in. For a bug, press **Copy diagnostics** on the same page first and paste it into the email. Nothing is sent until you send it.
 
+Harder questions, such as who wrote the code and whether a lawyer has reviewed it, are answered in [Hard questions](docs/hard-questions.md).
+
 ## What leaves your Mac
 
 Nothing leaves your Mac except what this table lists (design, Technical Plan §12; Settings → Privacy shows the same list, from `SERVICES` in `engine/src/tearsheet/server.py`). Tearsheet sends nothing to its author: no accounts, no usage tracking, no crash reports. Reports, the prediction log, raw downloads and keys stay on your computer.
