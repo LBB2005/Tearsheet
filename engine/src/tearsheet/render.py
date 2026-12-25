@@ -379,7 +379,8 @@ def render_html(
     # (launch-readiness S3). Only "has none for this company" keeps the panel's quiet line.
     if mode != "app" or (analysts and analysts.get("state") == "down"):
         analysts = None
-    shows_analysts = bool(analysts) and analysts.get("state") == "ok"
+    # "link" is Massive's: a line that opens the side view, and no figures.
+    shows_analysts = bool(analysts) and analysts.get("state") in ("ok", "link")
     key_tiles = column == "auto" or (bool(narrow) and column == "text")
     return _ENV.get_template("report.html.j2").render(
         r=readouts.shown_tables(report),

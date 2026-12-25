@@ -4,11 +4,13 @@
 // street's view, general research and not investment advice, and never part of Tearsheet's own
 // rating. Every figure and its readout comes written from the engine; pointing at a row reads it
 // out. When analystdb is off the view is its quiet note, with Try again.
+// With Massive's analyst add-on as the source (engine: data/analyst_massive.py) it has two tabs: a
+// summary of Massive's own figures with the reasons for what it leaves out, and the recent changes.
 
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 
 import type { AnalystsView } from '../../shared/protocol'
-import { ADVICE_SHORT } from '../../shared/wording'
+import { ADVICE_SHORT, ANALYSTS_UNTESTED } from '../../shared/wording'
 import { ViewFrame, type ViewProps } from '../panel/ViewFrame'
 import { dayText } from '../nav'
 import { viewTitle } from '../panel/titles'
@@ -85,11 +87,36 @@ function Firms({ view, state, setState, point }: { view: AnalystsView; state: An
   )
 }
 
+function Summary({ view, point }: { view: AnalystsView; point: Point }) {
+  return (
+    <>
+      <div className="atw">
+        <table className="atable" aria-label="Massive’s figures">
+          <tbody onPointerLeave={point.off}>
+            {(view.summary ?? []).map((r) => (
+              <tr key={r.label} {...rowProps(r.readout, point)}>
+                <td>{r.label}</td>
+                <td className="num">{r.text}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {view.summary_notes.map((note) => (
+        <p key={note} className="anote">
+          {note}
+        </p>
+      ))}
+    </>
+  )
+}
+
 function Changes({ view, point }: { view: AnalystsView; point: Point }) {
   if (view.changes === null) return <p className="anote">{view.changes_note}</p>
   if (view.changes.length === 0) return <p className="vgap">No rating or target changes up to {dayText(view.asof_text)}.</p>
   return (
     <>
+      {view.changes_line && <p className="anote">{view.changes_line}</p>}
       <div className="atw">
         <table className="atable">
           <thead>
@@ -222,19 +249,21 @@ export function Analysts({ chrome, numbers, ticker, item, state, setState }: Vie
       </div>
     )
 
-  const tabs: { tab: AnalystsTab; label: string; count: number | null }[] = [
-    { tab: 'firms', label: 'Firms', count: view.n_firms },
-    { tab: 'changes', label: 'Recent changes', count: view.changes ? view.changes.length : null },
-    { tab: 'check', label: 'Trust check', count: null }
-  ]
+  const massive = view.source === 'massive'
+  const changes = { tab: 'changes' as const, label: 'Recent changes', count: view.changes ? view.changes.length : null }
+  const tabs: { tab: AnalystsTab; label: string; count: number | null }[] = massive
+    ? [{ tab: 'summary', label: 'Summary', count: null }, changes]
+    : [{ tab: 'firms', label: 'Firms', count: view.n_firms }, changes, { tab: 'check', label: 'Trust check', count: null }]
+  // The chosen tab may be one only the other source has; then the first one shows.
+  const shown = tabs.find((t) => t.tab === state.tab) ?? tabs[0]
   const controls = (
     <div className="segc atabs" role="tablist" aria-label="Analyst ratings">
       {tabs.map(({ tab, label, count }) => (
         <button
           key={tab}
           role="tab"
-          className={state.tab === tab ? 'on' : ''}
-          aria-selected={state.tab === tab}
+          className={shown.tab === tab ? 'on' : ''}
+          aria-selected={shown.tab === tab}
           onClick={() => {
             setPointed(null)
             setState({ ...state, tab })
@@ -251,15 +280,18 @@ export function Analysts({ chrome, numbers, ticker, item, state, setState }: Vie
       ))}
     </div>
   )
-  const subtitle = `${view.ticker} · analystdb, as of ${dayText(view.asof_text)}${view.rebuilt ? ', rebuilt from history' : ''}`
+  const subtitle = `${view.ticker} · ${massive ? 'Massive' : 'analystdb'}, as of ${dayText(view.asof_text)}${view.rebuilt ? ', rebuilt from history' : ''}`
   return frame(
     subtitle,
-    <div className="avw" role="tabpanel" aria-label={tabs.find((t) => t.tab === state.tab)?.label}>
+    <div className="avw" role="tabpanel" aria-label={shown.label}>
       {view.stale.length > 0 && <p className="anote warn">Some of this may be out of date: {andList(view.stale)} missed analystdb’s last evening run.</p>}
-      {state.tab === 'firms' && <Firms view={view} state={state} setState={setState} point={point} />}
-      {state.tab === 'changes' && <Changes view={view} point={point} />}
-      {state.tab === 'check' && <Check view={view} point={point} />}
-      <p className="afoot">Source: analystdb{view.check ? ', with S&P Global’s figures for the trust check' : ''}. {ADVICE_SHORT}</p>
+      {shown.tab === 'summary' && <Summary view={view} point={point} />}
+      {shown.tab === 'firms' && <Firms view={view} state={state} setState={setState} point={point} />}
+      {shown.tab === 'changes' && <Changes view={view} point={point} />}
+      {shown.tab === 'check' && <Check view={view} point={point} />}
+      <p className="afoot">
+        {massive ? `Source: Massive. ${ANALYSTS_UNTESTED}` : `Source: analystdb${view.check ? ', with S&P Global’s figures for the trust check' : ''}.`} {ADVICE_SHORT}
+      </p>
     </div>,
     controls
   )

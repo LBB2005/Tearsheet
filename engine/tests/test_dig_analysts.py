@@ -10,6 +10,7 @@ from dataclasses import replace
 import httpx
 
 from tearsheet.config import Settings
+from tearsheet.data.analyst_massive import MassiveAnalysts
 from tearsheet.data.analyst_sources import chosen
 from tearsheet.data.analystdb import BASE_URL
 from tearsheet.dig.analysts import analysts_part
@@ -85,6 +86,28 @@ def test_with_no_source_chosen_the_part_is_off_with_its_line_and_no_view(databas
     part = analysts_part({"report_id": "rep-a", **view}, LEVELS)
     assert part["state"] == "off" and part["view"] is None
     assert part["note"] == "Analyst ratings are off. Choose a source in Settings."
+
+
+def test_with_massive_chosen_the_part_is_off_and_neither_source_is_asked(database, rawstore):
+    from tests.test_dig_snapshot import build, seed_stock, sources
+
+    def no_client():
+        raise AssertionError("a request client was made")
+
+    settings = Settings(database.conn)
+    settings.set("analyst_source", "massive")
+    service = Service()
+    massive = MassiveAnalysts(no_client, settings, lambda: True)
+    stock = seed_stock(database.conn)
+    asked = replace(
+        sources(database, rawstore), analystdb=chosen(settings, service.client(), massive)
+    )
+    built = build(stock, asked)
+    DigSnapshot.model_validate(built)
+    part = built["analysts"]
+    assert part["state"] == "off" and part["view"] is None
+    assert part["note"] == "Dig deeper shows analyst ratings only from the helper program."
+    assert service.requests == []
 
 
 def test_a_page_built_with_off_chosen_passes_its_model_check(database, rawstore):

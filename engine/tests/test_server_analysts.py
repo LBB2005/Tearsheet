@@ -146,6 +146,50 @@ def test_get_analysts_with_analystdb_off_is_the_quiet_line_not_an_error(tmp_path
     h.server.close()
 
 
+NEW_FIELDS = {"source": "helper", "summary": None, "summary_notes": [], "changes_line": None}
+
+
+@pytest.mark.parametrize("chosen_source", ["helper", "off"])
+def test_a_helper_or_off_answer_carries_the_massive_fields_empty(tmp_path, chosen_source):
+    h = Harness(tmp_path)
+    choose(h, chosen_source)
+    h.server.analystdb = Service(answers_for("T0")).client()
+
+    async def go():
+        ready = await _one_report(h)
+        return await h.call("get_analysts", {"report_id": ready["report_id"]}, id_=2)
+
+    result = run(go())["result"]
+    assert result["state"] == ("ok" if chosen_source == "helper" else "off")
+    assert {k: result[k] for k in NEW_FIELDS} == NEW_FIELDS
+    h.server.close()
+
+
+def test_with_massive_chosen_a_report_opens_at_once_and_asks_nobody(tmp_path):
+    h = Harness(tmp_path)
+    choose(h, "massive")
+    config.set_key("massive", "made-up-key")
+    service = Service(answers_for("T0"))
+    h.server.analystdb = service.client()
+
+    def no_client(*_):
+        raise AssertionError("a request client was made")
+
+    async def go():
+        ready = await _one_report(h)
+        h.server.http_factory = no_client
+        started = time.monotonic()
+        got = await h.call("get_report", {"report_id": ready["report_id"]}, id_=2)
+        return got, time.monotonic() - started
+
+    got, took = run(go())
+    html = got["result"]["html"]
+    assert took < 2 and service.requests == []
+    assert 'href="tearsheet://open/analysts"' in html
+    assert "From Massive. Open the side view." in html
+    h.server.close()
+
+
 @pytest.mark.parametrize("stored", [None, "off"])
 def test_with_no_source_chosen_nothing_is_asked(tmp_path, stored):
     h = Harness(tmp_path)

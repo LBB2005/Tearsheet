@@ -14,7 +14,7 @@ from typing import Any
 from tearsheet import config
 from tearsheet.config import Settings
 from tearsheet.data.articles import Allowlist
-from tearsheet.http import HTTPFailure
+from tearsheet.http import HTTPFailure, not_on_plan
 
 NEWS_LIMIT = 50
 NEWS_OFF_SETTING = "dig_news_off_until"
@@ -64,11 +64,6 @@ def tone_counts(items: list[dict[str, Any]]) -> dict[str, int]:
     return counts
 
 
-def _not_on_plan(exc: HTTPFailure) -> bool:
-    text = str(exc).lower()
-    return exc.status == 403 or "not_authorized" in text or "entitled" in text
-
-
 def _day(d: date) -> str:
     return f"{d.day} {d:%b}"
 
@@ -109,7 +104,7 @@ async def news_part(
             },
         )
     except HTTPFailure as exc:
-        if _not_on_plan(exc):
+        if not_on_plan(exc):
             again = today + timedelta(days=NEWS_RETRY_DAYS)
             settings.set_internal(NEWS_OFF_SETTING, again.isoformat())
             return {"state": "off", "note": _off_note(again), **base}

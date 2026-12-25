@@ -3,7 +3,8 @@
 Every request goes through here: one rate limiter per service, retries, the per-service
 check that a response is real data, removal of keys from logged and stored addresses,
 request counts per run, and the article-page rules from Technical Plan §9. Only a valid
-response is stored in the raw store and passed on.
+response is stored in the raw store and passed on; an answer asked for with `save=False` is
+passed on and not stored.
 """
 
 from __future__ import annotations
@@ -74,6 +75,14 @@ def refuses_key(service: str, status: int, body: bytes) -> bool:
     if service == "fred":
         return status in (400, 401, 403) and b"api_key" in text
     return False
+
+
+def not_on_plan(exc: HTTPFailure) -> bool:
+    """Whether Massive's refusal is about what the plan includes, not the key. Two such answers
+    have been seen, each with status 403: news, with NOT_AUTHORIZED, and analyst ratings, with
+    ERROR (24 Dec 2026). Both say "not entitled"."""
+    text = str(exc).lower()
+    return exc.status == 403 or "not_authorized" in text or "entitled" in text
 
 
 # Content types accepted for each kind of expected body.
@@ -525,8 +534,10 @@ class HttpClient:
         kind: str,
         expect: str = "json",
         params: dict[str, Any] | None = None,
+        save: bool = True,
     ) -> Fetched:
-        """GET one address from a data service, with that service's limits and checks."""
+        """GET one address from a data service, with that service's limits and checks. With
+        `save` False the answer goes to the caller only: no file, no fetch_log row, no hash."""
         svc = self.services[service]
         if service == "sec" and not self._sec_user_agent:
             raise config.SettingMissing(
@@ -601,8 +612,10 @@ class HttpClient:
                 raise InvalidResponse(service, full_url, problem, status)
             if service in ("massive", "fred"):
                 self.keys_worked.add(service)
-            raw_hash = self._store.put(
-                response.content, full_url, svc.name, content_type, self.run_id
+            raw_hash = (
+                self._store.put(response.content, full_url, svc.name, content_type, self.run_id)
+                if save
+                else ""
             )
             return Fetched(full_url, status, content_type, response.content, raw_hash)
 

@@ -19,6 +19,7 @@ import keyring
 import keyring.errors
 
 from tearsheet import ENGINE_VERSION
+from tearsheet.wording import ANALYSTS_UNTESTED
 
 log = logging.getLogger(__name__)
 
@@ -188,6 +189,11 @@ MASSIVE_DAILY_SUMMARY = "/v2/aggs/grouped/locale/us/market/stocks/{day}"
 # Ticker news with per-ticker tone (`insights`), for Dig deeper. Polygon's path; whether the
 # plan includes it is checked by scripts/phase0/massive_news.py.
 MASSIVE_NEWS = "/v2/reference/news"
+# Analyst ratings, from Massive's paid analyst add-on (data/analyst_massive.py): the counts and
+# price targets, and the latest changes. Documented, and seen only refusing a plan without the
+# add-on (scripts/phase0/massive_analysts.py).
+MASSIVE_ANALYST_COUNTS = "/benzinga/v1/consensus-ratings/{ticker}"
+MASSIVE_ANALYST_CHANGES = "/benzinga/v1/ratings"
 # Massive's largest page for dividends and splits.
 MASSIVE_PAGE_LIMIT = 1000
 # Whole-market dividends a session, for planning: on 7 Nov 2026 the free key returned 3 pages
@@ -270,7 +276,10 @@ class SettingSpec:
 
 
 # Where analyst ratings come from (data/analyst_sources.py).
-ANALYST_SOURCES = ("off", "helper")
+ANALYST_SOURCES = ("off", "helper", "massive")
+# An internal value: the day Tearsheet asks Massive for analyst ratings again, after it said the
+# plan doesn't include them (data/analyst_massive.py).
+ANALYST_WAIT = "analyst_wait_until"
 
 # The settings a user may change with `set-setting`. Internal values (such as the
 # Alpha Vantage day count) share the settings table but are not listed here.
@@ -326,8 +335,10 @@ SETTINGS: dict[str, SettingSpec] = {
         _choice("on", "off"),
     ),
     "analyst_source": SettingSpec(
-        "off (the default) or helper: where analyst ratings come from. Off asks nothing. helper "
-        "asks a program of your own at 127.0.0.1:8765 on this Mac; Tearsheet doesn't come with one.",
+        "off (the default), helper or massive: where analyst ratings come from. Off asks "
+        "nothing. helper asks a program of your own at 127.0.0.1:8765 on this Mac; Tearsheet "
+        "doesn't come with one. massive uses your Massive key and needs Massive's paid analyst "
+        f"add-on. {ANALYSTS_UNTESTED}",
         _choice(*ANALYST_SOURCES),
     ),
     "author_tools": SettingSpec(
@@ -355,6 +366,8 @@ class Settings:
             raise ValueError(f"Unknown setting '{key}'. Settings are: {', '.join(SETTINGS)}.")
         stored = spec.check(value.strip())
         self.set_internal(key, stored)
+        if key == "analyst_source":  # choosing a source again asks it again
+            self.set_internal(ANALYST_WAIT, "")
         return stored
 
     def set_internal(self, key: str, value: str) -> None:

@@ -1,0 +1,5 @@
+{
+  "status": "ERROR",
+  "request_id": "example-request",
+  "error": "You are not entitled to this data. Please upgrade your plan at https://massive.com/pricing"
+}

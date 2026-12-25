@@ -1,7 +1,7 @@
 // analystdb's view of AMD as of 6 Nov 2026, as the engine's get_analysts gives it: built from
 // the saved real answers in engine/tests/fixtures/analystdb (engine/tests/test_analystdb.py).
 
-import type { AnalystsView, ReportAnalysts } from '../../shared/protocol'
+import type { AnalystChange, AnalystsView, ReportAnalysts } from '../../shared/protocol'
 
 export const ANALYSTS: ReportAnalysts = {
   "state": "ok",
@@ -1008,6 +1008,71 @@ export const ANALYSTS: ReportAnalysts = {
 // The view for a report, with a change or two.
 export const analysts = (reportId = 'r-aapl-2', changes: Partial<AnalystsView> = {}): AnalystsView => ({
   ...structuredClone(ANALYSTS),
+  source: 'helper',
+  summary: null,
+  summary_notes: [],
+  changes_line: null,
   report_id: reportId,
+  ...changes
+})
+
+// Massive's view of a made-up company, as get_analysts gives it (engine: data/analyst_massive.py).
+// Every name and number is invented.
+const change = (date: string, dateText: string, firm: string, label: string, rating: string, target: string): AnalystChange => ({
+  date,
+  date_text: dateText,
+  firm,
+  action: label === 'Upgrade' ? 'up' : label.toLowerCase(),
+  action_label: label,
+  from_label: null,
+  to_label: rating,
+  rating_text: rating,
+  target_prior: null,
+  target_current: null,
+  target_text: target,
+  readout: `${firm}, ${dateText}: ${label}.`
+})
+
+export const MASSIVE_REASONS = [
+  'Massive gives no median target.',
+  'Massive gives no list of firms, and Tearsheet does not sort firms’ rating words into Buy, Hold and Sell itself.',
+  'There is no trust check for Massive’s figures.'
+]
+
+export const massiveAnalysts = (changes: Partial<AnalystsView> = {}): AnalystsView => ({
+  report_id: 'r-aapl-2',
+  ticker: 'ZZZT',
+  state: 'ok',
+  note: null,
+  asof: '2026-12-18',
+  asof_text: '18 Dec 2026',
+  rebuilt: false,
+  stale: [],
+  n_firms: null,
+  sides: null,
+  target: null,
+  firms: null,
+  firms_note: null,
+  ranked_of: null,
+  tracks_asof_text: null,
+  changes: [
+    change('2026-12-15', '15 Dec 2026', 'Example Firm One', 'Upgrade', 'Hold → Buy', '$120 → $140'),
+    change('2026-12-02', '2 Dec 2026', 'Example Firm Two', 'Reinstates', 'Neutral', '—')
+  ],
+  changes_note: null,
+  check: null,
+  check_note: null,
+  source: 'massive',
+  summary: [
+    { label: 'Analysts counted', text: '21', readout: 'Massive counts 21 analysts with a rating on this company in the year up to 18 Dec 2026.' },
+    { label: 'Buy', text: '12', readout: '12 of them rate it Buy or Strong Buy.' },
+    { label: 'Hold', text: '7', readout: '7 of them rate it Hold.' },
+    { label: 'Sell', text: '2', readout: '2 of them rate it Sell or Strong Sell.' },
+    { label: 'Average target', text: '$140.00 from 19 analysts', readout: 'The average price target is $140.00, from 19 analysts.' },
+    { label: 'High target', text: '$180.00', readout: 'The highest price target is $180.00.' },
+    { label: 'Low target', text: '$95.00', readout: 'The lowest price target is $95.00.' }
+  ],
+  summary_notes: [...MASSIVE_REASONS],
+  changes_line: null,
   ...changes
 })

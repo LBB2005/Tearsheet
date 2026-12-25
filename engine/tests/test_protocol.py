@@ -760,6 +760,35 @@ def test_the_analyst_source_setting_and_the_side_views_own_model(tmp_path):
     empty = dict.fromkeys(ReportAnalysts.model_fields)
     said = {"report_id": "r", "ticker": "T0", "state": "off", "note": "Off.", "stale": []}
     off = {**empty, **said, "asof": "2026-11-06", "asof_text": "6 Nov 2026", "rebuilt": False}
-    assert AnalystsView.model_validate(off).state == "off"
+    massive = {"source": "helper", "summary": None, "summary_notes": [], "changes_line": None}
+    assert AnalystsView.model_validate({**off, **massive}).state == "off"
     with pytest.raises(ValueError):  # Dig deeper's stored model is as it was
         ReportAnalysts.model_validate(off)
+
+
+def test_the_side_view_carries_massives_summary_in_fields_of_its_own(tmp_path):
+    from tearsheet.protocol import (
+        ALL_MODELS,
+        AnalystSummaryRow,
+        AnalystsView,
+        ReportAnalysts,
+        SettingsResult,
+    )
+
+    # 16: Massive's analyst add-on is a source, and its figures travel in a summary.
+    assert PROTOCOL_VERSION >= 16
+    h = Harness(tmp_path)
+
+    async def go():
+        await h.call("set_setting", {"key": "analyst_source", "value": "massive"}, id_=1)
+        return await h.call("get_settings", {}, id_=2)
+
+    settings = SettingsResult.model_validate(run(go())["result"])
+    assert settings.analyst_source == "massive"
+    h.server.close()
+
+    added = {"source", "summary", "summary_notes", "changes_line"}
+    assert set(AnalystsView.model_fields) - set(ReportAnalysts.model_fields) == added
+    assert all(AnalystsView.model_fields[name].is_required() for name in added)
+    assert set(AnalystSummaryRow.model_fields) == {"label", "text", "readout"}
+    assert AnalystSummaryRow in ALL_MODELS and "AnalystSummaryRow" in schema()["$defs"]

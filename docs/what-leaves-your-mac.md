@@ -9,7 +9,7 @@ it.
 
 | Site | Who contacts it | When | Why | Depends on |
 | :-- | :-- | :-- | :-- | :-- |
-| `api.massive.com` | The engine | When a report, Dig deeper, your watchlist, a price chart or grading needs prices, when you check your key, and in the background to fill in past prices | Daily prices, stock splits, dividends, and the news on the Dig deeper page. Each request carries your Massive key | Your Massive key |
+| `api.massive.com` | The engine | When a report, Dig deeper, your watchlist, a price chart or grading needs prices, when you check your key, in the background to fill in past prices, and, only with Massive's analyst add-on chosen, when you open a report's Analyst ratings view | Daily prices, stock splits, dividends, and the news on the Dig deeper page. With the paid analyst add-on chosen, also analyst ratings, from its paths `/benzinga/v1/consensus-ratings` and `/benzinga/v1/ratings`. Not yet tested with a real paid plan. Each request carries your Massive key | Your Massive key. For analyst ratings, also Analyst ratings in Settings, Data keys |
 | `www.sec.gov` | The engine | When a report is made or updated, and when Dig deeper is refreshed | The list of company tickers, and the filings themselves. Each request carries your contact email, which SEC asks for | Your contact email |
 | `data.sec.gov` | The engine | When a report is made or updated, when an update is planned, and when Dig deeper is refreshed | Each company's list of filings and the figures from them. Each request carries your contact email, which SEC asks for | Your contact email |
 | `api.stlouisfed.org` | The engine | When a report is made or updated, when Dig deeper is refreshed, and when you check your key | Five economic series from FRED. Each request carries your FRED key | Your FRED key |
@@ -20,6 +20,8 @@ it.
 | `claude.ai` | The app | Only when you press Install for Claude Code | Claude Code's own install script | Nothing |
 | `chatgpt.com` | The app | Only when you press Install for Codex | Codex's own install script | Nothing |
 | News sites | The engine | When a report is made, only while article reading is on | The article pages a report reads, from the sites on the [shipped news list](../engine/src/tearsheet/methodology/allowlist.yaml) | The news_articles setting, off unless you turn it on |
+
+Massive's analyst add-on carries Benzinga's ratings. For analyst ratings Tearsheet asks Massive only.
 
 ## Sites opened in your browser
 

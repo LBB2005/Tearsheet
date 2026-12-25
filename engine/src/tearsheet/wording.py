@@ -9,6 +9,10 @@ from __future__ import annotations
 ADVICE_SHORT = "General research, not personalised investment advice."
 ADVICE_LINE = ADVICE_SHORT + " Check the sources and make your own decisions."
 
+# Said in every place that describes Massive's analyst add-on as a source of analyst ratings
+# (data/analyst_massive.py), until someone whose Massive plan has it has seen the side view work.
+ANALYSTS_UNTESTED = "Not yet tested with a real paid plan."
+
 # Massive's terms forbid passing its data on (S1), and the PDF, deck and workbook hold prices.
 PRICES_LINE = "Prices from Massive, for your own use."
 

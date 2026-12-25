@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import { ADVICE_LINE, ADVICE_SHORT, ALWAYS_REDONE, TAKE_LINE } from './wording'
+import { ADVICE_LINE, ADVICE_SHORT, ALWAYS_REDONE, ANALYSTS_UNTESTED, TAKE_LINE } from './wording'
 
 const ROOT = join(__dirname, '..', '..', '..')
 
@@ -12,6 +12,12 @@ test('the app and the engine use the same "not advice" words', () => {
   const py = readFileSync(join(ROOT, 'engine/src/tearsheet/wording.py'), 'utf8')
   expect(py).toContain(`ADVICE_SHORT = "${ADVICE_SHORT}"`)
   expect(ADVICE_LINE.startsWith(ADVICE_SHORT)).toBe(true)
+})
+
+test('the app and the engine say the same of Massive’s analyst add-on', () => {
+  const py = readFileSync(join(ROOT, 'engine/src/tearsheet/wording.py'), 'utf8')
+  expect(py).toContain(`ANALYSTS_UNTESTED = "${ANALYSTS_UNTESTED}"`)
+  expect(ANALYSTS_UNTESTED).toBe('Not yet tested with a real paid plan.')
 })
 
 test('the app and the engine use the same line under Dig deeper’s AI take', () => {

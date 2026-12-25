@@ -6,7 +6,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, test } from 'vitest'
 
-import { analysts } from '../test/analysts'
+import { analysts, MASSIVE_REASONS, massiveAnalysts } from '../test/analysts'
 import { openReport, renderApp } from '../test/app'
 import { bridge, fail, ok, openView } from '../test/bridge'
 import { fullNumbers } from '../test/reportNumbers'
@@ -184,6 +184,120 @@ describe('what it always says', () => {
     const view = await pane()
     expect(await view.findByText('Some of this may be out of date: yahoo and fmp missed analystdb’s last evening run.')).toBeInTheDocument()
     expect(view.getByText(/rebuilt from history/)).toBeInTheDocument()
+  })
+})
+
+describe('Massive’s view', () => {
+  const summary = (p: ReturnType<typeof within>) => p.getAllByRole('row').map((r: HTMLElement) => r.textContent)
+  const NO_KEY = 'Add your Massive key in Settings to see analyst ratings.'
+
+  test('has a summary of its figures and the reasons for what it leaves out, in two tabs', async () => {
+    bridge.getAnalysts.mockResolvedValue(ok(massiveAnalysts()))
+    await reportOpen()
+    openView('analysts', null)
+    const view = await pane()
+    await view.findByText('Analysts counted')
+    expect(view.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Summary', 'Recent changes 2'])
+    expect(view.getByRole('tab', { name: 'Summary' })).toHaveAttribute('aria-selected', 'true')
+    expect(view.getByRole('tabpanel', { name: 'Summary' })).toBeInTheDocument()
+    expect(summary(view)).toEqual([
+      'Analysts counted21',
+      'Buy12',
+      'Hold7',
+      'Sell2',
+      'Average target$140.00 from 19 analysts',
+      'High target$180.00',
+      'Low target$95.00'
+    ])
+    for (const reason of MASSIVE_REASONS) expect(view.getByText(reason)).toBeInTheDocument()
+    expect(view.getByText('ZZZT · Massive, as of Dec 18')).toBeInTheDocument()
+    expect(view.queryByText(/analystdb/)).toBeNull()
+  })
+
+  test('says it is not tested with a real paid plan, in both tabs', async () => {
+    bridge.getAnalysts.mockResolvedValue(ok(massiveAnalysts()))
+    const { user } = await reportOpen()
+    openView('analysts', null)
+    const view = await pane()
+    const foot = 'Source: Massive. Not yet tested with a real paid plan. General research, not personalised investment advice.'
+    expect(await view.findByText(foot)).toBeInTheDocument()
+    await user.click(view.getByRole('tab', { name: 'Recent changes 2' }))
+    expect(view.getByText(foot)).toBeInTheDocument()
+  })
+
+  test('pointing at a figure reads it out', async () => {
+    bridge.getAnalysts.mockResolvedValue(ok(massiveAnalysts()))
+    await reportOpen()
+    openView('analysts', null)
+    const view = await pane()
+    const row = (await view.findByText('Average target')).closest('tr') as HTMLElement
+    fireEvent.pointerEnter(row)
+    expect(vread()).toBe('The average price target is $140.00, from 19 analysts.')
+    fireEvent.pointerLeave(row.closest('tbody') as HTMLElement)
+    expect(vread()).toBe(REST)
+  })
+
+  test('a figure Massive didn’t give reads "not given", not 0', async () => {
+    const rows = massiveAnalysts().summary!.map((r) => (r.label === 'Hold' ? { ...r, text: 'not given', readout: 'Massive gave no figure for this.' } : r))
+    bridge.getAnalysts.mockResolvedValue(ok(massiveAnalysts({ summary: rows })))
+    await reportOpen()
+    openView('analysts', null)
+    const view = await pane()
+    await view.findByText('Analysts counted')
+    expect(summary(view)[2]).toBe('Holdnot given')
+  })
+
+  test('after a stock split it shows the line for it first, and no target', async () => {
+    const line = 'Price targets are not shown. This company split its stock on 1 Sep 2026, and Tearsheet cannot tell which share units Massive’s targets are in.'
+    bridge.getAnalysts.mockResolvedValue(ok(massiveAnalysts({ summary: massiveAnalysts().summary!.slice(0, 4), summary_notes: [line, ...MASSIVE_REASONS] })))
+    await reportOpen()
+    openView('analysts', null)
+    const view = await pane()
+    const said = await view.findByText(line)
+    expect(said.compareDocumentPosition(view.getByText(MASSIVE_REASONS[0])) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(view.queryByRole('cell', { name: /target/ })).toBeNull()
+  })
+
+  test('lists the recent changes with the line about old targets above them', async () => {
+    const line = 'Targets set before the split on 1 Sep 2026 are not shown. They may be in the old share units.'
+    bridge.getAnalysts.mockResolvedValue(ok(massiveAnalysts({ changes_line: line })))
+    const { user } = await reportOpen()
+    openView('analysts', null)
+    const view = await pane()
+    await user.click(await view.findByRole('tab', { name: 'Recent changes 2' }))
+    expect(view.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(['Date', 'Firm', 'Change', 'Rating', 'Target'])
+    expect(bodyRows(view).map((r: HTMLElement) => within(r).getAllByRole('cell').map((c) => c.textContent))).toEqual([
+      ['Dec 15', 'Example Firm One', 'Upgrade', 'Hold → Buy', '$120 → $140'],
+      ['Dec 2', 'Example Firm Two', 'Reinstates', 'Neutral', '—']
+    ])
+    expect(view.getByText(line).compareDocumentPosition(view.getByRole('table')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  test('without its changes says so on that tab', async () => {
+    bridge.getAnalysts.mockResolvedValue(ok(massiveAnalysts({ changes: null, changes_note: 'Massive didn’t answer for the recent changes.' })))
+    const { user } = await reportOpen()
+    openView('analysts', null)
+    const view = await pane()
+    await user.click(await view.findByRole('tab', { name: 'Recent changes' }))
+    expect(view.getByText('Massive didn’t answer for the recent changes.')).toBeInTheDocument()
+  })
+
+  test.each(['firms', 'check', 'buy'])('arriving while the helper’s own tab is chosen (%s) shows the summary', async (item) => {
+    bridge.getAnalysts.mockResolvedValue(ok(massiveAnalysts()))
+    await reportOpen()
+    openView('analysts', item)
+    const view = await pane()
+    expect(await view.findByText('Analysts counted')).toBeInTheDocument()
+    expect(view.getByRole('tab', { name: 'Summary' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  test('with no key it asks for one, with nothing to try again', async () => {
+    bridge.getAnalysts.mockResolvedValue(ok(massiveAnalysts({ state: 'off', note: NO_KEY, summary: null, summary_notes: [], changes: null })))
+    await reportOpen()
+    openView('analysts', null)
+    const view = await pane()
+    expect(await view.findByText(NO_KEY)).toBeInTheDocument()
+    expect(view.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 })
 

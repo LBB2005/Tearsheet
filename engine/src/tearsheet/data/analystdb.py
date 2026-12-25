@@ -247,10 +247,23 @@ def _firm(row: dict, tracks: dict[str, dict] | None, ranked_of: int | None) -> d
 
 def _change(item: dict) -> dict:
     day = _eastern_day(item["published_at"])
-    day_text = format_value("date", day)
     firm, action = str(item["firm"]), str(item["action"])
     before, after = _text(item.get("from_label")), _text(item.get("to_label"))
     prior, current = _number(item.get("target_prior")), _number(item.get("target_current"))
+    return _change_row(day, firm, action, before, after, prior, current)
+
+
+def _change_row(
+    day: date,
+    firm: str,
+    action: str,
+    before: str | None,
+    after: str | None,
+    prior: float | None,
+    current: float | None,
+) -> dict:
+    """One row of the side view's recent changes, for either source (data/analyst_massive.py)."""
+    day_text = format_value("date", day)
     if before and after and before != after:
         rating_text = f"{before} → {after}"
     else:

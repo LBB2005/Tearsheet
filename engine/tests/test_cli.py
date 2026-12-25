@@ -58,6 +58,20 @@ def test_set_setting_takes_the_analyst_source(tmp_path, capsys):
     db.close()
 
 
+def test_set_setting_takes_massive_and_clears_its_wait(tmp_path, capsys):
+    data = tmp_path / "data"
+    db = open_database(config.Paths(data).ensure().db)
+    config.Settings(db.conn).set_internal("analyst_wait_until", "2026-12-30")
+    db.close()
+    assert cli.main(["--data-dir", str(data), "set-setting", "analyst_source", "massive"]) == 0
+    assert "Set analyst_source to massive." in capsys.readouterr().out
+    db = open_database(config.Paths(data).db)
+    settings = config.Settings(db.conn)
+    assert settings.get("analyst_source") == "massive"
+    assert not settings.get("analyst_wait_until")
+    db.close()
+
+
 def test_set_key_reads_a_hidden_prompt_and_never_prints_the_key(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: "  massive-secret-123  ")
     assert cli.main(["--data-dir", str(tmp_path), "set-key", "massive"]) == 0

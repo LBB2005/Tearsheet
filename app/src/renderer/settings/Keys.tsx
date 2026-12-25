@@ -8,6 +8,7 @@
 import { Fragment, useState } from 'react'
 
 import type { AnalystSource, Keys } from '../../shared/protocol'
+import { ANALYSTS_UNTESTED } from '../../shared/wording'
 import { KEY_TEXT, KeyCard } from '../setup/KeyCard'
 import { at, Changes, ExternalIcon, Spinner } from '../setup/parts'
 import type { KeyService } from '../setup/helpers'
@@ -28,7 +29,8 @@ const STATE_TEXT: Record<KeyState, string> = { set: 'Added', missing: 'Not added
 // Each source of analyst ratings: its name in the menu, and the line under it while it is chosen.
 const SOURCES: { source: AnalystSource; name: string; line: string }[] = [
   { source: 'off', name: 'Off', line: 'Tearsheet asks no analyst source.' },
-  { source: 'helper', name: 'A helper program on this Mac', line: 'Asks a program of your own at 127.0.0.1:8765 on this Mac. Tearsheet does not come with one.' }
+  { source: 'helper', name: 'A helper program on this Mac', line: 'Asks a program of your own at 127.0.0.1:8765 on this Mac. Tearsheet does not come with one.' },
+  { source: 'massive', name: 'Massive’s analyst add-on (paid)', line: `Uses your Massive key. Needs Massive’s paid analyst add-on. ${ANALYSTS_UNTESTED}` }
 ]
 
 export function KeysPanel({ keys, rejected, analysts, authorTools = false, onSaved }: { keys: Keys; rejected: string[]; analysts: AnalystSource; authorTools?: boolean; onSaved: () => Promise<void> }) {

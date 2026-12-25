@@ -185,6 +185,18 @@ def test_when_analystdb_has_none_for_the_company_the_panel_is_one_quiet_line():
     assert panel.count("<p") == 1 and 'class="split"' not in panel
 
 
+def test_with_massive_the_panel_is_a_link_to_the_side_view_and_no_figures():
+    html = page({"state": "link"}, view="full")
+    panel = panel_html(html)
+    assert words(panel) == "Analyst ratings From Massive. Open the side view."
+    assert 'href="tearsheet://open/analysts"' in panel
+    assert not re.search(r"\d", words(panel)) and "$" not in panel
+    assert NOT_AVAILABLE_SHOWN not in unescape(html)
+    # A file has no side view to open, so it keeps its own line.
+    file = page({"state": "link"}, mode="file")
+    assert 'id="analysts"' not in file and NOT_AVAILABLE_SHOWN in unescape(file)
+
+
 def test_the_not_available_line_is_hidden_only_while_the_panel_shows():
     assert NOT_AVAILABLE_SHOWN not in unescape(page(ok_panel(), view="full"))
     assert NOT_AVAILABLE_SHOWN in unescape(page(quiet_panel(), view="full"))

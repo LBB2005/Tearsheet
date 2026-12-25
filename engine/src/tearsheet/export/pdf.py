@@ -191,7 +191,8 @@ def _analysts(panel: dict | None) -> dict | None:
     """analystdb's figures for the PDF: ratings and targets only (never the S&P Global check)."""
     # analystdb is Liam's own local service: where it doesn't answer, there is no panel at all
     # (launch-readiness S3). Only "has none for this company" gets the quiet line.
-    if not panel or panel.get("state") == "down":
+    # A panel that is only a link to the side view (Massive's) has nothing for a download.
+    if not panel or panel.get("state") in ("down", "link"):
         return None
     if panel.get("state") != "ok":
         return {"state": "quiet", "note": str(panel.get("note") or "analystdb didn't answer.")}

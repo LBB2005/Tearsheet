@@ -116,6 +116,7 @@ The first time you open it, setup asks one question at a time. It finds your AI 
 - **Claude Code or Codex,** signed in with a paid Claude or ChatGPT plan. Setup can install either one for you. With both, each report's draft is also checked by the other tool.
 - **A free Massive key** for prices. Without it, reports can't be rated. Setup links you to the sign-up page; it takes about a minute.
 - **A free FRED key** for economic figures. Optional: reports leave those figures out without it.
+- **Analyst ratings,** optional and off by default. They need Massive's paid analyst add-on on the same Massive key. Not yet tested with a real paid plan.
 - **A contact email for SEC,** which asks every program that downloads filings for one. Setup fills it in from your Claude sign-in, and it goes only to SEC.
 
 Keys are kept in your Mac's Keychain, never in a file.
@@ -208,7 +209,7 @@ Nothing leaves your Mac except what this table lists (design, Technical Plan §1
 | Service | Key needed | Cost | What is sent |
 | :-- | :-- | :-- | :-- |
 | SEC EDGAR | None. Each request carries your contact email, which goes only to SEC | Free | Requests for the company's and its peers' filings |
-| Massive | Your free key | Free plan | The tickers researched and their peers, and whole-market daily prices |
+| Massive | Your free key | Free plan | The tickers researched and their peers, and whole-market daily prices. If you choose Massive's analyst add-on in Settings (paid; not yet tested with a real paid plan): also requests for analyst ratings on a company when you open its Analyst ratings view. |
 | FRED | Your free key | Free | Requests for five economic series |
 | Claude Code (Anthropic) or Codex (OpenAI) | Your own sign-in | Your existing plan | The text of filings and press releases, the numbers sent with that text, draft sections, a web search for recent news about the company, and, when you ask for a Dig deeper take, that page's numbers, news and analysts' ratings. Your plan's own privacy terms apply. Codex also loads your own `~/.codex/AGENTS.md` and sends it to OpenAI with each call (Codex has no setting to stop it). Tearsheet turns each tool's session history off. |
 | News sites | None | Free | Nothing unless you open a link. Tearsheet lists their articles as links and doesn't download them. |

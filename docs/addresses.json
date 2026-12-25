@@ -5,9 +5,9 @@
       "contacted"
     ],
     "by": "The engine",
-    "when": "When a report, Dig deeper, your watchlist, a price chart or grading needs prices, when you check your key, and in the background to fill in past prices",
-    "why": "Daily prices, stock splits, dividends, and the news on the Dig deeper page. Each request carries your Massive key",
-    "depends_on": "Your Massive key",
+    "when": "When a report, Dig deeper, your watchlist, a price chart or grading needs prices, when you check your key, in the background to fill in past prices, and, only with Massive's analyst add-on chosen, when you open a report's Analyst ratings view",
+    "why": "Daily prices, stock splits, dividends, and the news on the Dig deeper page. With the paid analyst add-on chosen, also analyst ratings, from its paths `/benzinga/v1/consensus-ratings` and `/benzinga/v1/ratings`. Not yet tested with a real paid plan. Each request carries your Massive key",
+    "depends_on": "Your Massive key. For analyst ratings, also Analyst ratings in Settings, Data keys",
     "setting": null,
     "app_row": "Massive",
     "readme_row": "Massive"

@@ -537,6 +537,7 @@ def test_the_pdf_leaves_out_analystdb_where_it_doesnt_answer():
         is None
     )
     assert pdf._analysts(None) is None
+    assert pdf._analysts({"state": "link"}) is None  # Massive's figures never reach a download
     quiet = pdf._analysts({"state": "missing", "note": "Analyst ratings: analystdb has none."})
     assert quiet == {"state": "quiet", "note": "Analyst ratings: analystdb has none."}
 
@@ -553,8 +554,9 @@ def test_the_pdf_has_analyst_figures_only_while_a_source_is_chosen(tmp_path):
     assert service.requests == []
     config.Settings(h.server.db.conn).set("analyst_source", "helper")
     assert block in _export(h, ready["report_id"], "pdf")["html"]
-    config.Settings(h.server.db.conn).set("analyst_source", "off")
-    assert block not in _export(h, ready["report_id"], "pdf")["html"]
+    for source in ("off", "massive"):
+        config.Settings(h.server.db.conn).set("analyst_source", source)
+        assert block not in _export(h, ready["report_id"], "pdf")["html"]
     h.server.close()
 
 

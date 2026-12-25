@@ -1,0 +1,21 @@
+{
+  "status": "OK",
+  "request_id": "example-request",
+  "count": 1,
+  "results": [
+    {
+      "ticker": "ZZZT",
+      "strong_buy_ratings": 41730519,
+      "buy_ratings": 20418263,
+      "hold_ratings": null,
+      "sell_ratings": 3092647,
+      "strong_sell_ratings": null,
+      "consensus_rating": "strong_sell",
+      "consensus_rating_value": 4.170639,
+      "consensus_price_target": 70418.63,
+      "high_price_target": null,
+      "low_price_target": 51836.29,
+      "price_target_contributors": 61940837
+    }
+  ]
+}

@@ -113,6 +113,26 @@ def test_alphavantage_daily_count_survives_a_restart(tmp_path):
 
 
 @respx.mock
+def test_an_answer_asked_for_unsaved_leaves_no_file_and_no_row(rawstore, database):
+    url = config.MASSIVE_BASE_URL + "/v2/reference/news"
+    respx.get(url).respond(json={"status": "OK", "results": []})
+
+    async def go(save: bool):
+        async with HttpClient(rawstore, "run-1", massive_key="K") as http:
+            return await http.fetch("massive", url, kind="news", save=save)
+
+    def logged() -> int:
+        return database.conn.execute("SELECT COUNT(*) FROM fetch_log").fetchone()[0]
+
+    unsaved = run(go(False))
+    assert unsaved.raw_hash == "" and unsaved.json() == {"status": "OK", "results": []}
+    assert stored_rows(database) == 0 and logged() == 0
+    assert [p for p in rawstore.raw_dir.rglob("*") if p.is_file()] == []
+    saved = run(go(True))
+    assert saved.raw_hash and stored_rows(database) == 1 and logged() == 1
+
+
+@respx.mock
 def test_retries_wait_2_4_8_then_fail(rawstore, clock):
     route = respx.get(SEC_URL).mock(return_value=httpx.Response(503))
 

@@ -1,10 +1,11 @@
 // The Analyst ratings view's state and the firms it shows (AnalystsPane.tsx). Its figures come
-// from analystdb through the engine (get_analysts), each with its text already written, so this
+// from the chosen source, analystdb or Massive, through the engine (get_analysts), each with its text already written, so this
 // file only picks what to show.
 
 import type { AnalystFirm, AnalystsView } from '../../shared/protocol'
 
-export type AnalystsTab = 'firms' | 'changes' | 'check'
+// `summary` is Massive's only; `firms` and `check` are analystdb's only.
+export type AnalystsTab = 'summary' | 'firms' | 'changes' | 'check'
 export type AnalystsSide = 'all' | 'buy' | 'hold' | 'sell'
 
 export interface AnalystsState {
@@ -36,7 +37,7 @@ export function firmsOn(firms: AnalystFirm[], side: AnalystsSide): AnalystFirm[]
 }
 
 // The count beside each side's button: analystdb's own, as the report's panel shows it.
-export function sideCount(view: AnalystsView, side: AnalystsSide): number {
+export function sideCount(view: Pick<AnalystsView, 'n_firms' | 'sides'>, side: AnalystsSide): number {
   if (side === 'all') return view.n_firms ?? 0
   return view.sides?.[side] ?? 0
 }

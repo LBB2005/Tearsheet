@@ -53,6 +53,7 @@ from tearsheet.protocol import (
     Tally,
 )
 from tearsheet.rawstore import RawStore
+from tearsheet.wording import ANALYSTS_UNTESTED
 
 if TYPE_CHECKING:
     from tearsheet.batch import Entry, Skip
@@ -140,12 +141,28 @@ HELPER = {
 }
 
 
+# Massive's row while its analyst add-on is the chosen source.
+MASSIVE_ANALYSTS = {
+    "cost": "Free plan. The analyst add-on is paid",
+    "sent": "With Massive's analyst add-on chosen: also requests for analyst ratings on a company "
+    f"when you open its Analyst ratings view. {ANALYSTS_UNTESTED.removesuffix('.')}",
+}
+
+
 def services(settings: config.Settings) -> list[dict[str, str]]:
     rows = list(SERVICES)
     if settings.get("news_articles") == "on":
         rows = [NEWS_READ if s["name"] == "News sites" else s for s in rows]
-    if analyst_source(settings) == "helper":
+    source = analyst_source(settings)
+    if source == "helper":
         rows.append(HELPER)
+    elif source == "massive":
+        rows = [
+            {**s, **MASSIVE_ANALYSTS, "sent": f"{s['sent']}. {MASSIVE_ANALYSTS['sent']}"}
+            if s["name"] == "Massive"
+            else s
+            for s in rows
+        ]
     return rows
 
 
@@ -153,9 +170,10 @@ ICLOUD_FOLDERS = ("Documents", "Desktop", "Library/Mobile Documents")
 # Requests answered off the request loop, because they can take minutes: grading and the full
 # price history fetch at Massive's calls-per-minute pace, and a Massive key check waits its turn
 # in the same queue.
-# get_analysts may wait up to analystdb's time limit (data/analystdb.py), so it never holds up
-# the requests behind it. plan_line and add_to_line may ask SEC for the filing list of every
-# company with a report (an update's plan check), at SEC's pace: about a minute for 500.
+# get_analysts may wait up to its source's time limit (45 seconds for Massive's,
+# data/analyst_massive.py), so it never holds up the requests behind it. plan_line and add_to_line
+# may ask SEC for the filing list of every company with a report (an update's plan check), at SEC's
+# pace: about a minute for 500.
 OFF_LOOP = frozenset(
     {
         "grade_due",
@@ -458,9 +476,18 @@ class Server:
         # The client for the analyst helper on this Mac, with its answers kept in memory. It is
         # asked only while it is the chosen source (data/analyst_sources.py). Tests put a
         # stand-in here; the tests' offline guard keeps the real one from reaching it.
+        from tearsheet.data.analyst_massive import MassiveAnalysts
         from tearsheet.data.analystdb import AnalystDB
 
         self.analystdb = AnalystDB()
+        # Massive's analyst add-on, asked only for the side view and only while it is chosen.
+        self.massive_analysts = MassiveAnalysts(
+            lambda: self.http_factory(
+                f"analysts-{uuid.uuid4().hex[:8]}", self.db.conn, self.rawstore
+            ),
+            config.Settings(self.db.conn),
+            lambda: bool(config.get_key("massive")),
+        )
         mark_interrupted(self.db.conn)
 
     # --- the defaults: live data and the user's AI tool -----------------------------------------
@@ -539,7 +566,7 @@ class Server:
                     live=LiveData(http, rawstore, conn, fred_key=fred),
                     settings=settings,
                     rawstore=rawstore,
-                    analystdb=chosen(settings, self.analystdb),
+                    analystdb=chosen(settings, self.analystdb, self.massive_analysts),
                     fred_key=bool(fred),
                     massive_key=bool(massive),
                 )
@@ -2008,7 +2035,7 @@ class Server:
 
     def _analysts(self):
         """The source of analyst ratings chosen now (data/analyst_sources.py)."""
-        return chosen(config.Settings(self.db.conn), self.analystdb)
+        return chosen(config.Settings(self.db.conn), self.analystdb, self.massive_analysts)
 
     async def _analyst_panel(self, report: dict, run_id: str, created_at: str):
         """The chosen source's panel for a report, as of its price date: its figures or the
@@ -2090,7 +2117,10 @@ class Server:
         """The chosen source's view of a report's company for the side panel
         (protocol.AnalystsView), as of the report's price date. No source chosen is an answer
         (state "off"), and so is a helper that isn't running (state "down" with its quiet note);
-        neither is an error. Answered off the request loop (OFF_LOOP)."""
+        neither is an error. Massive's source is also handed the company's known splits, so it
+        never shows a target in old share units. Answered off the request loop (OFF_LOOP)."""
+        from tearsheet.data.prices import PriceStore
+
         row = self.db.conn.execute(
             "SELECT report_id, run_id, created_at FROM reports WHERE report_id = ?",
             (p.report_id,),
@@ -2107,7 +2137,14 @@ class Server:
             raise EngineError("ENGINE_ERROR", f"No report {p.report_id}.")
         ticker = str(json.loads(stored[0]).get("ticker") or "")
         day = self._report_day(row["run_id"], row["created_at"])
-        view = await self._analysts().view(ticker, day)
+        source = self._analysts()
+        if source is self.massive_analysts:
+            _, cik, _ = self._report_target(p.report_id)
+            view = await source.view(ticker, day, PriceStore(self.db.conn).splits(cik))
+        else:
+            # The fields only Massive's view fills.
+            empty = {"summary": None, "summary_notes": [], "changes_line": None}
+            view = {**await source.view(ticker, day), "source": "helper", **empty}
         return {**view, "report_id": row["report_id"], "ticker": ticker}
 
     # --- Dig deeper (dig/) -------------------------------------------------------------------

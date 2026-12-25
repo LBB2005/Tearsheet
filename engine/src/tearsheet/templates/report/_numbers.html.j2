@@ -218,7 +218,8 @@
     its price date: the street's view, never part of the rating, score or range. The firms by
     side, the targets, and the analysts' low to high target bar under, marking Tearsheet's base
     value and the price. Every part opens the side panel's Analyst ratings view. When analystdb
-    can't answer, the part is one quiet line; without `analysts` there is none at all. #}
+    can't answer, the part is one quiet line; without `analysts` there is none at all. With
+    Massive's add-on chosen it is a line that opens the side view, with no figures. #}
 {%- if analysts %}
 {%- set a = analysts %}
 <section class="p" id="analysts">
@@ -247,6 +248,9 @@
 <div class="akeys"><span><i class="k-band"></i>analysts, low to high</span>{% if t.mean is number %}<span><i class="k-avg"></i>average</span>{% endif %}{% if t.median is number %}<span><i class="k-med"></i>median</span>{% endif %}{% if base is not none %}<span><i class="k-base"></i>Tearsheet base {{ dollars(base) }}</span>{% endif %}{% if px is not none %}<span><i class="k-px"></i>price {{ dollars(px) }}</span>{% endif %}</div>{% endcall %}
 {%- endif %}
 <p class="fine">Source: analystdb, {{ a.n_firms }} firms, as of {{ a.asof_text }}. {{ ADVICE_SHORT }}</p>
+{%- elif a.state == "link" %}
+<h4><span>Analyst ratings</span></h4>
+{% call hot("analysts", none, "") %}<span class="small">From Massive. Open the side view.</span>{% endcall %}
 {%- else %}
 <p class="small">{{ a.note }}</p>
 {%- endif %}

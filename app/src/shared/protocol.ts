@@ -519,6 +519,9 @@ export type RedFlags1 = RedFlagItem[] | null;
 export type RedFlagsReadout = string | null;
 export type Economy = EconomyItem[] | null;
 export type Tables = ReportTable[];
+export type Label11 = string;
+export type Text6 = string;
+export type Readout13 = string;
 export type ReportId14 = string;
 export type Ticker12 = string;
 export type State9 = "ok" | "down" | "missing" | "off";
@@ -535,6 +538,10 @@ export type TracksAsofText1 = string | null;
 export type Changes1 = AnalystChange[] | null;
 export type ChangesNote1 = string | null;
 export type CheckNote1 = string | null;
+export type Source3 = "helper" | "massive";
+export type Summary1 = AnalystSummaryRow[] | null;
+export type SummaryNotes = string[];
+export type ChangesLine = string | null;
 export type ReportId15 = string;
 export type Kind1 = "pdf" | "pptx" | "xlsx";
 export type FileName = string;
@@ -609,7 +616,7 @@ export type Result = "Pending" | "Not judged" | "Passes" | "Fails" | "Unclear";
 export type Line = string;
 export type Note13 = string | null;
 export type Spans = LogSpan[];
-export type Label11 =
+export type Label12 =
   "Too early to tell" | "Works so far" | "Works so far, after a failed batch" | "Does not work" | "Cannot tell yet";
 export type Why = string;
 export type Batches = LogBatch[];
@@ -656,7 +663,7 @@ export type SetupDone = boolean;
 export type FredSkipped = boolean;
 export type Services = Service2[];
 export type WatchNotifications = boolean;
-export type AnalystSource = "off" | "helper";
+export type AnalystSource = "off" | "helper" | "massive";
 export type Proof = string;
 export type Started = boolean;
 export type Tool3 = "claude" | "codex";
@@ -789,7 +796,7 @@ export type Move1 = number | null;
 export type Age1 = boolean;
 export type Kind3 =
   "outside" | "trigger" | "near_trigger" | "moved" | "slot_open" | "no_report" | "stale" | "left_index";
-export type Text6 = string;
+export type Text7 = string;
 export type Cik25 = number;
 export type WatchTicker = string;
 export type WatchCompany = string;
@@ -847,7 +854,7 @@ export type Side2 = string;
 export type CloseDate4 = string;
 export type Price4 = number | null;
 export type Level = number | null;
-export type Text7 = string;
+export type Text8 = string;
 export type CreatedAt5 = string;
 export type Seen = boolean;
 export type Dates3 = string[];
@@ -856,7 +863,7 @@ export type Events = WatchEvent[];
 export type Notify = boolean;
 
 /**
- * App-engine protocol, version 15.
+ * App-engine protocol, version 16.
  */
 export interface TearsheetProtocol {
   [k: string]: unknown;
@@ -2059,10 +2066,20 @@ export interface ReportNumbers {
   tables: Tables;
 }
 /**
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "AnalystSummaryRow".
+ */
+export interface AnalystSummaryRow {
+  label: Label11;
+  text: Text6;
+  readout: Readout13;
+}
+/**
  * The side view's answer (get_analysts). It is a model of its own because Dig deeper stores
  * ReportAnalysts, and the replay compares every field of a stored page with a rebuilt one: a
- * field added there would fail every page already stored. `state` "off" (no source is chosen,
- * data/analyst_sources.py) comes with its line and no figures.
+ * field added there would fail every page already stored. `state` "off" (no source is chosen, or
+ * Massive has nothing to ask with: data/analyst_sources.py, data/analyst_massive.py) comes with
+ * its line and no figures.
  *
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
  * via the `definition` "AnalystsView".
@@ -2087,6 +2104,10 @@ export interface AnalystsView {
   changes_note: ChangesNote1;
   check: AnalystCheck | null;
   check_note: CheckNote1;
+  source: Source3;
+  summary: Summary1;
+  summary_notes: SummaryNotes;
+  changes_line: ChangesLine;
 }
 /**
  * export_report's answer: the file's name, and either the print page (pdf: the app prints
@@ -2270,7 +2291,7 @@ export interface LogBatch {
  * via the `definition` "LogTotals".
  */
 export interface LogTotals {
-  label: Label11;
+  label: Label12;
   why: Why;
   batches: Batches;
 }
@@ -2713,7 +2734,7 @@ export interface WatchAlertSettings {
  */
 export interface WatchReason {
   kind: Kind3;
-  text: Text6;
+  text: Text7;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2835,7 +2856,7 @@ export interface WatchEvent {
   close_date: CloseDate4;
   price: Price4;
   level: Level;
-  text: Text7;
+  text: Text8;
   created_at: CreatedAt5;
   seen: Seen;
 }
@@ -2859,4 +2880,4 @@ export interface WatchChanged {
   notify: Notify;
 }
 
-export const PROTOCOL_VERSION = 15
+export const PROTOCOL_VERSION = 16

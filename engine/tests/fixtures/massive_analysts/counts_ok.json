@@ -1,0 +1,38 @@
+{
+  "status": "OK",
+  "request_id": "example-request",
+  "count": 2,
+  "results": [
+    {
+      "ticker": "ZZZU",
+      "strong_buy_ratings": 41790790,
+      "buy_ratings": 20478534,
+      "hold_ratings": 17411219,
+      "sell_ratings": 3152918,
+      "strong_sell_ratings": 1900646,
+      "ratings_contributors": 84493023,
+      "consensus_rating": "strong_sell",
+      "consensus_rating_value": 4.170639,
+      "consensus_price_target": 70418.63,
+      "high_price_target": 93527.41,
+      "low_price_target": 51836.29,
+      "price_target_contributors": 62001108
+    },
+    {
+      "ticker": "ZZZT",
+      "strong_buy_ratings": 41730519,
+      "buy_ratings": 20418263,
+      "hold_ratings": 17350948,
+      "sell_ratings": 3092647,
+      "strong_sell_ratings": 1840375,
+      "ratings_contributors": 84432752,
+      "consensus_rating": "strong_sell",
+      "consensus_rating_value": 4.170639,
+      "consensus_price_target": 70418.63,
+      "high_price_target": 93527.41,
+      "low_price_target": 51836.29,
+      "price_target_contributors": 61940837
+    }
+  ],
+  "next_url": "https://api.massive.com/benzinga/v1/consensus-ratings/ZZZT?cursor=made-up-cursor-27"
+}

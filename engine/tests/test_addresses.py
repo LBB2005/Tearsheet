@@ -8,7 +8,8 @@ import json
 import re
 from pathlib import Path
 
-from tearsheet import server
+from tearsheet import config, server
+from tearsheet.wording import ANALYSTS_UNTESTED
 from tests.test_docs_links import ADDRESSES_PAGE, ROOT, section
 
 ENGINE = ROOT / "engine/src/tearsheet"
@@ -69,6 +70,20 @@ def test_every_contacted_site_has_its_readme_row():
 def test_every_contacted_site_has_its_in_app_row():
     rows = {r["name"] for r in (*server.SERVICES, server.NEWS_READ, server.HELPER)}
     assert {site: e["app_row"] for site, e in CONTACTED.items() if e["app_row"] not in rows} == {}
+
+
+def test_the_massive_entry_and_the_page_name_analyst_ratings_with_the_honesty_line():
+    line = ANALYSTS_UNTESTED.rstrip(".")
+    words = " ".join(str(v) for v in LISTED["api.massive.com"].values())
+    page = " ".join((ROOT / ADDRESSES_PAGE).read_text().split())
+    for text in (words, page):
+        assert "analyst ratings" in text and line in text
+        for path in (config.MASSIVE_ANALYST_COUNTS, config.MASSIVE_ANALYST_CHANGES):
+            assert path.removesuffix("/{ticker}") in text
+    assert (
+        "Massive's analyst add-on carries Benzinga's ratings. For analyst ratings Tearsheet asks "
+        "Massive only." in page
+    )
 
 
 def test_the_news_sites_entry_points_at_the_shipped_list():

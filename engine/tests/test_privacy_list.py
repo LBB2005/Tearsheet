@@ -19,7 +19,8 @@ def test_the_list_names_both_ai_tools_and_only_services_still_used(database):
     assert "Codex (OpenAI)" in text and "Claude Code (Anthropic)" in text
     assert "web search" in text  # the AI tool searches the web for news links
     assert "goes only to SEC" in text
-    # No longer contacted: iShares (M3), Alpha Vantage (unused), Benzinga (never chosen).
+    # No longer contacted: iShares (M3) and Alpha Vantage (unused). Benzinga never is: for analyst
+    # ratings Tearsheet asks Massive, whose add-on carries Benzinga's.
     for gone in ("iShares", "Alpha Vantage", "Benzinga"):
         assert gone not in text
     # Codex always sends the user's own instruction file (ai/codex.py, USER_INSTRUCTION_FILES).
@@ -66,3 +67,31 @@ def test_the_helper_is_listed_only_while_it_is_chosen(database):
     }
     settings.set("analyst_source", "off")
     assert server.HELPER not in server.services(settings)
+
+
+def test_the_massive_row_names_analyst_ratings_only_while_it_is_the_source(database):
+    settings = config.Settings(database.conn)
+
+    def massive() -> dict[str, str]:
+        (row,) = (r for r in server.services(settings) if r["name"] == "Massive")
+        return row
+
+    plain = {
+        "name": "Massive",
+        "key": "Your free key",
+        "cost": "Free plan",
+        "sent": "The tickers researched and their peers, and whole-market daily prices",
+    }
+    for source in ("off", "helper"):
+        settings.set("analyst_source", source)
+        assert massive() == plain
+    settings.set("analyst_source", "massive")
+    assert massive() == {
+        **plain,
+        "cost": "Free plan. The analyst add-on is paid",
+        "sent": f"{plain['sent']}. With Massive's analyst add-on chosen: also requests for analyst "
+        "ratings on a company when you open its Analyst ratings view. Not yet tested with a real "
+        "paid plan",
+    }
+    rows = server.services(settings)
+    assert len(rows) == len(server.SERVICES) and "Benzinga" not in str(rows)

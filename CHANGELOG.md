@@ -12,13 +12,16 @@ All notable changes to Tearsheet are listed here. The format follows
   and as a failure, written before any prediction was graded.
 - [What leaves your Mac](docs/what-leaves-your-mac.md): every site Tearsheet contacts or opens in your
   browser, and what the list cannot promise. A test fails when the code names a site that is not listed.
+- Analyst ratings from Massive's paid analyst add-on, as a second choice in Settings, Data keys. They
+  show only in a report's Analyst ratings view and are never saved. Not yet tested with a real paid
+  plan.
 - A lock on the rule files. A changed rule file with no new version fails a test, and a report made
   under edited rating rules logs no official prediction and says so.
 
 ### Changed
 
-- Analyst ratings are off until you choose a source for them in Settings, Data keys. The one choice
-  so far is a helper program of your own on your Mac.
+- Analyst ratings are off until you choose a source for them in Settings, Data keys. One choice is
+  a helper program of your own on your Mac.
 - The prediction log shows its totals batch by batch as soon as grades exist, with a margin of error
   beside every figure that has one, under one of five labels that starts at "Too early to tell". Only
   a batch's 12-month result is judged. A prediction that could not be graded says so.

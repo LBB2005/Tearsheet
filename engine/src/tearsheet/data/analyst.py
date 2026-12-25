@@ -2,8 +2,11 @@
 
 Phase 0 (2026-11-05) found Alpha Vantage's company overview, the planned free source, is now
 a premium endpoint. Liam chose to leave the consensus out for now: `consensus` says it isn't
-available, and only this function's body changes when a source is chosen (Benzinga through
-Massive, or another free provider).
+available, and only this function's body changes if a free source is found.
+
+Massive's analyst figures don't go here. What this file returns is stored in the report, and
+nothing from Massive's analyst add-on is stored: it shows in the side view only
+(data/analyst_massive.py).
 """
 
 from __future__ import annotations

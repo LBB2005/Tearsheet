@@ -798,13 +798,28 @@ class ReportAnalysts(Strict):
     check_note: str | None
 
 
+class AnalystSummaryRow(Strict):
+    label: str
+    text: str
+    readout: str
+
+
 class AnalystsView(ReportAnalysts):
     """The side view's answer (get_analysts). It is a model of its own because Dig deeper stores
     ReportAnalysts, and the replay compares every field of a stored page with a rebuilt one: a
-    field added there would fail every page already stored. `state` "off" (no source is chosen,
-    data/analyst_sources.py) comes with its line and no figures."""
+    field added there would fail every page already stored. `state` "off" (no source is chosen, or
+    Massive has nothing to ask with: data/analyst_sources.py, data/analyst_massive.py) comes with
+    its line and no figures."""
 
     state: Literal["ok", "down", "missing", "off"]
+    # Whose view it is. "helper" with no source chosen, too.
+    source: Literal["helper", "massive"]
+    # Massive's figures, one row each. They travel only here, already written as text: the count
+    # fields above are whole numbers, where a missing one could turn into a 0.
+    summary: list[AnalystSummaryRow] | None
+    # The lines under the summary, and the one above the changes when a split hid a target.
+    summary_notes: list[str]
+    changes_line: str | None
 
 
 class Updated(Strict):
@@ -1067,7 +1082,7 @@ class SettingsResult(Strict):
     # Mac notifications for watchlist alerts.
     watch_notifications: bool = True
     # Where analyst ratings come from; off until one is chosen.
-    analyst_source: Literal["off", "helper"] = "off"
+    analyst_source: Literal["off", "helper", "massive"] = "off"
 
 
 # --- the watchlist's results (watchlist.py) -----------------------------------------------------
@@ -1933,6 +1948,7 @@ ALL_MODELS: tuple[type[BaseModel], ...] = (
     AnalystCheckRow,
     AnalystCheck,
     ReportAnalysts,
+    AnalystSummaryRow,
     AnalystsView,
     ExportResult,
     ExportAllResult,

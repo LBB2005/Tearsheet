@@ -5,6 +5,10 @@
 export const ADVICE_SHORT = 'General research, not personalised investment advice.'
 export const ADVICE_LINE = `${ADVICE_SHORT} Check the sources and make your own decisions.`
 
+// Said wherever Massive's analyst add-on is described, until someone whose Massive plan has it has
+// seen the side view work (engine wording.py).
+export const ANALYSTS_UNTESTED = 'Not yet tested with a real paid plan.'
+
 // Under Dig deeper's AI take, in its Next move box: the Buy price is code's (engine wording.py).
 export const TAKE_LINE = 'The Buy price is the report’s, worked out by code. The AI never sets a price.'
 

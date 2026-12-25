@@ -2,9 +2,10 @@
 needed, so a change in Settings takes effect without a restart.
 
 Off, the default, asks nothing. The helper is a program of the user's own on this Mac
-(data/analystdb.py). Every source answers the same three questions: `panel`, the figures for the
-panel inside a report and for the PDF; `view`, the side view's; and `saved_view`, the side view's
-with each answer saved, for Dig deeper."""
+(data/analystdb.py). Massive is its paid analyst add-on, for the side view only
+(data/analyst_massive.py). Every source answers the same three questions: `panel`, the figures for
+the panel inside a report and for the PDF; `view`, the side view's; and `saved_view`, the side
+view's with each answer saved, for Dig deeper."""
 
 from __future__ import annotations
 
@@ -23,13 +24,13 @@ def analyst_source(settings: Settings) -> str:
     return stored if stored in ANALYST_SOURCES else "off"
 
 
-def chosen(settings: Settings, helper: Any) -> Any:
-    """The source to ask now. `helper` is the engine's one client for the program on this Mac,
-    given back as it is when that is the choice."""
-    return helper if analyst_source(settings) == "helper" else NoSource()
+def chosen(settings: Settings, helper: Any, massive: Any = None) -> Any:
+    """The source to ask now. `helper` is the engine's one client for the program on this Mac and
+    `massive` its one Massive source, each given back as it is when that is the choice."""
+    return {"helper": helper, "massive": massive}.get(analyst_source(settings)) or NoSource()
 
 
-def _figureless(state: str, note: str, ticker: str, day: date) -> dict[str, Any]:
+def _figureless(state: str, note: str | None, ticker: str, day: date) -> dict[str, Any]:
     """A side view's answer with a line in place of figures."""
     return {
         "state": state,

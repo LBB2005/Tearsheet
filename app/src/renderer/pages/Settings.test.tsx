@@ -389,13 +389,32 @@ describe('Data keys', () => {
     await user.click(topic('Data keys'))
     const source = screen.getByRole('combobox', { name: 'Analyst ratings' })
     expect(source).toHaveDisplayValue('Off')
-    expect(within(source).getAllByRole('option').map((o) => o.textContent)).toEqual(['Off', 'A helper program on this Mac'])
+    expect(within(source).getAllByRole('option').map((o) => o.textContent)).toEqual(['Off', 'A helper program on this Mac', 'Massive’s analyst add-on (paid)'])
     expect(screen.getByText('Tearsheet asks no analyst source.')).toBeInTheDocument()
     bridge.getSettings.mockResolvedValue(ok(settings({ analyst_source: 'helper' })))
     await user.selectOptions(source, 'A helper program on this Mac')
     expect(bridge.setSetting).toHaveBeenCalledWith('analyst_source', 'helper')
     expect(await screen.findByText('Asks a program of your own at 127.0.0.1:8765 on this Mac. Tearsheet does not come with one.')).toBeInTheDocument()
     expect(source).toHaveDisplayValue('A helper program on this Mac')
+  })
+
+  test('Massive’s analyst add-on is a choice that says it is not tested, and Off then Massive asks again', async () => {
+    const line = 'Uses your Massive key. Needs Massive’s paid analyst add-on. Not yet tested with a real paid plan.'
+    const { user } = await openSettings({ analyst_source: 'massive' })
+    await user.click(topic('Data keys'))
+    const source = screen.getByRole('combobox', { name: 'Analyst ratings' })
+    expect(source).toHaveDisplayValue('Massive’s analyst add-on (paid)')
+    expect(screen.getByText(line)).toBeInTheDocument()
+    bridge.getSettings.mockResolvedValue(ok(settings({ analyst_source: 'off' })))
+    await user.selectOptions(source, 'Off')
+    expect(await screen.findByText('Tearsheet asks no analyst source.')).toBeInTheDocument()
+    bridge.getSettings.mockResolvedValue(ok(settings({ analyst_source: 'massive' })))
+    await user.selectOptions(source, 'Massive’s analyst add-on (paid)')
+    expect(await screen.findByText(line)).toBeInTheDocument()
+    expect(bridge.setSetting.mock.calls).toEqual([
+      ['analyst_source', 'off'],
+      ['analyst_source', 'massive']
+    ])
   })
 
   test('a new analyst source shows in the report that was already open', async () => {
