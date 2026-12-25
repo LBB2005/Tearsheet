@@ -2,15 +2,16 @@
 // (setup/KeyCard.tsx), and Alpha Vantage, which isn't used yet, saved as it is and shown only with
 // the author_tools setting on (launch-readiness S3: only Tearsheet's author has one). One row each: the
 // key's name and what it gives, whether it is added, and Add key or Replace key. Keys are never
-// shown: the window lets go of a key once the engine has it.
+// shown: the window lets go of a key once the engine has it. Under Massive's row is the source of
+// analyst ratings, off until one is chosen.
 
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 
-import type { Keys } from '../../shared/protocol'
+import type { AnalystSource, Keys } from '../../shared/protocol'
 import { KEY_TEXT, KeyCard } from '../setup/KeyCard'
 import { at, Changes, ExternalIcon, Spinner } from '../setup/parts'
 import type { KeyService } from '../setup/helpers'
-import { Label, Standing } from './General'
+import { Label, PopUp, Standing } from './General'
 
 const KEYS: { service: KeyService | 'alphavantage'; name: string; what: string }[] = [
   { service: 'massive', name: 'Massive', what: 'Prices' },
@@ -24,7 +25,13 @@ type KeyState = 'set' | 'missing' | 'refused' | 'locked'
 
 const STATE_TEXT: Record<KeyState, string> = { set: 'Added', missing: 'Not added', refused: 'Not accepted', locked: 'Locked in Keychain' }
 
-export function KeysPanel({ keys, rejected, authorTools = false, onSaved }: { keys: Keys; rejected: string[]; authorTools?: boolean; onSaved: () => Promise<void> }) {
+// Each source of analyst ratings: its name in the menu, and the line under it while it is chosen.
+const SOURCES: { source: AnalystSource; name: string; line: string }[] = [
+  { source: 'off', name: 'Off', line: 'Tearsheet asks no analyst source.' },
+  { source: 'helper', name: 'A helper program on this Mac', line: 'Asks a program of your own at 127.0.0.1:8765 on this Mac. Tearsheet does not come with one.' }
+]
+
+export function KeysPanel({ keys, rejected, analysts, authorTools = false, onSaved }: { keys: Keys; rejected: string[]; analysts: AnalystSource; authorTools?: boolean; onSaved: () => Promise<void> }) {
   const state = (service: string): KeyState =>
     keys[service] === 'locked' ? 'locked' : keys[service] !== 'set' ? 'missing' : rejected.includes(service) ? 'refused' : 'set'
   return (
@@ -33,7 +40,10 @@ export function KeysPanel({ keys, rejected, authorTools = false, onSaved }: { ke
         service === 'alphavantage' ? (
           <PlainKeyRow key={service} name={name} what={what} state={state(service)} onSaved={onSaved} />
         ) : (
-          <KeyRow key={service} service={service} name={name} what={what} state={state(service)} onSaved={onSaved} />
+          <Fragment key={service}>
+            <KeyRow service={service} name={name} what={what} state={state(service)} onSaved={onSaved} />
+            {service === 'massive' && <AnalystsRow source={analysts} onSaved={onSaved} />}
+          </Fragment>
         )
       )}
       <div className="sline">
@@ -95,6 +105,36 @@ function KeyRow({ service, name, what, state, onSaved }: { service: KeyService; 
         </div>
       )}
     </div>
+  )
+}
+
+// Where analyst ratings come from, as a pop-up menu. While the choice is saved, the menu keeps
+// showing it.
+function AnalystsRow({ source, onSaved }: { source: AnalystSource; onSaved: () => Promise<void> }) {
+  const [saving, setSaving] = useState<AnalystSource | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const shown = saving ?? source
+  const choose = async (next: AnalystSource) => {
+    if (saving || next === source) return
+    setSaving(next)
+    setProblem(null)
+    const reply = await window.tearsheet.setSetting('analyst_source', next).catch(() => null)
+    if (reply?.ok) await onSaved()
+    else setProblem(reply?.error?.message || 'It wasn’t saved. Try again.')
+    setSaving(null)
+  }
+  return (
+    <>
+      <div className="sline">
+        <Label id="set-analysts" title="Analyst ratings" help={SOURCES.find((s) => s.source === shown)?.line} />
+        <PopUp labelledBy="set-analysts" value={shown} disabled={saving !== null} options={SOURCES.map((s) => [s.source, s.name])} onChange={(v) => void choose(v as AnalystSource)} />
+      </div>
+      {problem && (
+        <p className="fine bad sfine" role="alert">
+          {problem}
+        </p>
+      )}
+    </>
   )
 }
 

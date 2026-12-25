@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from pydantic import BaseModel, ValidationError
 
 from tearsheet import ENGINE_VERSION, METHOD_CODE_VERSION, config
+from tearsheet.data.analyst_sources import analyst_source, chosen
 from tearsheet.db import open_database
 from tearsheet.protocol import (
     ENGINE_ERROR_CODE,
@@ -127,10 +128,23 @@ NEWS_READ = {
 }
 
 
+# The analyst helper's row, listed only while it is the chosen source.
+HELPER = {
+    "name": "A helper program on this Mac",
+    "key": "None",
+    "cost": "Free",
+    "sent": "Requests for analyst ratings on the companies you research go to 127.0.0.1:8765 on "
+    "this Mac. They do not leave it",
+}
+
+
 def services(settings: config.Settings) -> list[dict[str, str]]:
+    rows = list(SERVICES)
     if settings.get("news_articles") == "on":
-        return [NEWS_READ if s["name"] == "News sites" else s for s in SERVICES]
-    return SERVICES
+        rows = [NEWS_READ if s["name"] == "News sites" else s for s in rows]
+    if analyst_source(settings) == "helper":
+        rows.append(HELPER)
+    return rows
 
 
 ICLOUD_FOLDERS = ("Documents", "Desktop", "Library/Mobile Documents")
@@ -439,8 +453,9 @@ class Server:
         self.line_sleep_s = LINE_SLEEP_S
         # The plan's usage as the last run's AI calls said, by run id (batch.py's Reading).
         self.last_usage: tuple[str, dict[str, Any]] | None = None
-        # analystdb, Liam's local analyst-ratings API, with its answers kept in memory. Tests
-        # put a stand-in here; the tests' offline guard keeps the real one from reaching it.
+        # The client for the analyst helper on this Mac, with its answers kept in memory. It is
+        # asked only while it is the chosen source (data/analyst_sources.py). Tests put a
+        # stand-in here; the tests' offline guard keeps the real one from reaching it.
         from tearsheet.data.analystdb import AnalystDB
 
         self.analystdb = AnalystDB()
@@ -522,7 +537,7 @@ class Server:
                     live=LiveData(http, rawstore, conn, fred_key=fred),
                     settings=settings,
                     rawstore=rawstore,
-                    analystdb=self.analystdb,
+                    analystdb=chosen(settings, self.analystdb),
                     fred_key=bool(fred),
                     massive_key=bool(massive),
                 )
@@ -1989,17 +2004,21 @@ class Server:
         day = run_price_date(self.db.conn, run_id)
         return day or datetime.fromisoformat(created_at).astimezone(EASTERN).date()
 
+    def _analysts(self):
+        """The source of analyst ratings chosen now (data/analyst_sources.py)."""
+        return chosen(config.Settings(self.db.conn), self.analystdb)
+
     async def _analyst_panel(self, report: dict, run_id: str, created_at: str):
-        """analystdb's panel for a report (data/analystdb.py), as of its price date: its figures
-        or the quiet line. None, and so no panel at all, if anything here goes wrong: it never
-        fails or changes the report itself."""
+        """The chosen source's panel for a report, as of its price date: its figures or the
+        quiet line. None, and so no panel at all, with no source chosen or if anything here goes
+        wrong: it never fails or changes the report itself."""
         ticker = str(report.get("ticker") or "")
         if not ticker:
             return None
         try:
-            return await self.analystdb.panel(ticker, self._report_day(run_id, created_at))
+            return await self._analysts().panel(ticker, self._report_day(run_id, created_at))
         except Exception:  # noqa: BLE001 - logged; the report opens as it always has
-            log.exception("analystdb's panel for %s", ticker)
+            log.exception("the analyst panel for %s", ticker)
             return None
 
     def _report_target(self, report_id: str) -> tuple[str, int, str]:
@@ -2066,9 +2085,10 @@ class Server:
         return {"report_id": row["report_id"], "ticker": ticker, **views}
 
     async def m_get_analysts(self, p) -> dict[str, Any]:
-        """analystdb's view of a report's company for the side panel (protocol.ReportAnalysts),
-        as of the report's price date. analystdb being off is an answer (state "down" with its
-        quiet note), not an error. Answered off the request loop (OFF_LOOP)."""
+        """The chosen source's view of a report's company for the side panel
+        (protocol.AnalystsView), as of the report's price date. No source chosen is an answer
+        (state "off"), and so is a helper that isn't running (state "down" with its quiet note);
+        neither is an error. Answered off the request loop (OFF_LOOP)."""
         row = self.db.conn.execute(
             "SELECT report_id, run_id, created_at FROM reports WHERE report_id = ?",
             (p.report_id,),
@@ -2084,7 +2104,8 @@ class Server:
         if row is None or stored is None:
             raise EngineError("ENGINE_ERROR", f"No report {p.report_id}.")
         ticker = str(json.loads(stored[0]).get("ticker") or "")
-        view = await self.analystdb.view(ticker, self._report_day(row["run_id"], row["created_at"]))
+        day = self._report_day(row["run_id"], row["created_at"])
+        view = await self._analysts().view(ticker, day)
         return {**view, "report_id": row["report_id"], "ticker": ticker}
 
     # --- Dig deeper (dig/) -------------------------------------------------------------------
@@ -3252,6 +3273,7 @@ class Server:
             "setup_done": setup_done == "1",
             "fred_skipped": settings.get("fred_skipped") == "1",
             "watch_notifications": settings.get("watch_notifications") != "off",
+            "analyst_source": analyst_source(settings),
             "services": services(settings),
             "price_download": self._price_download(settings, have_key=keys["massive"] == "set"),
             # The check under way, so a window that reloads mid-check shows the real count.

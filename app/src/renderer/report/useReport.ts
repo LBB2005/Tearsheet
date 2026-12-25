@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { ViewId } from '../../main/navigation'
-import type { ReportResult, ReportSummary } from '../../shared/protocol'
+import type { AnalystSource, ReportResult, ReportSummary } from '../../shared/protocol'
 import type { Split } from '../chart/split'
 import { markReportSeen, reportEntrance, splitOutMs } from '../motion'
 import type { Notice } from '../overlays/Toast'
@@ -36,7 +36,8 @@ export interface ReportPage {
   // out by the frame's own width (view.ts), so the chart opening, closing or resizing never
   // loads it again, and the reader keeps their place.
   report: ReportResult | null
-  // Names the text frame's load: a new one (another report, or Try again) replaces the frame.
+  // Names the text frame's load: a new one (another report, another source of analyst ratings, or
+  // Try again) replaces the frame.
   // Another view doesn't (frameView.ts), nor the window crossing 1,100 px: the report lays itself
   // out by its own width.
   textKey: string
@@ -101,6 +102,9 @@ interface Options {
   notify: (title: string, text?: string, tone?: Notice['tone']) => void
   // Changes when the sidebar's list does, so a newly written report joins the menu.
   refresh?: unknown
+  // The chosen source of analyst ratings. The report's page holds that source's panel, so a
+  // report opened before the choice changed loads again.
+  analysts?: AnalystSource
 }
 
 // A claim's sentence, its sources and its section, found by its Flag link. The report's HTML is
@@ -129,7 +133,7 @@ export function claimOf(html: string | undefined, claimId: string): Pick<FlagReq
   }
 }
 
-export function useReport({ reportId, wide, active, notify, refresh }: Options): ReportPage {
+export function useReport({ reportId, wide, active, notify, refresh, analysts = 'off' }: Options): ReportPage {
   const [loaded, setLoaded] = useState<ReportResult | null>(null)
   const [textKey, setTextKey] = useState('')
   const [numbersDoc, setNumbersDoc] = useState<{ key: string; doc: ReportResult } | null>(null)
@@ -172,7 +176,7 @@ export function useReport({ reportId, wide, active, notify, refresh }: Options):
   // back to the page doesn't reload a report already showing as asked.
   const latest = useRef(0)
   const shownKey = useRef('')
-  const key = JSON.stringify([reportId, asked])
+  const key = JSON.stringify([reportId, asked, analysts])
 
   useEffect(() => {
     if (!active || !reportId) return

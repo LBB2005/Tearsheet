@@ -208,6 +208,16 @@ describe('when analystdb can’t answer', () => {
     expect(await view.findByText('Analyst ratings: analystdb has none for AMD as of 6 Nov 2026.')).toBeInTheDocument()
   })
 
+  test('with no source chosen it says so, with nothing to try again', async () => {
+    bridge.getAnalysts.mockResolvedValue(ok(analysts('r-aapl-2', { ...quiet('off'), note: 'Analyst ratings are off. Choose a source in Settings.' })))
+    await reportOpen()
+    openView('analysts', 'firms')
+    const view = await pane()
+    expect(await view.findByText('Analyst ratings are off. Choose a source in Settings.')).toBeInTheDocument()
+    expect(view.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(view.queryByRole('tab')).toBeNull()
+  })
+
   test('an engine that doesn’t answer gives the usual message', async () => {
     bridge.getAnalysts.mockResolvedValueOnce(fail('The engine stopped.'))
     const { user } = await reportOpen()
@@ -228,6 +238,6 @@ describe('when analystdb can’t answer', () => {
   })
 })
 
-function quiet(state: 'down' | 'missing') {
+function quiet(state: 'down' | 'missing' | 'off') {
   return { state, sides: null, target: null, n_firms: null, firms: null, changes: null, check: null, ranked_of: null, tracks_asof_text: null } as const
 }

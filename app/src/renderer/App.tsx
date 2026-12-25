@@ -312,7 +312,7 @@ export function App() {
     startSafetyCheck
   })
   const { run, onNote } = report
-  const reportPage = useReport({ reportId: openReport, wide, active: page === 'report', notify, refresh: companies })
+  const reportPage = useReport({ reportId: openReport, wide, active: page === 'report', notify, refresh: companies, analysts: bootSettings?.analyst_source })
   // The sidebar's row for the report on show, which may be one of the company's older reports.
   const shownCik = reportPage.report?.cik ?? reportPage.listed?.cik ?? null
   const openRow = companies.find((c) => c.report_id === openReport) ?? (shownCik === null ? undefined : companies.find((c) => c.cik === shownCik))

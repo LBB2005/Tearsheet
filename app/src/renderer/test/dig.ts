@@ -2,7 +2,7 @@
 // (protocol.DigPage). Every number, name, headline and address here is invented.
 
 import type { DigPage, DigPeerRow, DigSnapshot, DigTake, TakeCitation, TakeList, TakeSentence } from '../../shared/protocol'
-import { analysts } from './analysts'
+import { ANALYSTS } from './analysts'
 
 const AS_OF = '2026-11-17T22:30:00+00:00'
 
@@ -109,7 +109,7 @@ export function digSnapshot(cik = 320193, changes: Partial<DigSnapshot> = {}): D
       state: 'ok',
       note: null,
       as_of: AS_OF,
-      view: analysts('r-aapl-2'),
+      view: structuredClone(ANALYSTS),
       ours: { bear: 190, base: 250, bull: 290, buy_trigger: 238, sell_trigger: 201 }
     },
     insiders: {

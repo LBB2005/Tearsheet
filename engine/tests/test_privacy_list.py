@@ -39,3 +39,20 @@ def test_turning_article_reading_on_changes_the_news_row(database):
     assert "News sites" not in names(rows)
     assert server.NEWS_READ in rows
     assert len(rows) == len(server.SERVICES)
+
+
+def test_the_helper_is_listed_only_while_it_is_chosen(database):
+    settings = config.Settings(database.conn)
+    assert server.HELPER not in server.services(settings)
+    settings.set("analyst_source", "helper")
+    rows = server.services(settings)
+    assert server.HELPER in rows and len(rows) == len(server.SERVICES) + 1
+    assert server.HELPER == {
+        "name": "A helper program on this Mac",
+        "key": "None",
+        "cost": "Free",
+        "sent": "Requests for analyst ratings on the companies you research go to "
+        "127.0.0.1:8765 on this Mac. They do not leave it",
+    }
+    settings.set("analyst_source", "off")
+    assert server.HELPER not in server.services(settings)

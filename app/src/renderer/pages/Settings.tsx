@@ -146,7 +146,7 @@ export function Settings({ tools, onTools, buttonOn, safety, onSafetyStarted, on
     page = (
       <>
         <Head title="Data keys" lead="Kept in your Mac’s Keychain. Tearsheet never shows a key." />
-        <KeysPanel keys={s.keys} rejected={s.rejected_keys} authorTools={s.author_tools === true} onSaved={load} />
+        <KeysPanel keys={s.keys} rejected={s.rejected_keys} analysts={s.analyst_source ?? 'off'} authorTools={s.author_tools === true} onSaved={load} />
         <PriceRow p={s.price_download} />
       </>
     )

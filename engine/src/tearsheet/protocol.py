@@ -146,6 +146,7 @@ class SetSettingParams(Strict):
         "setup_done",
         "fred_skipped",
         "watch_notifications",
+        "analyst_source",
     ]
     value: str
 
@@ -797,6 +798,15 @@ class ReportAnalysts(Strict):
     check_note: str | None
 
 
+class AnalystsView(ReportAnalysts):
+    """The side view's answer (get_analysts). It is a model of its own because Dig deeper stores
+    ReportAnalysts, and the replay compares every field of a stored page with a rebuilt one: a
+    field added there would fail every page already stored. `state` "off" (no source is chosen,
+    data/analyst_sources.py) comes with its line and no figures."""
+
+    state: Literal["ok", "down", "missing", "off"]
+
+
 class Updated(Strict):
     """How much of an updated version was rewritten: `rewritten` of its `sections` (the rest
     were carried from an earlier version)."""
@@ -1056,6 +1066,8 @@ class SettingsResult(Strict):
     safety_running: SafetyRunning | None = None
     # Mac notifications for watchlist alerts.
     watch_notifications: bool = True
+    # Where analyst ratings come from; off until one is chosen.
+    analyst_source: Literal["off", "helper"] = "off"
 
 
 # --- the watchlist's results (watchlist.py) -----------------------------------------------------
@@ -1921,6 +1933,7 @@ ALL_MODELS: tuple[type[BaseModel], ...] = (
     AnalystCheckRow,
     AnalystCheck,
     ReportAnalysts,
+    AnalystsView,
     ExportResult,
     ExportAllResult,
     ReportSummary,

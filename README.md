@@ -210,6 +210,7 @@ Nothing leaves your Mac except what this table lists (design, Technical Plan §1
 | FRED | Your free key | Free | Requests for five economic series |
 | Claude Code (Anthropic) or Codex (OpenAI) | Your own sign-in | Your existing plan | The text of filings and press releases, the numbers sent with that text, draft sections, a web search for recent news about the company, and, when you ask for a Dig deeper take, that page's numbers, news and analysts' ratings. Your plan's own privacy terms apply. Codex also loads your own `~/.codex/AGENTS.md` and sends it to OpenAI with each call (Codex has no setting to stop it). Tearsheet turns each tool's session history off. |
 | News sites | None | Free | Nothing unless you open a link. Tearsheet lists their articles as links and doesn't download them. |
+| A helper program on your own Mac | None | Free | Nothing unless you choose it in Settings, Data keys. Then requests for analyst ratings go to `127.0.0.1:8765` on your Mac and do not leave it |
 | GitHub (Tearsheet's off switch) | None | Free | One plain request at each launch, with no personal data |
 | GitHub (update check) | None | Free | At most one plain request a day for the newest version number, with no personal data. Turn it off with **Check for updates** in Settings → About and help |
 | claude.ai and chatgpt.com install scripts | None | Free | A download of Claude Code's or Codex's install script, only when you press Install |

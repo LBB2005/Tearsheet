@@ -269,6 +269,9 @@ class SettingSpec:
     check: Callable[[str], str]
 
 
+# Where analyst ratings come from (data/analyst_sources.py).
+ANALYST_SOURCES = ("off", "helper")
+
 # The settings a user may change with `set-setting`. Internal values (such as the
 # Alpha Vantage day count) share the settings table but are not listed here.
 SETTINGS: dict[str, SettingSpec] = {
@@ -321,6 +324,11 @@ SETTINGS: dict[str, SettingSpec] = {
     "watch_notifications": SettingSpec(
         "on (the default) or off: a Mac notification when a watchlist alert fires.",
         _choice("on", "off"),
+    ),
+    "analyst_source": SettingSpec(
+        "off (the default) or helper: where analyst ratings come from. Off asks nothing. helper "
+        "asks a program of your own at 127.0.0.1:8765 on this Mac; Tearsheet doesn't come with one.",
+        _choice(*ANALYST_SOURCES),
     ),
     "author_tools": SettingSpec(
         "off (the default) or on. On shows the parts of Settings meant only for Tearsheet's "

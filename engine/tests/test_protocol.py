@@ -732,3 +732,34 @@ def test_a_prediction_is_not_left_out_unless_the_engine_says_so():
         grades=[],
     )
     assert row.left_out is False
+
+
+def test_the_analyst_source_setting_and_the_side_views_own_model(tmp_path):
+    from tearsheet.protocol import ALL_MODELS, AnalystsView, ReportAnalysts, SettingsResult
+
+    # 15: the source of analyst ratings is chosen in Settings, and the side view can say "off".
+    assert PROTOCOL_VERSION >= 15
+    h = Harness(tmp_path)
+
+    async def go():
+        before = await h.call("get_settings", {}, id_=1)
+        good = await h.call("set_setting", {"key": "analyst_source", "value": "helper"}, id_=2)
+        bad = await h.call("set_setting", {"key": "analyst_source", "value": "someone"}, id_=3)
+        return before, good, bad, await h.call("get_settings", {}, id_=4)
+
+    before, good, bad, after = run(go())
+    assert before["result"]["analyst_source"] == "off"
+    assert good["result"] == {"ok": True}
+    assert "error" in bad and "helper" in bad["error"]["message"]
+    assert after["result"]["analyst_source"] == "helper"
+    assert SettingsResult.model_fields["analyst_source"].default == "off"
+    h.server.close()
+
+    assert AnalystsView in ALL_MODELS and "AnalystsView" in schema()["$defs"]
+    assert set(ReportAnalysts.model_fields) <= set(AnalystsView.model_fields)
+    empty = dict.fromkeys(ReportAnalysts.model_fields)
+    said = {"report_id": "r", "ticker": "T0", "state": "off", "note": "Off.", "stale": []}
+    off = {**empty, **said, "asof": "2026-11-06", "asof_text": "6 Nov 2026", "rebuilt": False}
+    assert AnalystsView.model_validate(off).state == "off"
+    with pytest.raises(ValueError):  # Dig deeper's stored model is as it was
+        ReportAnalysts.model_validate(off)

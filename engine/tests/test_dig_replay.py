@@ -89,6 +89,36 @@ def test_a_fresh_snapshot_replays_identically(stock, rawstore):
     assert result.compared == ["sector", "market", "analysts", "news"]
 
 
+def test_a_stored_analysts_view_keeps_its_fields_and_replays_the_same(stock, rawstore):
+    """The replay compares every key of the stored view with a rebuilt one, so a field added to
+    ReportAnalysts would fail every page already stored (protocol.AnalystsView is the side
+    view's own model for that reason)."""
+    built = saved_snapshot(stock, rawstore)
+    assert set(built["analysts"]["view"]) == {
+        "report_id",
+        "ticker",
+        "state",
+        "note",
+        "asof",
+        "asof_text",
+        "rebuilt",
+        "stale",
+        "n_firms",
+        "sides",
+        "target",
+        "firms",
+        "firms_note",
+        "ranked_of",
+        "tracks_asof_text",
+        "changes",
+        "changes_note",
+        "check",
+        "check_note",
+    }
+    result = replay_snapshot(stock, rawstore.raw_dir, built["snapshot_id"])
+    assert "analysts" in result.compared and result.differences == []
+
+
 def test_a_changed_stored_byte_is_a_difference(stock, rawstore):
     built = saved_snapshot(stock, rawstore)
     row = stock.execute(

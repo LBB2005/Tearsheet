@@ -15,6 +15,8 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ### Changed
 
+- Analyst ratings are off until you choose a source for them in Settings, Data keys. The one choice
+  so far is a helper program of your own on your Mac.
 - The prediction log shows its totals batch by batch as soon as grades exist, with a margin of error
   beside every figure that has one, under one of five labels that starts at "Too early to tell". Only
   a batch's 12-month result is judged. A prediction that could not be graded says so.

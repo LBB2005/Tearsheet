@@ -1,6 +1,7 @@
 """analystdb through the engine (design item 20): get_report adds the Analyst ratings panel as
 of the report's price date, get_analysts gives the side panel's view, and neither ever fails or
-holds up a report because analystdb is off, slow or broken."""
+holds up a report because analystdb is off, slow or broken. analystdb is asked only once it is
+chosen as the source of analyst ratings (data/analyst_sources.py)."""
 
 from __future__ import annotations
 
@@ -8,9 +9,11 @@ import asyncio
 import time
 
 import httpx
+import pytest
 
+from tearsheet import config
 from tearsheet.data.analystdb import AnalystDB
-from tearsheet.protocol import ReportAnalysts
+from tearsheet.protocol import AnalystsView
 from tearsheet.report_numbers import run_price_date
 from tests.test_analystdb import Service, saved
 from tests.test_protocol import Harness, run
@@ -24,6 +27,10 @@ def answers_for(ticker: str) -> dict:
         "/scorecards/firms": saved("scorecards_firms"),
         f"/crosscheck/{ticker}": saved("crosscheck_AMD"),
     }
+
+
+def choose(h: Harness, source: str) -> None:
+    config.Settings(h.server.db.conn).set("analyst_source", source)
 
 
 def open_report(h: Harness, service: Service | None = None, **params) -> tuple[dict, dict]:
@@ -40,6 +47,7 @@ def open_report(h: Harness, service: Service | None = None, **params) -> tuple[d
 
 def test_the_report_shows_the_panel_as_of_its_price_date(tmp_path):
     h = Harness(tmp_path)
+    choose(h, "helper")
     service = Service(answers_for("T0"))
     ready, got = open_report(h, service, column="numbers")
     html = got["result"]["html"]
@@ -56,6 +64,7 @@ def test_with_analystdb_off_the_report_opens_with_no_analyst_panel(tmp_path):
     # Tests are offline, so the engine's own client finds nothing listening: as on any Mac but
     # Liam's, where analystdb doesn't exist (launch-readiness S3).
     h = Harness(tmp_path)
+    choose(h, "helper")
     _, got = open_report(h)
     result = got["result"]
     assert "error" not in got and "<html" in result["html"]
@@ -73,6 +82,7 @@ def test_a_slow_analystdb_never_holds_the_report_up(tmp_path):
         return httpx.Response(200, json=saved("consensus_AMD"))
 
     h = Harness(tmp_path)
+    choose(h, "helper")
     h.server.analystdb = AnalystDB(transport=httpx.MockTransport(slow))
 
     async def go():
@@ -93,6 +103,7 @@ def test_a_broken_analyst_client_leaves_the_report_as_it_was(tmp_path):
             raise RuntimeError("a bug")
 
     h = Harness(tmp_path)
+    choose(h, "helper")
     h.server.analystdb = Broken()
     _, got = open_report(h)
     assert "<html" in got["result"]["html"] and 'id="analysts"' not in got["result"]["html"]
@@ -101,6 +112,7 @@ def test_a_broken_analyst_client_leaves_the_report_as_it_was(tmp_path):
 
 def test_get_analysts_gives_the_side_panels_view(tmp_path):
     h = Harness(tmp_path)
+    choose(h, "helper")
     h.server.analystdb = Service(answers_for("T0")).client()
 
     async def go():
@@ -110,7 +122,7 @@ def test_get_analysts_gives_the_side_panels_view(tmp_path):
         return ready, found, missing
 
     ready, found, missing = run(go())
-    view = ReportAnalysts.model_validate(found["result"])
+    view = AnalystsView.model_validate(found["result"])
     assert view.report_id == ready["report_id"] and view.ticker == "T0"
     assert view.state == "ok" and view.n_firms == 38 and view.firms and len(view.firms) == 38
     assert view.changes and len(view.changes) == 20
@@ -121,13 +133,57 @@ def test_get_analysts_gives_the_side_panels_view(tmp_path):
 
 def test_get_analysts_with_analystdb_off_is_the_quiet_line_not_an_error(tmp_path):
     h = Harness(tmp_path)
+    choose(h, "helper")
 
     async def go():
         ready = await _one_report(h)
         return await h.call("get_analysts", {"report_id": ready["report_id"]}, id_=2)
 
     got = run(go())
-    view = ReportAnalysts.model_validate(got["result"])
+    view = AnalystsView.model_validate(got["result"])
     assert view.state == "down" and view.note == "Analyst ratings: analystdb isn’t answering."
     assert view.firms is None
+    h.server.close()
+
+
+@pytest.mark.parametrize("stored", [None, "off"])
+def test_with_no_source_chosen_nothing_is_asked(tmp_path, stored):
+    h = Harness(tmp_path)
+    if stored:
+        choose(h, stored)
+    service = Service(answers_for("T0"))
+    h.server.analystdb = service.client()
+
+    async def go():
+        ready = await _one_report(h)
+        which = {"report_id": ready["report_id"]}
+        report = await h.call("get_report", which, id_=2)
+        printed = await h.call("export_report", {**which, "kind": "pdf"}, id_=3)
+        side = await h.call("get_analysts", which, id_=4)
+        return ready, report, printed, side
+
+    ready, report, printed, side = run(go())
+    assert service.requests == []
+    assert 'id="analysts"' not in report["result"]["html"]
+    assert "tearsheet://open/analysts" not in report["result"]["html"]
+    assert "analystdb" not in printed["result"]["html"]
+    view = AnalystsView.model_validate(side["result"])
+    assert (view.report_id, view.ticker) == (ready["report_id"], "T0")
+    assert view.state == "off"
+    assert view.note == "Analyst ratings are off. Choose a source in Settings."
+    assert view.asof == run_price_date(h.server.db.conn, ready["run_id"]).isoformat()
+    assert view.firms is None and view.changes is None and view.check is None
+    h.server.close()
+
+
+def test_dig_deeper_is_handed_the_chosen_source(tmp_path):
+    h = Harness(tmp_path)
+
+    async def handed():
+        async with h.server.dig_factory("dig-1", h.server.db.conn, h.server.rawstore) as sources:
+            return sources.analystdb
+
+    assert run(handed()) is not h.server.analystdb
+    choose(h, "helper")
+    assert run(handed()) is h.server.analystdb
     h.server.close()

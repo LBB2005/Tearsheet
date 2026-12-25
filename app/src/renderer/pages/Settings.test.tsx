@@ -4,7 +4,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, test, vi } from 'vitest'
 
-import { renderApp } from '../test/app'
+import { openReport, renderApp } from '../test/app'
 import { bridge, download, emit, endInstall, fail, inState, menu, ok, progress, settings, TOOLS } from '../test/bridge'
 
 const openSettings = async (over: Parameters<typeof settings>[0] = {}) => {
@@ -382,6 +382,45 @@ describe('Data keys', () => {
     expect(bridge.setKey).toHaveBeenLastCalledWith('alphavantage', 'av-2')
     expect(await screen.findByText('Saved.')).toBeInTheDocument()
     expect(screen.getByLabelText('Your Alpha Vantage key')).toHaveValue('')
+  })
+
+  test('analyst ratings are off until a source is chosen, and the choice is saved', async () => {
+    const { user } = await openSettings()
+    await user.click(topic('Data keys'))
+    const source = screen.getByRole('combobox', { name: 'Analyst ratings' })
+    expect(source).toHaveDisplayValue('Off')
+    expect(within(source).getAllByRole('option').map((o) => o.textContent)).toEqual(['Off', 'A helper program on this Mac'])
+    expect(screen.getByText('Tearsheet asks no analyst source.')).toBeInTheDocument()
+    bridge.getSettings.mockResolvedValue(ok(settings({ analyst_source: 'helper' })))
+    await user.selectOptions(source, 'A helper program on this Mac')
+    expect(bridge.setSetting).toHaveBeenCalledWith('analyst_source', 'helper')
+    expect(await screen.findByText('Asks a program of your own at 127.0.0.1:8765 on this Mac. Tearsheet does not come with one.')).toBeInTheDocument()
+    expect(source).toHaveDisplayValue('A helper program on this Mac')
+  })
+
+  test('a new analyst source shows in the report that was already open', async () => {
+    bridge.getSettings.mockResolvedValue(ok(settings({ analyst_source: 'off' })))
+    const { user } = await renderApp()
+    await openReport(user)
+    await waitFor(() => expect(bridge.getReport).toHaveBeenCalledTimes(1))
+    menu('settings')
+    await screen.findByRole('navigation', { name: 'Settings topics' })
+    await user.click(topic('Data keys'))
+    bridge.getSettings.mockResolvedValue(ok(settings({ analyst_source: 'helper' })))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Analyst ratings' }), 'A helper program on this Mac')
+    await openReport(user)
+    await waitFor(() => expect(bridge.getReport).toHaveBeenCalledTimes(2))
+  })
+
+  test('an analyst source that isn’t saved says so and keeps the stored one', async () => {
+    const { user } = await openSettings({ analyst_source: 'helper' })
+    await user.click(topic('Data keys'))
+    const source = screen.getByRole('combobox', { name: 'Analyst ratings' })
+    expect(source).toHaveDisplayValue('A helper program on this Mac')
+    bridge.setSetting.mockResolvedValue(fail('Locked.'))
+    await user.selectOptions(source, 'Off')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Locked.')
+    expect(source).toHaveDisplayValue('A helper program on this Mac')
   })
 
   test('the price download line counts up while it goes', async () => {

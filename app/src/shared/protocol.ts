@@ -26,7 +26,8 @@ export type Key1 =
   | "goal1_round"
   | "setup_done"
   | "fred_skipped"
-  | "watch_notifications";
+  | "watch_notifications"
+  | "analyst_source";
 export type Value = string;
 export type Service1 = "massive" | "fred";
 export type Key2 = string;
@@ -519,6 +520,22 @@ export type RedFlagsReadout = string | null;
 export type Economy = EconomyItem[] | null;
 export type Tables = ReportTable[];
 export type ReportId14 = string;
+export type Ticker12 = string;
+export type State9 = "ok" | "down" | "missing" | "off";
+export type Note12 = string | null;
+export type Asof1 = string;
+export type AsofText1 = string;
+export type Rebuilt1 = boolean;
+export type Stale1 = string[];
+export type NFirms1 = number | null;
+export type Firms1 = AnalystFirm[] | null;
+export type FirmsNote1 = string | null;
+export type RankedOf1 = number | null;
+export type TracksAsofText1 = string | null;
+export type Changes1 = AnalystChange[] | null;
+export type ChangesNote1 = string | null;
+export type CheckNote1 = string | null;
+export type ReportId15 = string;
 export type Kind1 = "pdf" | "pptx" | "xlsx";
 export type FileName = string;
 export type Html1 = string | null;
@@ -528,10 +545,10 @@ export type FileName1 = string;
 export type DataBase641 = string;
 export type Rewritten1 = number;
 export type SectionCount = number;
-export type ReportId15 = string;
+export type ReportId16 = string;
 export type RunId5 = string;
 export type Cik22 = number | null;
-export type Ticker12 = string | null;
+export type Ticker13 = string | null;
 export type Name13 = string | null;
 export type CreatedAt4 = string;
 export type Rating4 = string | null;
@@ -553,7 +570,7 @@ export type EndDate = string | null;
 export type InsideRange = boolean | null;
 export type PredictionId = string;
 export type Cik23 = number;
-export type Ticker13 = string;
+export type Ticker14 = string;
 export type RunAt = string;
 export type Rating5 = string;
 export type Bear4 = number | null;
@@ -566,7 +583,7 @@ export type ShareClass = string;
 export type Score1 = number | null;
 export type Probability = number | null;
 export type Uncertainty1 = string | null;
-export type ReportId16 = string | null;
+export type ReportId17 = string | null;
 export type Price2 = number | null;
 export type PriceDate3 = string | null;
 export type ReportPrice1 = number | null;
@@ -590,7 +607,7 @@ export type Sells = number;
 export type LeftOut2 = number;
 export type Result = "Pending" | "Not judged" | "Passes" | "Fails" | "Unclear";
 export type Line = string;
-export type Note12 = string | null;
+export type Note13 = string | null;
 export type Spans = LogSpan[];
 export type Label11 =
   "Too early to tell" | "Works so far" | "Works so far, after a failed batch" | "Does not work" | "Cannot tell yet";
@@ -604,7 +621,7 @@ export type Series1 = PriceLine1[];
 export type ReviewId = string;
 export type Deleted = number;
 export type Graded1 = number;
-export type Note13 = string | null;
+export type Note14 = string | null;
 export type Name15 = string;
 export type Key9 = string;
 export type Cost = string;
@@ -639,6 +656,7 @@ export type SetupDone = boolean;
 export type FredSkipped = boolean;
 export type Services = Service2[];
 export type WatchNotifications = boolean;
+export type AnalystSource = "off" | "helper";
 export type Proof = string;
 export type Started = boolean;
 export type Tool3 = "claude" | "codex";
@@ -657,7 +675,7 @@ export type MethodCodeVersion1 = number;
 export type RunId6 = string;
 export type Step2 = number;
 export type StepName = string;
-export type State9 = "started" | "done" | "skipped" | "retrying" | "failed";
+export type State10 = "started" | "done" | "skipped" | "retrying" | "failed";
 export type Typical = {
   [k: string]: number;
 } | null;
@@ -686,7 +704,7 @@ export type ClaimsRemoved = number | null;
 export type Now = string[] | null;
 export type RunId7 = string;
 export type RunId8 = string;
-export type ReportId17 = string;
+export type ReportId18 = string;
 export type RunId9 = string;
 export type Step3 = string | null;
 export type Message1 = string;
@@ -713,12 +731,12 @@ export type OutOfDate = boolean;
 export type Why1 = string;
 export type FromReportId = string | null;
 export type Calls = number;
-export type Ticker14 = string;
+export type Ticker15 = string;
 export type Name17 = string;
 export type Official2 = boolean;
 export type RunId10 = string | null;
 export type Outcome = ("ready" | "stopped" | "failed" | "cancelled") | null;
-export type ReportId18 = string | null;
+export type ReportId19 = string | null;
 export type Code4 = string | null;
 export type Message2 = string | null;
 export type Resumable1 = boolean | null;
@@ -782,7 +800,7 @@ export type InIndex = boolean;
 export type Price3 = number | null;
 export type PriceDate4 = string | null;
 export type PreviousClose1 = number | null;
-export type Stale1 = boolean;
+export type Stale2 = boolean;
 export type SinceReport3 = number | null;
 export type MoveNote2 = string | null;
 export type SincePath = number[];
@@ -796,7 +814,7 @@ export type ReportAgeDays = number | null;
 export type Queued = ("waiting" | "writing") | null;
 export type TakeAt = string | null;
 export type TakeQueued = ("waiting" | "writing") | null;
-export type Note14 = string;
+export type Note15 = string;
 export type Unseen = number;
 export type Reasons1 = WatchReason[];
 export type Watched = number;
@@ -812,7 +830,7 @@ export type Kind4 = "unknown" | "twice" | "in_list";
 export type Cik26 = number;
 export type WatchTicker1 = string;
 export type WatchCompany1 = string;
-export type Note15 = string | null;
+export type Note16 = string | null;
 export type Added = WatchAdded[];
 export type Skipped1 = WatchSkip[];
 export type Removed1 = WatchItemBack[];
@@ -838,7 +856,7 @@ export type Events = WatchEvent[];
 export type Notify = boolean;
 
 /**
- * App-engine protocol, version 14.
+ * App-engine protocol, version 15.
  */
 export interface TearsheetProtocol {
   [k: string]: unknown;
@@ -2041,6 +2059,36 @@ export interface ReportNumbers {
   tables: Tables;
 }
 /**
+ * The side view's answer (get_analysts). It is a model of its own because Dig deeper stores
+ * ReportAnalysts, and the replay compares every field of a stored page with a rebuilt one: a
+ * field added there would fail every page already stored. `state` "off" (no source is chosen,
+ * data/analyst_sources.py) comes with its line and no figures.
+ *
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "AnalystsView".
+ */
+export interface AnalystsView {
+  report_id: ReportId14;
+  ticker: Ticker12;
+  state: State9;
+  note: Note12;
+  asof: Asof1;
+  asof_text: AsofText1;
+  rebuilt: Rebuilt1;
+  stale: Stale1;
+  n_firms: NFirms1;
+  sides: AnalystSides | null;
+  target: AnalystTargets | null;
+  firms: Firms1;
+  firms_note: FirmsNote1;
+  ranked_of: RankedOf1;
+  tracks_asof_text: TracksAsofText1;
+  changes: Changes1;
+  changes_note: ChangesNote1;
+  check: AnalystCheck | null;
+  check_note: CheckNote1;
+}
+/**
  * export_report's answer: the file's name, and either the print page (pdf: the app prints
  * it to PDF, with `footer` on every page) or the finished file in base64 (pptx, xlsx).
  *
@@ -2048,7 +2096,7 @@ export interface ReportNumbers {
  * via the `definition` "ExportResult".
  */
 export interface ExportResult {
-  report_id: ReportId14;
+  report_id: ReportId15;
   kind: Kind1;
   file_name: FileName;
   html: Html1;
@@ -2086,10 +2134,10 @@ export interface Updated {
  * via the `definition` "ReportSummary".
  */
 export interface ReportSummary {
-  report_id: ReportId15;
+  report_id: ReportId16;
   run_id: RunId5;
   cik: Cik22;
-  ticker: Ticker12;
+  ticker: Ticker13;
   name: Name13;
   created_at: CreatedAt4;
   rating: Rating4;
@@ -2144,7 +2192,7 @@ export interface Grade {
 export interface PredictionSummary {
   prediction_id: PredictionId;
   cik: Cik23;
-  ticker: Ticker13;
+  ticker: Ticker14;
   run_at: RunAt;
   rating: Rating5;
   bear: Bear4;
@@ -2157,7 +2205,7 @@ export interface PredictionSummary {
   score?: Score1;
   probability?: Probability;
   uncertainty?: Uncertainty1;
-  report_id?: ReportId16;
+  report_id?: ReportId17;
   price?: Price2;
   price_date?: PriceDate3;
   report_price?: ReportPrice1;
@@ -2212,7 +2260,7 @@ export interface LogBatch {
   left_out: LeftOut2;
   result: Result;
   line: Line;
-  note: Note12;
+  note: Note13;
   spans: Spans;
 }
 /**
@@ -2263,7 +2311,7 @@ export interface RereadResult {
  */
 export interface GradeResult {
   graded: Graded1;
-  note?: Note13;
+  note?: Note14;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2359,6 +2407,7 @@ export interface SettingsResult {
   lockdown?: Lockdown;
   safety_running?: SafetyRunning | null;
   watch_notifications?: WatchNotifications;
+  analyst_source?: AnalystSource;
 }
 export interface Keys {
   [k: string]: "set" | "missing" | "locked";
@@ -2419,7 +2468,7 @@ export interface Progress {
   run_id: RunId6;
   step: Step2;
   step_name: StepName;
-  state: State9;
+  state: State10;
 }
 /**
  * A run's live counts, for the app's progress screen while a report is written. A field
@@ -2468,7 +2517,7 @@ export interface RunTally {
  */
 export interface ReportReady {
   run_id: RunId8;
-  report_id: ReportId17;
+  report_id: ReportId18;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2507,12 +2556,12 @@ export interface SectionStatus {
  * via the `definition` "LineItem".
  */
 export interface LineItem {
-  ticker: Ticker14;
+  ticker: Ticker15;
   name: Name17;
   official: Official2;
   run_id?: RunId10;
   outcome?: Outcome;
-  report_id?: ReportId18;
+  report_id?: ReportId19;
   code?: Code4;
   message?: Message2;
   resumable?: Resumable1;
@@ -2681,7 +2730,7 @@ export interface WatchRow {
   price: Price3;
   price_date: PriceDate4;
   previous_close: PreviousClose1;
-  stale: Stale1;
+  stale: Stale2;
   levels: WatchLevels | null;
   since_report: SinceReport3;
   move_note: MoveNote2;
@@ -2696,7 +2745,7 @@ export interface WatchRow {
   queued: Queued;
   take_at: TakeAt;
   take_queued: TakeQueued;
-  note: Note14;
+  note: Note15;
   alerts: WatchAlertSettings;
   unseen: Unseen;
   reasons: Reasons1;
@@ -2738,7 +2787,7 @@ export interface WatchAdded {
   cik: Cik26;
   ticker: WatchTicker1;
   name: WatchCompany1;
-  note?: Note15;
+  note?: Note16;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2810,4 +2859,4 @@ export interface WatchChanged {
   notify: Notify;
 }
 
-export const PROTOCOL_VERSION = 14
+export const PROTOCOL_VERSION = 15

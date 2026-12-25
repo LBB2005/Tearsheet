@@ -7,7 +7,7 @@
 
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 
-import type { ReportAnalysts } from '../../shared/protocol'
+import type { AnalystsView } from '../../shared/protocol'
 import { ADVICE_SHORT } from '../../shared/wording'
 import { ViewFrame, type ViewProps } from '../panel/ViewFrame'
 import { dayText } from '../nav'
@@ -32,7 +32,7 @@ const rowProps = (readout: string, point: Point) => ({
 
 const tone = (text: string): string => (text.startsWith('+') ? 'aup' : text.startsWith('−') ? 'adown' : '')
 
-function Firms({ view, state, setState, point }: { view: ReportAnalysts; state: AnalystsState; setState: (s: AnalystsState) => void; point: Point }) {
+function Firms({ view, state, setState, point }: { view: AnalystsView; state: AnalystsState; setState: (s: AnalystsState) => void; point: Point }) {
   const shown = firmsOn(view.firms ?? [], state.side)
   const sideName = SIDES.find((s) => s.side === state.side)?.label ?? ''
   return (
@@ -85,7 +85,7 @@ function Firms({ view, state, setState, point }: { view: ReportAnalysts; state: 
   )
 }
 
-function Changes({ view, point }: { view: ReportAnalysts; point: Point }) {
+function Changes({ view, point }: { view: AnalystsView; point: Point }) {
   if (view.changes === null) return <p className="anote">{view.changes_note}</p>
   if (view.changes.length === 0) return <p className="vgap">No rating or target changes up to {dayText(view.asof_text)}.</p>
   return (
@@ -121,7 +121,7 @@ function Changes({ view, point }: { view: ReportAnalysts; point: Point }) {
   )
 }
 
-function Check({ view, point }: { view: ReportAnalysts; point: Point }) {
+function Check({ view, point }: { view: AnalystsView; point: Point }) {
   const check = view.check
   if (check === null) return <p className="anote">{view.check_note}</p>
   const mean = check.rows.find((r) => r.measure === 'target_mean')

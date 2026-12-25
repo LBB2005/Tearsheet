@@ -1,7 +1,7 @@
 // analystdb's view of AMD as of 6 Nov 2026, as the engine's get_analysts gives it: built from
 // the saved real answers in engine/tests/fixtures/analystdb (engine/tests/test_analystdb.py).
 
-import type { ReportAnalysts } from '../../shared/protocol'
+import type { AnalystsView, ReportAnalysts } from '../../shared/protocol'
 
 export const ANALYSTS: ReportAnalysts = {
   "state": "ok",
@@ -1006,7 +1006,7 @@ export const ANALYSTS: ReportAnalysts = {
 }
 
 // The view for a report, with a change or two.
-export const analysts = (reportId = 'r-aapl-2', changes: Partial<ReportAnalysts> = {}): ReportAnalysts => ({
+export const analysts = (reportId = 'r-aapl-2', changes: Partial<AnalystsView> = {}): AnalystsView => ({
   ...structuredClone(ANALYSTS),
   report_id: reportId,
   ...changes

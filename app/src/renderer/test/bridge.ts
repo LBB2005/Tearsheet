@@ -93,6 +93,7 @@ export function settings(over: Partial<SettingsResult> = {}): SettingsResult {
     goal1_round: 1,
     setup_done: true,
     fred_skipped: false,
+    analyst_source: 'off',
     services: [
       { name: 'SEC EDGAR', key: 'none', cost: 'Free', sent: 'Requests for company filings, with your contact email' },
       { name: 'Massive', key: 'yours', cost: 'Free plan', sent: 'Tickers, for daily prices' }

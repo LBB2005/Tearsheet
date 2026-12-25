@@ -2,7 +2,7 @@
 // from analystdb through the engine (get_analysts), each with its text already written, so this
 // file only picks what to show.
 
-import type { AnalystFirm, ReportAnalysts } from '../../shared/protocol'
+import type { AnalystFirm, AnalystsView } from '../../shared/protocol'
 
 export type AnalystsTab = 'firms' | 'changes' | 'check'
 export type AnalystsSide = 'all' | 'buy' | 'hold' | 'sell'
@@ -36,7 +36,7 @@ export function firmsOn(firms: AnalystFirm[], side: AnalystsSide): AnalystFirm[]
 }
 
 // The count beside each side's button: analystdb's own, as the report's panel shows it.
-export function sideCount(view: ReportAnalysts, side: AnalystsSide): number {
+export function sideCount(view: AnalystsView, side: AnalystsSide): number {
   if (side === 'all') return view.n_firms ?? 0
   return view.sides?.[side] ?? 0
 }

@@ -5,11 +5,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 
 import httpx
 
+from tearsheet.config import Settings
+from tearsheet.data.analyst_sources import chosen
 from tearsheet.data.analystdb import BASE_URL
 from tearsheet.dig.analysts import analysts_part
+from tearsheet.protocol import DigSnapshot
 from tearsheet.rawstore import RawStore
 from tests.test_analystdb import REPORT_DAY, Service, saved
 
@@ -72,3 +76,27 @@ def test_no_coverage_is_off_and_down_is_down():
     down = {**missing, "state": "down"}
     assert analysts_part(down, None)["state"] == "down"
     assert analysts_part(down, None)["note"] == "analystdb didn’t answer."
+
+
+def test_with_no_source_chosen_the_part_is_off_with_its_line_and_no_view(database):
+    client = Service().client()
+    source = chosen(Settings(database.conn), client)
+    view = asyncio.run(source.saved_view("AMD", REPORT_DAY, None, "dig-4"))
+    part = analysts_part({"report_id": "rep-a", **view}, LEVELS)
+    assert part["state"] == "off" and part["view"] is None
+    assert part["note"] == "Analyst ratings are off. Choose a source in Settings."
+
+
+def test_a_page_built_with_off_chosen_passes_its_model_check(database, rawstore):
+    from tests.test_dig_snapshot import build, seed_stock, sources
+
+    stock = seed_stock(database.conn)
+    helper = sources(database, rawstore)
+    before = build(stock, helper)
+    assert before["analysts"]["view"]["n_firms"] == 38
+    off = replace(helper, analystdb=chosen(Settings(database.conn), helper.analystdb))
+    built = build(stock, off, previous=before)
+    DigSnapshot.model_validate(built)
+    part = built["analysts"]
+    assert part["state"] == "off" and part["view"] is None  # and nothing from the page before
+    assert part["note"] == "Analyst ratings are off. Choose a source in Settings."

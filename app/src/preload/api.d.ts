@@ -34,8 +34,9 @@ export interface TearsheetApi {
   getChart(reportId: string): Promise<CallResult<import('../shared/protocol').ChartSeries>>
   // The report's numbers for the panel's bigger views, each item with its readout.
   getReportNumbers(reportId: string): Promise<CallResult<import('../shared/protocol').ReportNumbers>>
-  // analystdb's view of the report's company, as of its price date, for the Analyst ratings view.
-  getAnalysts(reportId: string): Promise<CallResult<import('../shared/protocol').ReportAnalysts>>
+  // The chosen analyst source's view of the report's company, as of its price date, for the
+  // Analyst ratings view.
+  getAnalysts(reportId: string): Promise<CallResult<import('../shared/protocol').AnalystsView>>
   // Dig deeper: the company's newest snapshot at once, or a fresh one (fetches; a few seconds).
   getDigDeeper(cik: number): Promise<CallResult<import('../shared/protocol').DigPage>>
   refreshDigDeeper(cik: number): Promise<CallResult<import('../shared/protocol').DigPage>>

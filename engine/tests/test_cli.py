@@ -48,6 +48,16 @@ def test_set_setting_checks_and_stores_the_value(tmp_path, capsys):
     db.close()
 
 
+def test_set_setting_takes_the_analyst_source(tmp_path, capsys):
+    data = tmp_path / "data"
+    assert cli.main(["--data-dir", str(data), "set-setting", "analyst_source", "helper"]) == 0
+    assert cli.main(["--data-dir", str(data), "set-setting", "analyst_source", "someone"]) == 2
+    assert "helper" in capsys.readouterr().err
+    db = open_database(data / "tearsheet.sqlite")
+    assert config.Settings(db.conn).get("analyst_source") == "helper"
+    db.close()
+
+
 def test_set_key_reads_a_hidden_prompt_and_never_prints_the_key(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: "  massive-secret-123  ")
     assert cli.main(["--data-dir", str(tmp_path), "set-key", "massive"]) == 0
