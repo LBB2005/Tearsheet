@@ -109,7 +109,10 @@ does nothing if gitleaks isn't installed. To turn it off again: `git config --un
 
 Use the issue forms. For a bug, **Settings → About and help → Copy diagnostics** gives the versions
 and the end of the log, with emails, keys and your home folder taken out. Paste it into the form.
-Questions and ideas that aren't bugs go to [Discussions](https://github.com/LBB2005/Tearsheet/discussions).
+If Tearsheet won't install, open or set up, use the issue form named "Can't install, open or set
+up". An idea goes in the feature request form. For anything else, write to
+[lbb.aifinance@gmail.com](mailto:lbb.aifinance@gmail.com). [SUPPORT.md](SUPPORT.md) says what help
+covers.
 
 ## Licence
 

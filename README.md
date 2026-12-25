@@ -113,7 +113,7 @@ The first time you open it, setup asks one question at a time. It finds your AI 
 ### What you need
 
 - **A Mac with Apple silicon** (M1 or later) **running macOS 15 Sequoia or later.** Intel Macs aren't supported. The Python libraries Tearsheet ships with need macOS 15.
-- **Claude Code or Codex,** signed in with your Claude or ChatGPT plan. Setup can install either one for you. With both, each report's draft is also checked by the other tool.
+- **Claude Code or Codex,** signed in with a paid Claude or ChatGPT plan. Setup can install either one for you. With both, each report's draft is also checked by the other tool.
 - **A free Massive key** for prices. Without it, reports can't be rated. Setup links you to the sign-up page; it takes about a minute.
 - **A free FRED key** for economic figures. Optional: reports leave those figures out without it.
 - **A contact email for SEC,** which asks every program that downloads filings for one. Setup fills it in from your Claude sign-in, and it goes only to SEC.
@@ -179,7 +179,7 @@ Code makes the rating. The AI only writes the text around it.
 No. Reports are general research about public companies, not advice for your situation. Tearsheet doesn't know your goals or your portfolio, and it doesn't trade.
 
 **What does it cost?**
-The app is free and open source. The data is free. The AI runs on the Claude or ChatGPT plan you already have, so reports use some of that plan's usage. A full report makes about 25 to 45 AI calls.
+The app is free and open source. The data is free. The AI runs on your own paid Claude or ChatGPT plan, so reports use some of that plan's usage. A full report makes about 25 to 45 AI calls.
 
 **Which companies does it cover?**
 The S&P 500: large US companies. The list ships with each release.
@@ -225,7 +225,7 @@ This product uses the FRED® API but is not endorsed or certified by the Federal
 
 ### Beta (0.2.2-beta)
 
-The first download is a beta for a few friends. What to expect:
+Tearsheet is an early public beta. What to expect:
 
 - **Rough edges.** It works on the builder's Mac; yours is the real test. Reports take a few minutes (about 20 for your first), and a step can fail and need a retry.
 - **The numbers aren't settled.** The rating rules use first-draft settings, so treat ratings and ranges as a work in progress.
@@ -234,7 +234,7 @@ The first download is a beta for a few friends. What to expect:
 
 **To send feedback:** choose **Help → Send Feedback…** in the app, or email [lbb.aifinance@gmail.com](mailto:lbb.aifinance@gmail.com). For a bug, say what you did and what happened, and paste in **Settings → About and help → Copy diagnostics** (versions and the end of the log, with emails, keys and your home folder taken out).
 
-Tearsheet is young. It was built for personal use and is now being tried by a few friends. The rating rules use first-draft settings that are still being checked, and the Goal 1 test (10 real reports, checked by hand) is under way. Progress and open questions: [docs/phase1-progress.md](docs/phase1-progress.md). The design: [docs/designs/tearsheet.md](docs/designs/tearsheet.md).
+Tearsheet is young. It was built for personal use and is now an early public beta. The rating rules use first-draft settings that are still being checked, and the Goal 1 test (10 real reports, checked by hand) is under way. Progress and open questions: [docs/phase1-progress.md](docs/phase1-progress.md). The design: [docs/designs/tearsheet.md](docs/designs/tearsheet.md).
 
 ## For developers
 

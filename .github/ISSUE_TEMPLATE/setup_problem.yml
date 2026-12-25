@@ -1,0 +1,53 @@
+name: Can't install, open or set up
+description: Tearsheet won't install, won't open, or setup won't finish.
+title: "[Setup] "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form when Tearsheet won't install, won't open, or setup won't finish.
+        Please don't paste API keys, your email or other personal details.
+        A security problem? Report it privately instead (see SECURITY.md).
+  - type: dropdown
+    id: step
+    attributes:
+      label: Which step failed?
+      options:
+        - Downloading or opening the .dmg
+        - Opening Tearsheet for the first time
+        - Installing or signing in to Claude Code or Codex
+        - Adding a Massive or FRED key
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: Apple menu, About This Mac. For example 15.2.
+    validations:
+      required: true
+  - type: dropdown
+    id: mac
+    attributes:
+      label: Which Mac?
+      options:
+        - Apple silicon (M1 or later)
+        - Intel
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: screen
+    attributes:
+      label: What was on screen?
+      description: |
+        The words of any message, as closely as you can. A screenshot helps.
+        Check that it shows no key and no email before you post it.
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?

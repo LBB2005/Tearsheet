@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).parents[2]
 PASS_MARKS = "docs/how-we-will-judge-it.md"
 ADDRESSES_PAGE = "docs/what-leaves-your-mac.md"
-PAGES = ["README.md", PASS_MARKS, ADDRESSES_PAGE]
+PAGES = ["README.md", "SUPPORT.md", PASS_MARKS, ADDRESSES_PAGE]
 
 LINK = re.compile(r"""\]\(([^)\s]+)[^)]*\)|(?:src|srcset|href)="([^"]+)\"""")
 WEB = re.compile(r"[a-z][a-z0-9+.-]*:|#|//", re.IGNORECASE)

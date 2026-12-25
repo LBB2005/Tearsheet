@@ -6,9 +6,9 @@ software under the MIT licence, provided as is, with no warranty.
 
 ## This is a beta
 
-It's for a few friends trying it first, so expect rough edges, and treat ratings and ranges as a
-work in progress. When a newer version is out, a line under the app's toolbar says so (turn it off
-with Check for updates in Settings → About and help); download it from this page.
+This is an early public beta, so expect rough edges, and treat ratings and ranges as a work in
+progress. A new version downloads in the background and installs when you quit Tearsheet (turn it
+off with Check for updates in Settings → About and help).
 To send feedback, choose Help → Send Feedback… in the app, or email lbb.aifinance@gmail.com. For
 a bug, paste in Settings → About and help → Copy diagnostics. Nothing is sent until you send it.
 

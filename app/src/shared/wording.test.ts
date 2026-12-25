@@ -26,10 +26,11 @@ test('the confirm wording matches the engine', () => {
   expect(ALWAYS_REDONE).toBe('Rating, range, score and valuation are always worked out again from today’s data.')
 })
 
-test('no older "not advice" wording or log label is left in the app, the engine, the README or the release notes', () => {
+test('no older "not advice" wording, log label or beta wording is left in the app, the engine, the README or the release notes', () => {
   // The two wordings before S6 (docs/launch/launch-readiness.md), and the first one's variants;
-  // and the prediction log's label before the pass marks, with the setting that turned it.
-  const old = ['Research data, not investment advice', 'Research to read, not investment advice', 'Reports are general research, not personalised', 'not conclusive', 'conclusive_after']
+  // the prediction log's label before the pass marks, with the setting that turned it; and the
+  // beta's first readers, before it was public.
+  const old = ['Research data, not investment advice', 'Research to read, not investment advice', 'Reports are general research, not personalised', 'not conclusive', 'conclusive_after', 'few friends']
   let found = ''
   for (const phrase of old) {
     try {

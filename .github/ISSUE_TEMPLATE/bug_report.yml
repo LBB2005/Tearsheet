@@ -27,9 +27,10 @@ body:
         In Tearsheet, open **Settings → About and help** and press **Copy diagnostics**, then paste it here.
         It holds the versions, your AI tool and the end of the log, with emails, keys and your home folder taken out.
         Please read it before you post.
+        If Tearsheet won't open, leave this empty. Please don't paste a rating, a price or any part of a report.
       render: text
     validations:
-      required: true
+      required: false
   - type: dropdown
     id: tool
     attributes:

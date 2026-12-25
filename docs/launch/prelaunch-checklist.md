@@ -50,10 +50,10 @@ write is here. Nothing on GitHub was changed, nothing was pushed, and no release
 | Setting | Where | Value |
 |---|---|---|
 | Description | Repo home → About (gear) | `Type an S&P 500 ticker, get one research report where every claim is cited. Free Mac app: code makes the rating, your own Claude Code or Codex writes the text.` |
-| Website | same | `https://github.com/LBB2005/Tearsheet/releases/latest` (or leave empty) |
+| Website | same | `https://lbb2005.github.io/Tearsheet/` |
 | Topics | same | `macos`, `electron`, `react`, `typescript`, `python`, `equity-research`, `stock-analysis`, `sec-edgar`, `investing`, `finance`, `sp500`, `llm`, `claude-code`, `codex`, `ai-agents`, `open-source` |
 | Social preview | Settings → General → Social preview → Edit → Upload | `docs/launch/social-preview.png` |
-| Discussions | Settings → General → Features → Discussions | On. Categories: Q&A, Ideas, Show and tell, Announcements. Pin a "Welcome / how to report a bug" post. The issue forms already point questions there. |
+| Discussions | Settings → General → Features → Discussions | Off. It stays off. |
 | Private vulnerability reporting | Settings → Code security → Private vulnerability reporting | Enable (SECURITY.md points to it) |
 | Secret scanning + push protection | Settings → Code security | Enable both (free for public repos) |
 | Dependabot alerts | Settings → Code security | Enable |
@@ -96,7 +96,7 @@ write is here. Nothing on GitHub was changed, nothing was pushed, and no release
 | A week before | L1–L10 done or decided. Release with the banner out. Try the download on a second Mac user account (fresh `~/Library`), from the Releases page, following only the README. |
 | 2–3 days before | Draft the posts by hand. Record a longer screen video if you want one (the 10 s `demo.mp4` is ready). Clear your calendar for launch day. |
 | **Day 1 (Tue, Wed or Thu)** | **Show HN, posted between 12:00 and 17:00 UTC** (morning in the US). Title like "Show HN: Tearsheet – cited stock research reports from your own Claude Code or Codex". Link to the GitHub repo. Post your first comment straight away: why you built it, how the rating works, what it doesn't do, that it's unsigned (if so) and macOS 15+. Stay for 3–4 hours and answer every comment calmly. |
-| Day 1–2 | Watch Issues, Discussions and lbb.aifinance@gmail.com. Fix anything that blocks installs first; ship a patch release (the banner tells existing users). |
+| Day 1–2 | Watch Issues and lbb.aifinance@gmail.com. Fix anything that blocks installs first; ship a patch release (the banner tells existing users). |
 | **Day 2–3** | **Product Hunt.** Schedule for 12:01 a.m. Pacific. Gallery: the GIF, the README screenshots, `social-preview.png`. Maker comment in your own words. |
 | Day 2 onward | **Reddit, one subreddit at a time,** a day or more apart: read each sub's self-promotion rules first. Good fits: r/macapps, r/ClaudeAI, r/SideProject; finance subs (r/investing, r/stocks) often ban self-promotion, so check or skip. Post natively (GIF or video in the post), and reply to comments. |
 | Day 2 onward | **LinkedIn and X:** upload `docs/launch/demo.mp4` (or a longer recording) as native video, not a link. Put the GitHub link in the first comment/reply. |

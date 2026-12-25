@@ -2,12 +2,12 @@
 
 ## Reporting a problem
 
-Please report security problems privately, not in a public issue or discussion.
+Please report security problems privately, not in a public issue.
 
-- **Preferred:** GitHub's private vulnerability reporting. On the repository, open the **Security**
-  tab and choose **Report a vulnerability**.
-- **Or email** [lbb.aifinance@gmail.com](mailto:lbb.aifinance@gmail.com) with "Tearsheet security" in
+- **Email** [lbb.aifinance@gmail.com](mailto:lbb.aifinance@gmail.com) with "Tearsheet security" in
   the subject.
+- **Or use GitHub's private vulnerability reporting,** where the repository's **Security** tab
+  shows **Report a vulnerability**.
 
 Include what you found, the steps to reproduce it, the Tearsheet version (Settings → About and help),
 and what an attacker could do with it. Please don't include real API keys or personal data.
