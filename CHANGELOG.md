@@ -50,6 +50,19 @@ All notable changes to Tearsheet are listed here. The format follows
   equity is above 100% or below -100%, or when average book value is zero or below. The report and
   the Excel download say so and why. This is method version 6. No stored report, rating or grade is
   changed.
+- The cash flow valuation no longer takes a company's profit margin all the way to its peers' when
+  that is far from today's. Over five years a margin can at most double or halve.
+- Total debt is read from many more of the names companies file it under, always from one balance
+  sheet, and never counted twice. It was missing or badly wrong for dozens of companies: Oracle's
+  read as $7.2 billion instead of about $135 billion.
+- When a company pays more interest than the debt found in its filings' data explains, its value is no
+  longer worked out as if it owed nothing. The cash flow valuation, EV/EBIT and the scores that count
+  debt are left out, and the key numbers and the Excel download say why.
+- A company that files no interest expense is no longer scored as if it paid none. The interest it
+  paid, or its net interest expense, is used.
+- Splits are checked against the share counts in the filings, so one missing from the price data no
+  longer mixes old and new shares in earnings per share, as it did for Honeywell. These changes are
+  method version 7. No stored report, rating or grade is changed.
 
 ## [0.2.2-beta] - 2026-12-22
 

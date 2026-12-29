@@ -153,6 +153,146 @@ def test_total_debt_adds_the_parts_and_leaves_out_leases():
     assert f.latest("lease_liabilities").value == 8.0
 
 
+def debt(now: dict, before: dict | None = None):
+    """Total debt from made-up tags dated at the newest balance sheet (28 Mar 2026), and from
+    others last filed in the September 2025 10-K."""
+    rows: dict = {"Assets": [fact(None, "2026-03-28", 1000.0, "2026-05-01", fp="Q2")]}
+    for tag, v in now.items():
+        rows.setdefault(tag, []).append(fact(None, "2026-03-28", v, "2026-05-01", fp="Q2"))
+    for tag, v in (before or {}).items():
+        rows.setdefault(tag, []).append(fact(None, "2025-09-27", v, "2025-10-31", form="10-K"))
+    for r in rows.values():
+        r.sort(key=lambda x: x["end"])
+    f = Financials(facts({t: ("USD", r) for t, r in rows.items()}), as_of=date(2026, 6, 1))
+    value = f.latest("total_debt")
+    return value and value.value
+
+
+@pytest.mark.parametrize(
+    ("tags", "total"),
+    [
+        # The current part filed together with finance leases.
+        (
+            {
+                "LongTermDebtAndCapitalLeaseObligations": 80.0,
+                "LongTermDebtAndCapitalLeaseObligationsCurrent": 20.0,
+            },
+            100.0,
+        ),
+        # Notes under their own names.
+        ({"LongTermNotesAndLoans": 80.0, "NotesPayableCurrent": 9.0}, 89.0),
+        ({"ConvertibleLongTermNotesPayable": 60.0, "ConvertibleNotesPayableCurrent": 10.0}, 70.0),
+        ({"SeniorLongTermNotes": 18.0}, 18.0),
+        ({"LongTermNotesPayable": 17.0, "NotesPayableCurrent": 0.0}, 17.0),
+        ({"UnsecuredLongTermDebt": 34.0, "ShortTermBorrowings": 0.0}, 34.0),
+        # Only a loan and a convertible, both long-term.
+        ({"LongTermLineOfCredit": 6.0, "ConvertibleLongTermNotesPayable": 30.0}, 36.0),
+        # One whole figure, or a long-term total that already holds its current part.
+        ({"DebtAndCapitalLeaseObligations": 50.0, "SeniorNotes": 40.0}, 50.0),
+        (
+            {
+                "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities": 177.0,
+                "LongTermDebtAndCapitalLeaseObligationsCurrent": 9.0,
+                "ShortTermBorrowings": 1.0,
+            },
+            178.0,
+        ),
+        # A real estate company's notes, loans and credit line, each on its own line.
+        (
+            {"SeniorNotes": 160.0, "UnsecuredDebt": 4.0, "SecuredDebt": 8.0, "LineOfCredit": 7.0},
+            179.0,
+        ),
+        # The senior notes are inside the notes payable; so are unsecured and secured notes.
+        ({"NotesPayable": 60.0, "SeniorNotes": 58.0}, 60.0),
+        ({"NotesPayable": 57.0, "UnsecuredDebt": 53.0, "SecuredDebt": 4.0}, 57.0),
+        # "Long-term debt" as the balance sheet's long-term line, with a current line beside it.
+        ({"LongTermDebt": 48.0, "DebtCurrent": 16.0}, 64.0),
+        # The same senior notes, tagged as long-term debt and by name.
+        ({"LongTermDebt": 101.0, "SeniorLongTermNotes": 90.0, "SeniorNotesCurrent": 10.0}, 101.0),
+        # A convertible and the total of the other loans.
+        (
+            {
+                "ConvertibleLongTermNotesPayable": 47.0,
+                "DebtLongtermAndShorttermCombinedAmount": 40.0,
+            },
+            87.0,
+        ),
+    ],
+)
+def test_total_debt_from_the_names_companies_file_it_under(tags, total):
+    assert debt(tags) == pytest.approx(total)
+
+
+@pytest.mark.parametrize(
+    ("tags", "total"),
+    [
+        # Commercial paper is part of short-term borrowings.
+        ({"CommercialPaper": 43.0, "ShortTermBorrowings": 46.0}, 246.0),
+        # The current part of long-term debt filed again as short-term borrowings.
+        ({"LongTermDebtCurrent": 30.0, "ShortTermBorrowings": 30.0}, 230.0),
+        # Short-term borrowings that hold both the current part and the commercial paper.
+        (
+            {"LongTermDebtCurrent": 13.0, "CommercialPaper": 3.0, "ShortTermBorrowings": 16.0},
+            216.0,
+        ),
+        # A "current debt" figure smaller than the current part of long-term debt.
+        ({"DebtCurrent": 19.0, "LongTermDebtAndCapitalLeaseObligationsCurrent": 47.0}, 247.0),
+        # Two separate lines are both counted.
+        ({"LongTermDebtCurrent": 13.0, "ShortTermBorrowings": 5.0}, 218.0),
+    ],
+)
+def test_no_part_of_the_debt_is_counted_twice(tags, total):
+    assert debt({"LongTermDebtNoncurrent": 200.0, **tags}) == pytest.approx(total)
+
+
+def test_debt_repaid_since_an_older_filing_is_not_added():
+    now = {"LongTermDebtNoncurrent": 400.0}
+    assert debt(now, {"LongTermDebtCurrent": 7.0, "CommercialPaper": 8.0}) == 400.0
+
+
+def test_older_long_term_debt_is_used_when_the_newest_filing_gives_none():
+    before = {"LongTermDebtNoncurrent": 80.0, "ShortTermBorrowings": 5.0}
+    assert debt({}, before) == 85.0
+    # The whole older reading, not the older long-term debt plus today's short-term debt: what
+    # has come due since would be in both.
+    assert debt({"ShortTermBorrowings": 9.0}, before) == 85.0
+    # No long-term debt then either: today's current part is all there is.
+    assert debt({"LongTermDebtCurrent": 7.0}, {"LongTermDebtNoncurrent": 0.0}) == 7.0
+    # All of it repaid.
+    assert debt({"ConvertibleDebtCurrent": 0.0}, {"ConvertibleDebtNoncurrent": 35.0}) == 0.0
+    # An older reading smaller than today's current part says nothing about today.
+    assert debt({"ShortTermBorrowings": 70.0}, {"LongTermDebtNoncurrent": 6.0}) == 70.0
+
+
+def test_no_debt_tag_at_all_is_not_known_rather_than_zero():
+    assert debt({}) is None
+
+
+def test_debt_a_year_ago_is_read_from_that_dates_own_tags():
+    rows = {
+        "Assets": [("2025-03-29", 900.0), ("2025-09-27", 950.0), ("2026-03-28", 1000.0)],
+        "LongTermDebtNoncurrent": [
+            ("2025-03-29", 70.0),
+            ("2025-09-27", 75.0),
+            ("2026-03-28", 80.0),
+        ],
+        "LongTermDebtCurrent": [("2025-09-27", 5.0), ("2026-03-28", 10.0)],
+        "CommercialPaper": [("2025-03-29", 4.0)],
+    }
+    f = Financials(
+        facts(
+            {
+                t: ("USD", [fact(None, end, v, "2026-05-01") for end, v in r])
+                for t, r in rows.items()
+            }
+        ),
+        as_of=date(2026, 6, 1),
+    )
+    now, before = f.latest("total_debt"), f.year_ago("total_debt")
+    assert (now.value, now.end) == (90.0, date(2026, 3, 28))
+    assert (before.value, before.end) == (74.0, date(2025, 3, 29))
+
+
 def test_debt_current_is_used_whole_when_reported():
     instant = lambda v: ("USD", [fact(None, "2026-03-28", v, "2026-05-01", fp="Q2")])  # noqa: E731
     f = Financials(
@@ -534,3 +674,124 @@ def test_lease_income_is_not_revenue_for_other_companies():
     assert camden_not_reit.ttm("revenue").tag == (
         "RevenueFromContractWithCustomerExcludingAssessedTax"
     )
+
+
+def interest(**tags):
+    """Trailing interest from made-up full-year figures."""
+    rows = {
+        t: ("USD", [fact("2025-01-01", "2025-12-31", v, "2026-02-10", form="10-K", fp="FY")])
+        for t, v in tags.items()
+    }
+    f = Financials(facts(rows), as_of=date(2026, 3, 1))
+    v = f.ttm("interest_expense")
+    return (v and v.value), f.corrections
+
+
+def test_interest_expense_as_filed_comes_first():
+    assert interest(InterestExpense=50.0, InterestPaidNet=60.0) == (50.0, [])
+
+
+def test_interest_filed_only_as_paid_or_net_is_still_interest():
+    # Interest expense is at least what is left after interest income, so the larger is nearer.
+    assert interest(InterestPaidNet=60.0, InterestIncomeExpenseNet=-55.0)[0] == 60.0
+    assert interest(InterestPaidNet=60.0, InterestIncomeExpenseNet=-90.0)[0] == 90.0
+    value, notes = interest(InterestIncomeExpenseNonoperatingNet=-40.0)
+    assert value == 40.0
+    assert len(notes) == 1 and "no interest expense" in notes[0]
+    # An expense of zero beside interest paid is not the whole of it.
+    assert interest(InterestExpense=0.0, InterestPaidNet=60.0)[0] == 60.0
+
+
+def test_net_interest_income_is_not_an_expense():
+    assert interest(InterestIncomeExpenseNet=30.0)[0] is None
+    assert interest()[0] is None
+
+
+def test_interest_expense_filed_as_a_negative_number_is_read_as_a_cost():
+    assert interest(InterestExpense=-70.0)[0] == 70.0
+
+
+# A split the price data missed, or a spin-off it recorded as one: each filing restates last year's
+# share count, and that says which share units it is in.
+def restated(b_shares: float, b_eps: float) -> dict:
+    """A year in old shares, then nine months whose filing restates the nine months before."""
+    a, b, y = date(2025, 10, 23), date(2026, 10, 22), date(2026, 2, 17)
+    last_year = ("2024-01-01", "2024-12-31")
+    year, nine, before = (
+        ("2025-01-01", "2025-12-31"),
+        ("2026-01-01", "2026-09-30"),
+        ("2025-01-01", "2025-09-30"),
+    )
+    return {
+        "WeightedAverageNumberOfDilutedSharesOutstanding": (
+            "shares",
+            [
+                fact(*last_year, 600.0, "2025-02-14", form="10-K", fp="FY"),
+                fact(*last_year, 600.0, str(y), form="10-K", fp="FY"),
+                fact(*before, 600.0, str(a)),
+                fact(*year, 600.0, str(y), form="10-K", fp="FY"),
+                fact(*before, b_shares, str(b)),
+                fact(*nine, b_shares, str(b)),
+            ],
+        ),
+        "EarningsPerShareDiluted": (
+            "USD/shares",
+            [
+                fact(*before, 3.0, str(a)),
+                fact(*year, 4.0, str(y), form="10-K", fp="FY"),
+                fact(*before, b_eps, str(b)),
+                fact(*nine, b_eps + 1.0, str(b)),
+            ],
+        ),
+    }
+
+
+def eps_after(rows: dict, splits: dict[date, float]) -> float:
+    f = Financials(
+        facts(rows),
+        as_of=date(2026, 12, 1),
+        split_factor=lambda after, up_to: split_factor_after(splits, after, up_to=up_to),
+    )
+    v = f.per_share_ttm("diluted_eps", price_date=date(2026, 12, 1))
+    assert v is not None
+    return v.value
+
+
+def test_a_reverse_split_missing_from_the_price_data_is_read_from_the_filings():
+    # 4.0 a share became 8.0: 8 + 7 - 6, not 4 + 7 - 6.
+    assert eps_after(restated(300.0, 6.0), {}) == pytest.approx(9.0)
+    # Recorded, it is not counted twice.
+    assert eps_after(restated(300.0, 6.0), {date(2026, 6, 30): 0.5}) == pytest.approx(9.0)
+
+
+def test_a_spin_off_recorded_as_a_split_does_not_change_the_shares():
+    assert eps_after(restated(600.0, 3.0), {date(2026, 6, 30): 2.39}) == pytest.approx(5.0)
+
+
+def test_a_missed_split_beside_a_recorded_spin_off():
+    splits = {date(2025, 10, 30): 1.061}
+    assert eps_after(restated(300.0, 6.0), splits) == pytest.approx(9.0)
+
+
+def test_a_share_count_restated_for_another_reason_is_not_a_split():
+    for shares in (606.0, 540.0, 800.0, 600_000.0):
+        assert eps_after(restated(shares, 3.0), {}) == pytest.approx(5.0)
+
+
+def test_a_split_is_dated_by_every_filing_not_the_first_to_restate():
+    # A 2-for-1 split in December 2024. The next report gives no comparison, so the first count
+    # filed again comes a report later; the counts that didn't change show it was before that.
+    tag = "WeightedAverageNumberOfDilutedSharesOutstanding"
+    counts = [
+        fact("2023-01-01", "2023-12-31", 100.0, "2024-02-15", form="10-K", fp="FY"),
+        fact("2024-07-01", "2024-09-30", 100.0, "2024-10-25"),
+        fact("2024-10-01", "2024-12-31", 200.0, "2025-02-14"),
+        fact("2023-01-01", "2023-12-31", 200.0, "2025-04-25", form="10-K", fp="FY"),
+        fact("2025-01-01", "2025-03-31", 200.0, "2025-04-26"),
+        fact("2024-10-01", "2024-12-31", 200.0, "2026-02-13"),
+        fact("2025-01-01", "2025-03-31", 200.0, "2026-04-24"),
+    ]
+    f = Financials(facts({tag: ("shares", counts)}), as_of=date(2026, 5, 1))
+    assert f._split_factor(date(2024, 10, 25), date(2026, 5, 1)) == pytest.approx(2.0)
+    for filed in (date(2025, 2, 14), date(2025, 4, 25), date(2026, 2, 13)):
+        assert f._split_factor(filed, date(2026, 5, 1)) == 1.0

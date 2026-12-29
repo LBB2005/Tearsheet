@@ -280,6 +280,27 @@ def test_a_loss_and_no_interest_give_a_reason_not_a_number(database):
     assert "none found in the filings" in r["free_cash_flow"]["working"]
 
 
+def test_debt_that_was_not_found_is_said_so(database):
+    seed(database.conn)
+    with database.conn:
+        for name in (
+            "ebit_to_ev",
+            "sales_to_ev",
+            "net_debt_to_ebitda",
+            "return_on_invested_capital",
+        ):
+            database.conn.execute(
+                "UPDATE metrics SET value = NULL, inputs_json = json_set(inputs_json,"
+                " '$.debt_missing', json('true'), '$.enterprise_value', NULL, '$.net_debt', NULL)"
+                " WHERE name = ? AND cik = 1",
+                (name,),
+            )
+    r = rows(table(database.conn))
+    for key in ("enterprise_value", "ev_ebitda", "ev_sales", "net_debt", "net_debt_ebitda"):
+        assert r[key]["text"] is None and r[key]["note"] == "debt not found", key
+        assert "total debt" in r[key]["working"]
+
+
 def test_without_prices_or_metrics_every_row_says_why(database):
     seed(database.conn, prices=False)
     database.conn.execute("DELETE FROM metrics")

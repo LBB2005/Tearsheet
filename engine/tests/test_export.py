@@ -362,6 +362,29 @@ def test_the_valuation_tab_says_why_a_method_was_left_out(tmp_path):
     h.server.close()
 
 
+def test_the_valuation_tab_says_when_only_the_pe_was_used(tmp_path):
+    h, ready = _report(tmp_path)
+    conn = h.server.db.conn
+    where = (ready["run_id"],)
+    (text,) = conn.execute(
+        "SELECT json FROM step_outputs WHERE run_id = ? AND step = 'valuation_inputs'", where
+    ).fetchone()
+    row = json.loads(text)
+    method = next(m for m in row["methods"] if m["method"] == "multiples")
+    method["value"], method["details"]["debt_missing"] = 50.0, True
+    with conn:
+        conn.execute(
+            "UPDATE step_outputs SET json = ? WHERE run_id = ? AND step = 'valuation_inputs'",
+            (json.dumps(row), *where),
+        )
+    got = _export(h, ready["report_id"], "xlsx")
+    wb = load_workbook(io.BytesIO(base64.b64decode(got["data_base64"])))
+    cells = [str(c) for line in wb["Valuation"].iter_rows(values_only=True) for c in line if c]
+    assert any(c.startswith("P/E only. EV/EBIT is not used: the company pays") for c in cells)
+    assert any("at most 2 times today's margin, and at least 1/2 of it" in c for c in cells)
+    h.server.close()
+
+
 def test_a_report_from_before_the_assumptions_were_saved_says_so(tmp_path):
     from tearsheet.valuation import saved
 

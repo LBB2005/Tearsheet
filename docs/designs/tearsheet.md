@@ -487,7 +487,7 @@ The engine can also run from the terminal (`tearsheet-engine run GOOGL`) and wri
 
 *   **DCF (discounted cash flow).**
     *   **What it values.** Free cash flow to the whole firm, after stock-based compensation, which is treated as a cost.
-    *   **Stage 1, years 1–5.** Revenue grows from the 3-year trailing growth rate, capped at the peer group's 90th percentile, with a floor of −10% a year. Growth stays at that rate for all five years. Operating margin moves in a straight line to the peer median, reaching it in year 5.
+    *   **Stage 1, years 1–5.** Revenue grows from the 3-year trailing growth rate, capped at the peer group's 90th percentile, with a floor of −10% a year. Growth stays at that rate for all five years. Operating margin moves in a straight line to the peer median, reaching it in year 5, but at most doubles or halves on the way (method version 7). A margin of zero or below has nothing to double, so it still goes to the peer median.
     *   **Stage 2, years 6–10.** Growth fades in a straight line to the terminal rate.
     *   **Stage 3, the terminal value.** Terminal growth is the lower of 2.5% and the 10-year Treasury yield. No exit multiple.
     *   **Reinvestment.** Tied to growth through the peer group's sales-to-capital ratio. It includes lease reinvestment (new right-of-use assets), because lease cost is added back to cash flow.
@@ -495,6 +495,7 @@ The engine can also run from the terminal (`tearsheet-engine run GOOGL`) and wri
     *   **Discount rate.** The cost of equity blended with the after-tax cost of debt (from XBRL interest expense and debt) by market weights. It must exceed terminal growth by at least 3 percentage points; if not, terminal growth is lowered until it does.
     *   **Equity bridge.** From the firm value, subtract net debt, lease liabilities, minority interest and preferred stock. Divide by diluted shares across all share classes, split-adjusted (§5).
     *   **Not meaningful** when free cash flow is negative (trailing and 3-year average both negative).
+    *   **Not meaningful** when trailing interest expense is above 0.5% of market value and either no total debt is found in the filings' data or the interest is more than 12% of the average debt found (method version 7). The rest of the debt exists and is not known, and counting it as zero would give all of it to the shareholders. EV/EBIT and the metrics that count debt (return on invested capital, EBIT to EV, sales to EV, net debt ÷ EBITDA) are left out for the same company, and that company is dropped when its peers' EV/EBIT is averaged.
 *   **Residual income.**
     *   **How it works.** Equity value equals today's book value plus the present value of future excess profit: (return on equity − cost of equity) × book value. Return on equity fades in a straight line to the peer median over 10 years. After year 10, excess profit is taken as zero, so there is no continuing value.
     *   **Not meaningful** when book value is zero or negative. This happens with heavy buybacks, for example at McDonald's or Home Depot.
@@ -1627,7 +1628,9 @@ Phase 1 runs in three parts:
     *   **Shared terms:**
         *   **EBIT:** operating income.
         *   **EBITDA:** EBIT plus depreciation and amortization.
-        *   **Total debt:** short-term and long-term debt, not counting leases.
+        *   **Total debt:** short-term and long-term debt, not counting leases. Every debt line comes from one balance sheet date and is counted once: a filed total is used instead of its parts, never with them (method version 7, `debt.py`).
+        *   **Interest expense:** as filed. For a company that files none, the larger of the interest it paid and its net interest expense (method version 7).
+        *   **Share units:** splits come from the price data and are checked against the share counts the filings state again a year later. A split the price data missed is added, and a spin-off it recorded as a split is not applied to shares.
         *   **Cash:** cash, cash equivalents and short-term investments.
         *   **Enterprise value:** market value of all share classes + total debt + lease liabilities + minority interest + preferred stock − cash.
         *   **Invested capital:** total equity + total debt + lease liabilities − cash.
@@ -1647,7 +1650,7 @@ Phase 1 runs in three parts:
         | Net share issuance | Diluted shares now ÷ diluted shares 12 months earlier, split-adjusted, − 1 | Lower | Used |
         | Asset growth | Total assets now ÷ total assets 12 months earlier − 1 | Lower | Used |
         | Net debt ÷ EBITDA | (Total debt + lease liabilities − cash) ÷ EBITDA; EBITDA of zero or below ranks worst | Lower | Left out |
-        | Interest coverage | EBIT ÷ interest expense; no interest expense ranks best | Higher | Left out |
+        | Interest coverage | EBIT ÷ interest expense; no interest expense ranks best, unless the company has debt, when it is left out | Higher | Left out |
         | Accruals ÷ assets | (Net income − operating cash flow) ÷ average total assets | Lower | Used |
         | Operating cash flow ÷ net income | Operating cash flow ÷ net income; left out when net income is zero or below | Higher | Left out |
 
@@ -1685,7 +1688,7 @@ Phase 1 runs in three parts:
     *   **`dcf.py`:**
         *   **Start:** trailing-12-month revenue and EBIT. Operating lease cost is added back to EBIT before tax.
         *   **Growth:** the 3-year compound annual revenue growth rate, capped at the peer group's 90th percentile of the same rate, with a floor of −10%. It is held flat for years 1–5, then falls in a straight line to the terminal rate in year 10.
-        *   **Margin:** moves in a straight line from today's EBIT margin to the peer median, reached in year 5, then held.
+        *   **Margin:** moves in a straight line from today's EBIT margin to the peer median, reached in year 5, then held. The median is first held between half and double today's margin when that margin is above zero (`max_margin_change`).
         *   **Terminal growth:** the lower of 2.5% and the 10-year yield.
         *   **Cash flow:** EBIT × (1 − tax rate) − reinvestment. Stock-based pay is already a cost inside EBIT and is not added back.
         *   **Reinvestment:** the year's revenue increase ÷ the peer median sales-to-capital ratio (revenue ÷ invested capital). It includes new right-of-use lease assets, because lease cost is added back.

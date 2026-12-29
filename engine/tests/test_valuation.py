@@ -9,13 +9,16 @@ import pytest
 from tearsheet.methodology import load
 from tearsheet.valuation.combine import combine
 from tearsheet.valuation.common import (
+    DEBT_MISSING,
     GroupStats,
     MethodValue,
     ValuationInputs,
     cost_of_debt,
     cost_of_equity,
+    debt_is_missing,
 )
 from tearsheet.valuation.dcf import dcf
+from tearsheet.valuation.multiples import multiples
 
 SETTINGS = load().valuation
 
@@ -141,6 +144,106 @@ def test_lease_cost_is_added_back_to_ebit():
         replace(COMPANY, operating_lease_cost=10.0), STATS, risk_free=0.04, settings=SETTINGS
     )
     assert with_leases.details["start_margin"] == pytest.approx(110 / 500)
+
+
+@pytest.mark.parametrize(
+    ("ebit", "peers", "reached"),
+    [
+        (25.0, 0.30, 0.10),  # 5% today: doubles at most
+        (200.0, 0.10, 0.20),  # 40% today: halves at most
+        (25.0, 0.08, 0.08),  # the peers are within reach
+        (200.0, 0.30, 0.30),
+        (0.0, 0.30, 0.30),  # nothing to double
+        (-25.0, 0.30, 0.30),
+    ],
+)
+def test_a_margin_can_at_most_double_or_halve(ebit, peers, reached):
+    company, stats = replace(COMPANY, ebit=ebit), replace(STATS, median_margin=peers)
+    result = dcf(company, stats, risk_free=0.04, settings=SETTINGS)
+    assert result.details["target_margin"] == pytest.approx(reached)
+    # The value is the one a peer median at that margin would give.
+    same = dcf(company, replace(STATS, median_margin=reached), risk_free=0.04, settings=SETTINGS)
+    assert result.value == pytest.approx(same.value)
+
+
+def without(settings, method, key):
+    return {**settings, method: {k: v for k, v in settings[method].items() if k != key}}
+
+
+def test_a_run_from_before_the_margin_limit_keeps_its_numbers():
+    old = without(SETTINGS, "dcf", "max_margin_change")
+    result = dcf(
+        replace(COMPANY, ebit=25.0),
+        replace(STATS, median_margin=0.30),
+        risk_free=0.04,
+        settings=old,
+    )
+    assert result.details["target_margin"] == 0.30
+
+
+# Interest of 0.5% of market value or less is too small for the missing debt to matter.
+@pytest.mark.parametrize(
+    ("debt", "interest", "left_out"),
+    [(None, 6.0, True), (None, 5.0, False), (None, None, False), (0.0, 6.0, False)],
+)
+def test_debt_missing_from_the_filings_is_not_taken_as_none(debt, interest, left_out):
+    c = replace(COMPANY, total_debt=debt, total_debt_year_ago=None, interest_expense=interest)
+    assert debt_is_missing(c, SETTINGS) is left_out
+    result = dcf(c, STATS, risk_free=0.04, settings=SETTINGS)
+    assert result.valid is not left_out
+    if left_out:
+        assert result.reason == DEBT_MISSING
+
+
+# Interest above 12% of the average debt found is interest on more debt than was found.
+@pytest.mark.parametrize(
+    ("debt", "before", "interest", "left_out"),
+    [
+        (100.0, 100.0, 12.5, True),
+        (100.0, 100.0, 11.5, False),
+        # Repaid during the year: the interest was on what was owed then.
+        (20.0, 180.0, 11.5, False),
+        (100.0, None, 12.5, True),
+        # Too little interest to matter, whatever its rate.
+        (10.0, 10.0, 4.0, False),
+    ],
+)
+def test_interest_too_large_for_the_debt_found(debt, before, interest, left_out):
+    c = replace(COMPANY, total_debt=debt, total_debt_year_ago=before, interest_expense=interest)
+    assert debt_is_missing(c, SETTINGS) is left_out
+
+
+def test_debt_is_not_called_missing_without_a_market_value():
+    c = replace(COMPANY, total_debt=None, interest_expense=60.0, market_value=None)
+    assert not debt_is_missing(c, SETTINGS)
+
+
+def test_a_run_from_before_the_missing_debt_rule_keeps_its_numbers():
+    old = {k: v for k, v in SETTINGS.items() if k != "missing_debt_interest"}
+    c = replace(COMPANY, total_debt=None, total_debt_year_ago=None, interest_expense=60.0)
+    assert not debt_is_missing(c, old)
+    assert dcf(c, STATS, risk_free=0.04, settings=old).valid
+
+
+def test_multiples_leave_out_ev_ebit_where_debt_is_missing():
+    peers = [
+        replace(COMPANY, cik=n, diluted_eps=5.0, ebit=100.0, total_debt=50.0) for n in range(2, 8)
+    ]
+    c = replace(COMPANY, diluted_eps=5.0, total_debt=None, interest_expense=60.0)
+    result = multiples(c, peers, settings=SETTINGS)
+    assert result.details["ev_ebit_value"] is None
+    assert result.value == result.details["pe_value"] == pytest.approx(100.0)
+    assert result.details["debt_missing"] is True
+    assert "debt_missing" not in multiples(peers[0], peers, settings=SETTINGS).details
+
+    # A peer whose debt is missing would look cheap: its EV/EBIT is not used either.
+    mixed = [*peers, replace(peers[0], cik=9, total_debt=None, interest_expense=60.0)]
+    got = multiples(COMPANY, mixed, settings=SETTINGS).details
+    assert (got["ev_ebit_peers"], got["pe_peers"]) == (6, 7)
+
+    # With no earnings per share to go by either, the reason names the debt.
+    none = multiples(replace(c, diluted_eps=None), peers, settings=SETTINGS)
+    assert not none.valid and none.reason == DEBT_MISSING
 
 
 def test_combining_methods():

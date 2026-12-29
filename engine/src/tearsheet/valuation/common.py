@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 
 @dataclass(frozen=True)
@@ -110,6 +110,42 @@ def cost_of_debt(
     if not interest_expense or average <= 0:
         return risk_free
     return min(max(interest_expense / average, risk_free), cap)
+
+
+DEBT_MISSING = (
+    "the company pays more interest than the debt found in its filings' data explains, so its "
+    "debt is not known and can't be taken off the value"
+)
+
+
+class DebtFacts(Protocol):
+    """What tells whether a company's debt is known (ValuationInputs and CompanyInputs)."""
+
+    @property
+    def interest_expense(self) -> float | None: ...
+    @property
+    def total_debt(self) -> float | None: ...
+    @property
+    def total_debt_year_ago(self) -> float | None: ...
+    @property
+    def market_value(self) -> float | None: ...
+
+
+def debt_is_missing(c: DebtFacts, settings: dict[str, Any]) -> bool:
+    """The company pays interest worth more than a small share of its market value, and either no
+    total debt was found or the interest is too much for what was found. The rest of the debt is
+    there and is not known, and counting it as none would give all of it to the shareholders. A
+    run made before method version 7 has no such lines in its rules."""
+    line = settings.get("missing_debt_interest")
+    if line is None or not c.interest_expense or not c.market_value:
+        return False
+    if c.interest_expense <= float(line) * c.market_value:
+        return False
+    if c.total_debt is None:
+        return True
+    owed = [d for d in (c.total_debt, c.total_debt_year_ago) if d is not None]
+    average = sum(owed) / len(owed)
+    return average > 0 and c.interest_expense > float(settings["max_interest_rate"]) * average
 
 
 def median(values: list[float]) -> float | None:

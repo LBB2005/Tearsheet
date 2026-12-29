@@ -188,6 +188,20 @@ def _missing(key: str, label: str, note: str, working: str) -> dict:
     return _row(key, label, None, working, note=note)
 
 
+def _not_stored(s: _Stored, key: str, label: str, name: str) -> dict:
+    """A figure the run has no value for: because the company's debt was not found, or because
+    it isn't stored."""
+    if s.inputs.get((s.cik, name), {}).get("debt_missing"):
+        return _missing(
+            key,
+            label,
+            "debt not found",
+            "The company pays more interest than the debt found in its SEC filings' data explains,"
+            " so its total debt isn't known and this was left out.",
+        )
+    return _missing(key, label, "not stored", "Not stored for this report.")
+
+
 def _peer_line(text: str | None, count: int, what: str = "") -> str:
     if text is None:
         return " No peer values are stored."
@@ -398,11 +412,7 @@ def _value(s: _Stored, numbers: dict, financial: str) -> list[dict]:
         note, why = _left_out(financial)
         rows.append(_missing("enterprise_value", "Enterprise value", note, why))
     elif ev is None:
-        rows.append(
-            _missing(
-                "enterprise_value", "Enterprise value", "not stored", "Not stored for this report."
-            )
-        )
+        rows.append(_not_stored(s, "enterprise_value", "Enterprise value", "ebit_to_ev"))
     else:
         rows.append(
             _row(
@@ -451,9 +461,7 @@ def _value(s: _Stored, numbers: dict, financial: str) -> list[dict]:
         note, why = _left_out(financial)
         rows.append(_missing("ev_ebitda", "EV / EBITDA", note, why))
     elif ev is None or ebitda is None:
-        rows.append(
-            _missing("ev_ebitda", "EV / EBITDA", "not stored", "Not stored for this report.")
-        )
+        rows.append(_not_stored(s, "ev_ebitda", "EV / EBITDA", "ebit_to_ev"))
     elif ebitda <= 0:
         rows.append(
             _missing(
@@ -485,7 +493,7 @@ def _value(s: _Stored, numbers: dict, financial: str) -> list[dict]:
         note, why = _left_out(financial)
         rows.append(_missing("ev_sales", "EV / sales", note, why))
     elif mine is None or ev is None or revenue is None:
-        rows.append(_missing("ev_sales", "EV / sales", "not stored", "Not stored for this report."))
+        rows.append(_not_stored(s, "ev_sales", "EV / sales", "sales_to_ev"))
     else:
         rows.append(
             _row(
@@ -523,7 +531,7 @@ def _metric_row(
     if value is None:
         if blank is not None:
             return _missing(key, label, *blank)
-        return _missing(key, label, "not stored", "Not stored for this report.")
+        return _not_stored(s, key, label, name)
     return _row(key, label, fmt(value), working(value) + _peer_line(med_text, count), peer=med_text)
 
 
@@ -624,7 +632,7 @@ def _debt(s: _Stored, financial: str) -> list[dict]:
         note, why = _left_out(financial)
         rows.append(_missing("net_debt", "Net debt", note, why))
     elif net_debt is None:
-        rows.append(_missing("net_debt", "Net debt", "not stored", "Not stored for this report."))
+        rows.append(_not_stored(s, "net_debt", "Net debt", "net_debt_to_ebitda"))
     else:
         rows.append(
             _row(
