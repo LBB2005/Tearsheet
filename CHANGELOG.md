@@ -45,6 +45,11 @@ All notable changes to Tearsheet are listed here. The format follows
   watchlist, the downloads and later grading all read the report by that day.
 - Reports from now on carry method version 5, because of these three fixes. No stored report, rating
   or grade is changed.
+- A company with almost no book value, often after years of buybacks, no longer gets an impossible
+  residual income value, such as millions of dollars a share. That method is left out when return on
+  equity is above 100% or below -100%, or when average book value is zero or below. The report and
+  the Excel download say so and why. This is method version 6. No stored report, rating or grade is
+  changed.
 
 ## [0.2.2-beta] - 2026-12-22
 

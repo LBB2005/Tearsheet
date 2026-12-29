@@ -1230,6 +1230,8 @@ def _assumptions(b: _Book, ws, r: int) -> int:
             ws.write(r, 4, f"Not used: {reason}" if reason else "Not used", b.f["muted"])
             r += 1
             continue
+        if m.get("value") is None and m.get("reason"):
+            ws.write(r, 4, f"Not used: {m['reason']}", b.f["muted"])
         r += 1
         rows(details, _assumption_rows(code, rules))
     ws.write(r, 1, "12-month range", b.f["bold"])

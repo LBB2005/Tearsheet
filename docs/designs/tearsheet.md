@@ -498,6 +498,7 @@ The engine can also run from the terminal (`tearsheet-engine run GOOGL`) and wri
 *   **Residual income.**
     *   **How it works.** Equity value equals today's book value plus the present value of future excess profit: (return on equity − cost of equity) × book value. Return on equity fades in a straight line to the peer median over 10 years. After year 10, excess profit is taken as zero, so there is no continuing value.
     *   **Not meaningful** when book value is zero or negative. This happens with heavy buybacks, for example at McDonald's or Home Depot.
+    *   **Not meaningful** when average book value over the year is zero or negative, or return on equity is above 100% or below −100% (method version 6). Book value is then too small to measure the business, and ten years of compounding can give an impossible value.
 *   **Peer multiples.**
     *   **What is compared.** Price/earnings and enterprise value/EBIT against the peer group.
     *   **When earnings are zero or negative,** that peer's multiple is dropped first. When the company's own earnings are zero or negative, that multiple's value is not meaningful; it is never estimated.

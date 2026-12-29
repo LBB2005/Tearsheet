@@ -338,6 +338,30 @@ def test_the_valuation_tab_shows_each_methods_saved_assumptions(tmp_path):
     h.server.close()
 
 
+def test_the_valuation_tab_says_why_a_method_was_left_out(tmp_path):
+    h, ready = _report(tmp_path)
+    conn = h.server.db.conn
+    where = (ready["run_id"],)
+    (text,) = conn.execute(
+        "SELECT json FROM step_outputs WHERE run_id = ? AND step = 'valuation_inputs'", where
+    ).fetchone()
+    row = json.loads(text)
+    method = next(m for m in row["methods"] if m["method"] == "residual_income")
+    assert method["details"]
+    method["value"], method["reason"] = None, "book value is too small next to the year's profit"
+    with conn:
+        conn.execute(
+            "UPDATE step_outputs SET json = ? WHERE run_id = ? AND step = 'valuation_inputs'",
+            (json.dumps(row), *where),
+        )
+    got = _export(h, ready["report_id"], "xlsx")
+    wb = load_workbook(io.BytesIO(base64.b64decode(got["data_base64"])))
+    cells = [c for line in wb["Valuation"].iter_rows(values_only=True) for c in line if c]
+    assert "Not used: book value is too small next to the year's profit" in cells
+    assert "Return on equity today" in cells  # the figure that ruled it out is still shown
+    h.server.close()
+
+
 def test_a_report_from_before_the_assumptions_were_saved_says_so(tmp_path):
     from tearsheet.valuation import saved
 

@@ -32,6 +32,7 @@ class ValuationInputs:
     dividend_yield: float
     invested_capital: float | None = None
     common_equity: float | None = None
+    average_common_equity: float | None = None  # what return on equity is worked out on
     return_on_equity: float | None = None
     payout: float | None = None
     diluted_eps: float | None = None

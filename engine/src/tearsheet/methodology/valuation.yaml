@@ -32,6 +32,9 @@ dcf:
 
 residual_income:
   years: 10
+  # Not meaningful beyond this, up or down, or on average book value of zero or below: book
+  # value is then too small to value a company from.
+  max_return_on_equity: 1.0
 
 multiples:
   trim_share: 0.10

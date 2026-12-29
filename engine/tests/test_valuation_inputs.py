@@ -6,6 +6,7 @@ import asyncio
 import json
 from datetime import date
 from pathlib import Path
+from statistics import median
 
 from tearsheet.data.membership import HoldingRow, Holdings, Refreshed
 from tearsheet.methodology import load
@@ -134,6 +135,38 @@ def test_a_bank_has_no_dcf_and_saves_residual_income_and_pe(database, tmp_path):
     assert methods["pe"]["details"]["ev_ebit_value"] is None
     assert row["range"]["base"] == run.rated[1].base
     assert row["range"]["cost_of_equity"] == ri["details"]["cost_of_equity"]
+
+
+class BoughtBack(FakeData):
+    """Company 0 has bought back so many shares that almost no book value is left."""
+
+    async def company_facts(self, cik):
+        facts = await super().company_facts(cik)
+        if cik == COMPANY:
+            for unit in facts["facts"]["us-gaap"]["StockholdersEquity"]["units"].values():
+                for fact in unit:
+                    fact["val"] = fact["val"] / 500
+        return facts
+
+
+def test_a_report_says_plainly_when_residual_income_was_left_out(database, tmp_path):
+    run, result = run_full(database, tmp_path, data=BoughtBack())
+    assert result.status == "done"
+    row = stored(database.conn, run.run_id)
+    methods = {m["method"]: m for m in row["methods"]}
+    assert row["company"]["average_common_equity"] > 0
+    assert methods["residual_income"]["value"] is None
+    assert methods["residual_income"]["details"]["start_roe"] > 1
+    others = [methods[name]["value"] for name in ("dcf", "multiples")]
+    assert row["value"] == median(v for v in others if v is not None)
+
+    (text,) = database.conn.execute(
+        "SELECT json FROM step_outputs WHERE run_id = ? AND step = 'render'", (run.run_id,)
+    ).fetchone()
+    table = json.loads(text)["code_sections"]["valuation"]["table"]
+    line = next(r for r in table if r[0] == "RESIDUAL_INCOME")
+    assert line[1] == "not meaningful"
+    assert "book value is too small" in line[2] and "beyond the 100% limit" in line[2]
 
 
 def test_a_slice_run_saves_its_one_method_too(database, tmp_path):

@@ -1772,6 +1772,9 @@ class Run:
             dividend_yield=m.dividend_yield,
             invested_capital=c.invested_capital(),
             common_equity=c.common_equity,
+            average_common_equity=m.metrics["return_on_equity"].inputs.get("average_common_equity")
+            if "return_on_equity" in m.metrics
+            else None,
             return_on_equity=m.metrics["return_on_equity"].value
             if "return_on_equity" in m.metrics
             else None,
