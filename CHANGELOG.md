@@ -6,6 +6,24 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Type a ticker** in the sidebar (it was Look up, ⌘K). Type a company from any page and press
+  Return: its report opens, or Tearsheet writes one if there is none yet.
+- On New report, Return adds a company and Return again starts its report. A longer list still
+  waits for its button.
+
+### Changed
+
+- New report has a new look. Beside the field, every company in the S&P 500 is a dot on a globe,
+  grouped by sector, with its rating's colour once it has a report. Point at the globe to magnify
+  the companies there, press one to add it, drag to turn it. Pointing at a list (your watchlist,
+  never researched, out of date and the rest) lights its companies. The lists are larger, and the
+  sectors open in their place.
+- While a report is written, the same dots show the companies it is compared with, then the AI
+  reads, the sections and the checks as each is done, and spell the rating at the end. Under Reduce
+  motion, or Animations set to Off, nothing moves.
+
 ## [0.2.2-beta] - 2026-12-22
 
 ### Changed

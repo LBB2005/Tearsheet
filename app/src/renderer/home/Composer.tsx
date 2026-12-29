@@ -8,8 +8,12 @@
 //
 // While a line goes, the same box opens in the run view (AddMore below) and its companies join the
 // line instead, so there is no time to pick.
+//
+// On the New report page the box stands beside the globe (home/Globe.tsx): it says what the globe
+// should show, its groups are rows that light up their companies as you point at them (Lists
+// below), and a company pressed on the globe goes into the box.
 
-import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode, type RefObject } from 'react'
 
 import type { LineGroups, LineSkip, LineState, SearchHit } from '../../shared/protocol'
 import { reduced } from '../motion'
@@ -18,6 +22,8 @@ import { Menu } from '../shell/Menu'
 import { menuKey, useStockMenu } from '../stock/StockMenu'
 import { canWriteAnyway, type Batch, type Token } from './compose'
 import { Count } from './Count'
+import { useLineGroups } from './Globe'
+import { boxScene, listScene, membersOf, type Scene } from './globeScene'
 import { HOME_ICONS as I } from './icons'
 import {
   aboutLong,
@@ -70,6 +76,17 @@ function useMinute(): Date {
   return now
 }
 
+// What the box and the globe beside it tell each other.
+export interface GlobeLink {
+  // The groups and their companies, or null until the engine answers.
+  groups: LineGroups | null
+  onScene: (scene: Scene) => void
+  // The row pointed at, or null.
+  onLead: (row: HTMLElement | null) => void
+  // Puts a company, or a group, in the box.
+  add: MutableRefObject<((ask: PlanAsk) => void) | null>
+}
+
 export interface ComposerProps {
   // ⌘K on the New report page puts the cursor here.
   fieldRef?: RefObject<HTMLInputElement>
@@ -89,9 +106,10 @@ export interface ComposerProps {
   starts: 'groups' | ((add: (ticker: string) => void) => ReactNode) | null
   // Esc in an empty box, and after its companies have joined (the run view closes it).
   onClose?: () => void
+  globe?: GlobeLink
 }
 
-export function Composer({ fieldRef, line, busy, perReport, onStart, onStartLine, onFilled, starts, onClose }: ComposerProps) {
+export function Composer({ fieldRef, line, busy, perReport, onStart, onStartLine, onFilled, starts, onClose, globe }: ComposerProps) {
   const list = useCompose(line)
   const { tokens, plan, batches, checking } = list
   const [query, setQuery] = useState('')
@@ -105,8 +123,12 @@ export function Composer({ fieldRef, line, busy, perReport, onStart, onStartLine
   const [starting, setStarting] = useState(false)
   // ⌘↩ pressed while the one company in the box is still being checked: it starts once it is.
   const [queued, setQueued] = useState(false)
+  // The group pointed at, and what went into the box last, for the globe.
+  const [pointed, setPointed] = useState<Scene | null>(null)
+  const [asked, setAsked] = useState<PlanAsk | null>(null)
   const own = useRef<HTMLInputElement>(null)
   const field = fieldRef ?? own
+  const under = useRef<HTMLDivElement>(null)
   const stockMenu = useStockMenu()
   const now = useMinute()
   const latest = useRef(0)
@@ -128,6 +150,8 @@ export function Composer({ fieldRef, line, busy, perReport, onStart, onStartLine
 
   const add = (ask: PlanAsk, full = false) => {
     setQueued(false)
+    setAsked(ask)
+    setPointed(null)
     void list.add(ask, full)
   }
   const addTyped = (queries: string[]) => {
@@ -197,6 +221,35 @@ export function Composer({ fieldRef, line, busy, perReport, onStart, onStartLine
   }
 
   const items = plan.items
+  // What the globe shows: the matches while typing, then the companies in the box, then the group
+  // pointed at. A group being checked shows as the whole group until the engine has answered.
+  const scene: Scene = listOpen
+    ? shown[sel]
+      ? { kind: 'found', ticker: shown[sel].ticker, among: shown.map((h) => h.ticker) }
+      : { kind: lookFailed ? 'rest' : 'none' }
+    : filled
+      ? items.length > 0
+        ? boxScene(items.map((item) => item.ticker), asked?.group === 'sector' ? asked.sector : undefined)
+        : checking && asked?.group
+          ? listScene(globe?.groups ?? null, asked)
+          : { kind: 'rest' }
+      : (pointed ?? { kind: 'rest' })
+  const said = JSON.stringify(scene)
+  const onScene = globe?.onScene
+  useEffect(() => onScene?.(JSON.parse(said) as Scene), [said, onScene])
+  const pressed = globe?.add
+  useEffect(() => {
+    if (!pressed) return
+    pressed.current = (ask) => {
+      if (starting) return
+      setQuery('')
+      add(ask)
+      field.current?.focus()
+    }
+    return () => {
+      pressed.current = null
+    }
+  })
   const each = perReportOf(plan.line, perReport)
   const cost = planCost(items, each, callsPerReportOf(plan.line), plan.line.typical)
   const how = joins(line, busy)
@@ -259,10 +312,16 @@ export function Composer({ fieldRef, line, busy, perReport, onStart, onStartLine
     if (e.metaKey || e.ctrlKey) return
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
+      // From an empty field, down into the groups to start from.
+      if (q === '' && !filled && e.key === 'ArrowDown') under.current?.querySelector<HTMLButtonElement>('.op')?.focus()
       if (shown.length) setSel((i) => (i + (e.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length)
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      if (q === '') return
+      if (q === '') {
+        // Return again writes the one company just added; a longer list waits for its button.
+        if (!e.repeat && filled && list.typed && tokens.length === 1) commandReturn()
+        return
+      }
       if (isList(q)) {
         setQuery('')
         addTyped(splitQueries(q))
@@ -313,7 +372,7 @@ export function Composer({ fieldRef, line, busy, perReport, onStart, onStartLine
             aria-controls="home-hits"
             aria-activedescendant={listOpen && shown.length ? `home-hit-${sel}` : undefined}
             aria-autocomplete="list"
-            placeholder={filled ? 'Add another' : 'AAPL, NVDA, MSFT or a column pasted from a spreadsheet'}
+            placeholder={filled ? 'Add another' : globe ? 'Type a ticker or a company' : 'AAPL, NVDA, MSFT or a column pasted from a spreadsheet'}
             autoComplete="off"
             spellCheck={false}
             readOnly={starting}
@@ -363,7 +422,7 @@ export function Composer({ fieldRef, line, busy, perReport, onStart, onStartLine
             ))}
             {/* The company, its sector (above) and the peer-group rule, as the engine words it. */}
             {peerRule(shown, sel) && <div className="rule">{peerRule(shown, sel)}</div>}
-            {shown.length > 0 && <div className="ft">Return adds the company. The up and down arrows move. Several at once? Separate them with commas, or paste a list.</div>}
+            {shown.length > 0 && <div className="ft">{filled ? 'Return adds the company.' : 'Return adds the company, and Return again writes its report.'} The up and down arrows move. Several at once? Separate them with commas, or paste a list.</div>}
             {lookFailed && <div className="none">{lookFailed}</div>}
             {!lookFailed && shown.length === 0 && <div className="none">No S&amp;P 500 company matches “{searched}”. Tearsheet covers the S&amp;P 500 only.</div>}
           </div>
@@ -374,7 +433,24 @@ export function Composer({ fieldRef, line, busy, perReport, onStart, onStartLine
           {list.why}
         </p>
       )}
-      {!filled && starts === 'groups' && <QuickAdd onAsk={(ask) => add(ask)} />}
+      {!filled && starts === 'groups' && !globe && <QuickAdd onAsk={(ask) => add(ask)} />}
+      {!filled && starts === 'groups' && globe?.groups && (
+        // Under the matches while they show; it keeps its place, so nothing moves when they go.
+        <div ref={under} className={listOpen ? 'under' : undefined}>
+          <Lists
+            groups={globe.groups}
+            onAsk={(ask) => {
+              add(ask)
+              field.current?.focus()
+            }}
+            onPoint={(next, row) => {
+              setPointed(next)
+              globe.onLead(row)
+            }}
+            onBack={() => field.current?.focus()}
+          />
+        </div>
+      )}
       {!filled && typeof starts === 'function' && starts(pick)}
       <Unfold open={filled}>
         <div className="cplan" role="group" aria-label="The plan">
@@ -595,20 +671,10 @@ function WhenToRun({ choices, value, disabled, onPick }: { choices: ReturnType<t
 }
 
 // The groups to start from: your watchlist, the peers of your reports, every company without a
-// report, everything out of date, the whole S&P 500, or one sector. Each goes into the box as a
-// chip and is checked like any other; a group with nothing in it is left off.
-export function QuickAdd({ onAsk }: { onAsk: (ask: PlanAsk) => void }) {
-  const [groups, setGroups] = useState<LineGroups | null>(null)
-  const [sectors, setSectors] = useState<{ left: number; top: number } | null>(null)
-  useEffect(() => {
-    let live = true
-    void window.tearsheet.lineGroups().then((r) => live && r.ok && r.result && setGroups(r.result))
-    return () => {
-      live = false
-    }
-  }, [])
-  if (!groups) return null
-  const chips: [PlanAsk['group'], ReactNode, string, number, string][] = [
+// report, everything out of date, and the whole S&P 500 (one sector is a list of its own). Each
+// goes into the box as a chip and is checked like any other; a group with nothing in it is left off.
+function quickAdds(groups: LineGroups): [NonNullable<PlanAsk['group']>, ReactNode, string, number, string][] {
+  const all: ReturnType<typeof quickAdds> = [
     ['watchlist', I.eye, 'Your watchlist', groups.watchlist ?? 0, 'Every company on your watchlists'],
     // The same companies as Never researched when every company has a report near it.
     ['peers', I.grid, 'Peers of your reports', groups.peers === groups.rest ? 0 : (groups.peers ?? 0), 'Companies your reports are compared with that have no report yet'],
@@ -618,18 +684,121 @@ export function QuickAdd({ onAsk }: { onAsk: (ask: PlanAsk) => void }) {
     ['out_of_date', I.clock, 'Out of date', groups.out_of_date ?? 0, 'Update every report with something out of date. The check asks SEC for new filings first.'],
     ['all', I.all, 'All S&P 500', groups.all, 'Every company in the S&P 500']
   ]
+  return all.filter(([, , , n]) => n > 0)
+}
+
+// Beside the globe: a row for each, in one panel. Pointing at a row, or coming to it with the
+// arrows, lights its companies on the globe and says below what it is; One sector opens the
+// sectors in the rows' place. Esc goes back, and a letter goes on in the field.
+export function Lists({ groups, onAsk, onPoint, onBack }: { groups: LineGroups; onAsk: (ask: PlanAsk) => void; onPoint: (scene: Scene | null, row: HTMLElement | null) => void; onBack: () => void }) {
+  const [sectors, setSectors] = useState(false)
+  const [at, setAt] = useState<string | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const moved = useRef(false)
+  // The rows changed places: the cursor goes to the first sector, or back to One sector.
+  useEffect(() => {
+    if (!moved.current) return
+    moved.current = false
+    const rows = box.current?.querySelectorAll<HTMLButtonElement>('.op')
+    ;(sectors ? rows?.[1] : rows?.[rows.length - 1])?.focus()
+  }, [sectors])
+  // A row that goes (picked, or the rows changing) no longer points at anything.
+  useEffect(() => () => onPoint(null, null), [])
+
+  const point = (key: string | null, scene: Scene | null, row: HTMLElement | null) => {
+    setAt(key)
+    onPoint(scene ?? (sectors ? { kind: 'sectors', on: null } : null), row)
+  }
+  const flip = (open: boolean) => {
+    moved.current = true
+    setSectors(open)
+    setAt(null)
+    onPoint(open ? { kind: 'sectors', on: null } : null, null)
+  }
+  const pointing = (key: string, scene: () => Scene, joined: boolean) => ({
+    className: at === key ? 'op on' : 'op',
+    onMouseEnter: (e: MouseEvent<HTMLElement>) => point(key, scene(), joined ? e.currentTarget : null),
+    onFocus: (e: { currentTarget: HTMLElement }) => point(key, scene(), joined ? e.currentTarget : null)
+  })
+  const onKey = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    if (step) {
+      e.preventDefault()
+      const rows = [...(box.current?.querySelectorAll<HTMLButtonElement>('.op') ?? [])]
+      const next = rows.indexOf(document.activeElement as HTMLButtonElement) + step
+      if (next < 0) onBack()
+      else rows[Math.min(next, rows.length - 1)]?.focus()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (sectors) flip(false)
+      else onBack()
+    } else if (e.key.length === 1 && e.key !== ' ') onBack()
+  }
+  const adds = quickAdds(groups)
+  const now = adds.find(([group]) => group === at)
+  const first = now ? membersOf(groups, { group: now[0] }).slice(0, 3) : []
+
+  return (
+    <div
+      ref={box}
+      className={sectors ? 'lists tight' : 'lists'}
+      role="group"
+      aria-label={sectors ? 'Sectors' : 'Or start from'}
+      onKeyDown={onKey}
+      onMouseLeave={() => point(null, null, null)}
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && point(null, null, null)}
+    >
+      {sectors ? (
+        <>
+          <button className="op bk" onClick={() => flip(false)}>
+            {I.left}
+            <span>All lists</span>
+          </button>
+          {groups.sectors.map((s) => (
+            <button key={s.name} {...pointing(s.name, () => ({ kind: 'sectors', on: s.name }), true)} onClick={() => onAsk({ group: 'sector', sector: s.name })}>
+              <span>{s.name}</span> <em>{count(s.count)}</em>
+            </button>
+          ))}
+        </>
+      ) : (
+        <>
+          {adds.map(([group, icon, label, n]) => (
+            <button key={group} {...pointing(group, () => listScene(groups, { group }), true)} onClick={() => onAsk({ group })}>
+              {icon}
+              <span>{label}</span> <em>{count(n)}</em>
+            </button>
+          ))}
+          {groups.sectors.length > 0 && (
+            <button {...pointing('sectors', () => ({ kind: 'sectors', on: null }), false)} aria-expanded={false} onClick={() => flip(true)}>
+              {I.list}
+              <span>One sector</span> {I.right}
+            </button>
+          )}
+          <p className="fine note">
+            {now ? `${now[4].replace(/\.$/, '')}.${first.length ? ` ${first.join(', ')}${now[3] > first.length ? ` and ${count(now[3] - first.length)} more` : ''}.` : ''}` : at === 'sectors' ? 'Pick one of the S&P 500’s sectors.' : 'Every dot is a company. The coloured ones have a report.'}
+          </p>
+        </>
+      )}
+    </div>
+  )
+}
+
+// In the run view, where there is no globe to light: chips, with the sectors in a menu.
+export function QuickAdd({ onAsk }: { onAsk: (ask: PlanAsk) => void }) {
+  const groups = useLineGroups()
+  const [sectors, setSectors] = useState<{ left: number; top: number } | null>(null)
+  if (!groups) return null
   return (
     <div className="starts" role="group" aria-label="Or start from">
       <span className="lab">Or start from</span>
-      {chips.map(
-        ([group, icon, label, n, title]) =>
-          n > 0 && (
-            <button key={group} className="chipb" title={title} onClick={() => onAsk({ group })}>
-              {icon}
-              {label} <em>{count(n)}</em>
-            </button>
-          )
-      )}
+      {quickAdds(groups).map(([group, icon, label, n, title]) => (
+        <button key={group} className="chipb" title={title} onClick={() => onAsk({ group })}>
+          {icon}
+          {label} <em>{count(n)}</em>
+        </button>
+      ))}
       {groups.sectors.length > 0 && (
         <button
           className="chipb"

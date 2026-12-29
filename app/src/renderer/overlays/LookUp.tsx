@@ -1,4 +1,4 @@
-// The look-up box (⌘K). It searches the bundled S&P 500 list as you type, shows up to five
+// The look-up box (⌘K, or the sidebar's Type a ticker). It searches the bundled S&P 500 list as you type, shows up to five
 // companies with their sector, rating and report, and gives the highlighted one's peer-group rule.
 // Until something is typed it shows the newest reports.
 // Return (on a hit for the text typed now) or a click opens the company's report, or starts a
@@ -108,7 +108,7 @@ export function LookUp({ recent, rated, onPick, onClose }: LookUpProps) {
             aria-controls="lookup-list"
             aria-activedescendant={hits.length ? `lookup-${at}` : undefined}
             aria-autocomplete="list"
-            placeholder="Look up an S&amp;P 500 company"
+            placeholder="Type a ticker or an S&amp;P 500 company"
             spellCheck={false}
             value={query}
             onChange={(e) => setQuery(e.target.value)}

@@ -1,6 +1,7 @@
-// The New report page (⌘N), which is also the home page: the design kit's "Unfold". A heading, one
-// big box for the companies, the groups to start from (or companies to try, for a new user), and
-// the five stages every report goes through. Once a company is in the box, the plan opens under it
+// The New report page (⌘N), which is also the home page: the "Globe" (Liam's pick, 29 Dec 2026). On
+// the left a heading, one big box for the companies, and the groups to start from (or companies to
+// try, for a new user); beside them every company in the S&P 500 as a globe that shows what the
+// field, the groups and the plan say (home/Globe.tsx). Once a company is in the box, the plan opens under it
 // (home/Composer.tsx), and nothing starts until its button. Above the box, a line that waits: for
 // its time, for the plan's usage, or for the safety check. Under it, what needs fixing (a sign-out,
 // a refused key, a safety check that didn't pass), then, while the box is empty, the newest reports
@@ -9,12 +10,14 @@
 
 import '../home/home.css'
 
-import { useCallback, useEffect, useState, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import type { CompanyRow, LineState, PredictionSummary, SettingsResult } from '../../shared/protocol'
 import type { Batch } from '../home/compose'
-import { Composer } from '../home/Composer'
+import { Composer, type GlobeLink } from '../home/Composer'
 import { useFix } from '../home/fix'
+import { Globe, useLineGroups } from '../home/Globe'
+import type { Scene } from '../home/globeScene'
 import { STAGES } from '../home/run'
 import { sinceLines, type SinceLine } from '../home/since'
 import { useStockMenu } from '../stock/StockMenu'
@@ -30,6 +33,8 @@ const TRY: [string, string][] = [
   ['JPM', 'JPMorgan Chase'],
   ['COST', 'Costco']
 ]
+
+const NONE: CompanyRow[] = []
 
 export interface HomeProps {
   // The sidebar's companies, or null until they are listed.
@@ -64,6 +69,11 @@ export function Home({ companies, tool, fieldRef, buttonOn, refresh, line, busy,
   const [filled, setFilled] = useState(false)
   const onFilled = useCallback((on: boolean) => setFilled(on), [])
   const stockMenu = useStockMenu()
+  const [scene, setScene] = useState<Scene>({ kind: 'rest' })
+  const [lead, setLead] = useState<HTMLElement | null>(null)
+  const add: GlobeLink['add'] = useRef(null)
+  // Counted again after a report is written or deleted.
+  const groups = useLineGroups(companies && companies.map((c) => c.report_id).join())
 
   // The since lines need the predictions and the keys; asked for each time the page opens, and
   // again after grading.
@@ -92,101 +102,111 @@ export function Home({ companies, tool, fieldRef, buttonOn, refresh, line, busy,
 
   return (
     <div className="homev">
-      <header className="pghead mv" style={at(0)}>
-        <h2>New report</h2>
-        <p>{filled ? `${tool.name} writes each report, and a second AI pass checks every claim.` : 'Type or paste tickers. Reports are written one at a time, and the line waits when the usage limit runs out.'}</p>
-      </header>
-      {notice}
-      <div className="mv" style={at(2)}>
-        <Composer
-          fieldRef={fieldRef}
-          line={line}
-          busy={busy}
-          onStart={onStart}
-          onStartLine={onStartLine}
-          onFilled={onFilled}
-          starts={
-            companies === null
-              ? null
-              : first
-                ? (add) => (
-                    <div className="starts" role="group" aria-label="Try">
-                      <span className="lab">Try</span>
-                      {TRY.map(([ticker, name]) => (
-                        <button key={ticker} className="chipb" onClick={() => add(ticker)} {...stockMenu.bind({ ticker, name })}>
-                          {name}
-                        </button>
-                      ))}
-                    </div>
-                  )
-                : 'groups'
-          }
-        />
+      <Globe
+        companies={groups?.companies}
+        reports={companies ?? NONE}
+        scene={scene}
+        lead={lead}
+        onPick={(company) => add.current?.(scene.kind === 'sectors' ? { group: 'sector', sector: company.sector } : { queries: [company.ticker] })}
+      />
+      <div className="hcol">
+        <header className="pghead mv" style={at(0)}>
+          <h2>New report</h2>
+          <p>{filled ? `${tool.name} writes each report, and a second AI pass checks every claim.` : 'Type or paste tickers. Reports are written one at a time, and the line waits when the usage limit runs out.'}</p>
+        </header>
+        {notice}
+        <div className="mv" style={at(2)}>
+          <Composer
+            fieldRef={fieldRef}
+            line={line}
+            busy={busy}
+            onStart={onStart}
+            onStartLine={onStartLine}
+            onFilled={onFilled}
+            globe={{ groups, onScene: setScene, onLead: setLead, add }}
+            starts={
+              companies === null
+                ? null
+                : first
+                  ? (add) => (
+                      <div className="starts" role="group" aria-label="Try">
+                        <span className="lab">Try</span>
+                        {TRY.map(([ticker, name]) => (
+                          <button key={ticker} className="chipb" onClick={() => add(ticker)} {...stockMenu.bind({ ticker, name })}>
+                            {name}
+                          </button>
+                        ))}
+                      </div>
+                    )
+                  : 'groups'
+            }
+          />
+        </div>
+        {first && !filled && (
+          <p className="fine mv" style={at(4)}>
+            Your first report takes about 20 minutes. Keep using your Mac; Tearsheet tells you when it’s ready.
+          </p>
+        )}
+        {problems.map((line) => (
+          <Problem key={line.action ?? line.text} line={line} kind={tool.kind} buttonOn={buttonOn} onRecheck={onRecheck} onKeys={onKeys} />
+        ))}
+        {!filled && companies !== null && !first && (
+          <section className="recent mv" style={at(5)} aria-label="Recent">
+            <h3 className="lab">Recent</h3>
+            <div className="starts">
+              {companies.slice(0, 4).map((c) => (
+                <button key={c.cik} className="chipb" title={c.name} onClick={() => onOpen(c)} {...stockMenu.bind({ ticker: c.ticker, cik: c.cik, name: c.name })}>
+                  {c.ticker}
+                  {c.price !== null && <em>{money.format(c.price)}</em>}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+        {!filled && !first && since.length > 0 && (
+          <section className="since mv" style={at(6)} aria-label="Since you were last here">
+            <h3 className="lab">Since you were last here</h3>
+            <div className="hair">
+              {since.map((line) => (
+                <div key={line.text} className="sr">
+                  <i className={line.tone} />
+                  {line.detail || line.fredNotice ? (
+                    <span className="srt">
+                      {line.text}
+                      {line.detail && <small>{line.detail}</small>}
+                      {line.fredNotice && (
+                        <small className="fredn">
+                          {FRED_NOTICE}{' '}
+                          <button className="link4" onClick={() => void window.tearsheet.openExternal(FRED_TERMS)}>
+                            FRED’s terms
+                          </button>
+                        </small>
+                      )}
+                    </span>
+                  ) : (
+                    line.text
+                  )}
+                  {line.action === 'addFred' && (
+                    <button className="btn2" onClick={onKeys}>
+                      Add key
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        {!filled && (
+          <ol className="stepsrow mv" style={at(7)} aria-label="What a report goes through">
+            {STAGES.map((stage, k) => (
+              <li key={stage.name}>
+                <i aria-hidden="true">{k + 1}</i>
+                {stage.name}
+              </li>
+            ))}
+          </ol>
+        )}
       </div>
-      {!filled && (
-        <ol className="stepsrow mv" style={at(3)} aria-label="What a report goes through">
-          {STAGES.map((stage, k) => (
-            <li key={stage.name}>
-              <i aria-hidden="true">{k + 1}</i>
-              {stage.name}
-            </li>
-          ))}
-        </ol>
-      )}
-      {first && !filled && (
-        <p className="fine mv" style={at(4)}>
-          Your first report takes about 20 minutes. Keep using your Mac; Tearsheet tells you when it’s ready.
-        </p>
-      )}
-      {problems.map((line) => (
-        <Problem key={line.action ?? line.text} line={line} kind={tool.kind} buttonOn={buttonOn} onRecheck={onRecheck} onKeys={onKeys} />
-      ))}
-      {!filled && companies !== null && !first && (
-        <section className="recent mv" style={at(5)} aria-label="Recent">
-          <h3 className="lab">Recent</h3>
-          <div className="starts">
-            {companies.slice(0, 4).map((c) => (
-              <button key={c.cik} className="chipb" title={c.name} onClick={() => onOpen(c)} {...stockMenu.bind({ ticker: c.ticker, cik: c.cik, name: c.name })}>
-                {c.ticker}
-                {c.price !== null && <em>{money.format(c.price)}</em>}
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-      {!filled && !first && since.length > 0 && (
-        <section className="since mv" style={at(6)} aria-label="Since you were last here">
-          <h3 className="lab">Since you were last here</h3>
-          <div className="hair">
-            {since.map((line) => (
-              <div key={line.text} className="sr">
-                <i className={line.tone} />
-                {line.detail || line.fredNotice ? (
-                  <span className="srt">
-                    {line.text}
-                    {line.detail && <small>{line.detail}</small>}
-                    {line.fredNotice && (
-                      <small className="fredn">
-                        {FRED_NOTICE}{' '}
-                        <button className="link4" onClick={() => void window.tearsheet.openExternal(FRED_TERMS)}>
-                          FRED’s terms
-                        </button>
-                      </small>
-                    )}
-                  </span>
-                ) : (
-                  line.text
-                )}
-                {line.action === 'addFred' && (
-                  <button className="btn2" onClick={onKeys}>
-                    Add key
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
     </div>
   )
 }

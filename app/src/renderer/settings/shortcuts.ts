@@ -13,7 +13,7 @@ export const SHORTCUTS: { title: string; rows: Shortcut[] }[] = [
     title: 'Anywhere',
     rows: [
       { does: 'New report', keys: ['⌘N'] },
-      { does: 'Look up a company', keys: ['⌘K'] },
+      { does: 'Type a ticker', keys: ['⌘K'] },
       { does: 'Watchlist', keys: ['⌘J'] },
       { does: 'Prediction log', keys: ['⌘L'] },
       { does: 'Settings, and back again', keys: ['⌘,'] },

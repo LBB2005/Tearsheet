@@ -227,10 +227,10 @@ describe('on the home page and in the look-up box', () => {
 
   test('in the look-up box, an option closes the box', async () => {
     const { user } = await renderApp()
-    await user.click(side().getByRole('button', { name: /Look up/ }))
+    await user.click(side().getByRole('button', { name: /Type a ticker/ }))
     // On the home page ⌘K is the field; from another page it is the box.
     await user.click(side().getByRole('button', { name: /Prediction log/ }))
-    await user.click(side().getByRole('button', { name: /Look up/ }))
+    await user.click(side().getByRole('button', { name: /Type a ticker/ }))
     const box = within(await screen.findByRole('dialog', { name: 'Look up a company' }))
     await user.type(box.getByRole('combobox'), 'aapl')
     await box.findByRole('option', { name: /AAPL/ })

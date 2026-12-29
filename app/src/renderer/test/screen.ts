@@ -78,6 +78,8 @@ export function installScreen(): void {
   Object.defineProperty(globalThis, 'matchMedia', { configurable: true, value: matchMedia })
   Object.defineProperty(window, 'ResizeObserver', { configurable: true, value: FakeResizeObserver })
   Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: FakeResizeObserver })
+  // jsdom has no canvas, and says so at length each time one is asked for.
+  HTMLCanvasElement.prototype.getContext = () => null
   Element.prototype.getBoundingClientRect = function (this: Element) {
     const { width, height } = sizeOf(this)
     return { x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height, toJSON: () => ({}) } as DOMRect

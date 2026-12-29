@@ -135,7 +135,7 @@ describe('the groups to start from', () => {
       await clear()
     }
     await user.click(within(await starts()).getByRole('button', { name: 'One sector' }))
-    await user.click(within(screen.getByRole('menu', { name: 'Sectors' })).getByRole('menuitem', { name: /Energy/ }))
+    await user.click(within(screen.getByRole('group', { name: 'Sectors' })).getByRole('button', { name: /^Energy\s*22$/ }))
     expect(bridge.planLine).toHaveBeenLastCalledWith([], { group: 'sector', sector: 'Energy', existing: 'update' })
     expect(bridge.addToLine).not.toHaveBeenCalled()
   })

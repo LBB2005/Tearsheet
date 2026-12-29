@@ -450,7 +450,8 @@ export function App() {
     } else setLookUp(true)
   }
 
-  // The look-up box opens a company's report, or starts a new one.
+  // The look-up box (⌘K, and the sidebar's Type a ticker) opens a company's report, or writes one
+  // for a company that has none yet.
   const pick = async (hit: SearchHit) => {
     if (hit.report_id && !lookUpAdds.current) {
       setOpenReport(hit.report_id)
@@ -680,6 +681,7 @@ export function App() {
     content = runView ? (
       <RunView
         run={runView}
+        reports={companies}
         ready={report.readyHold}
         resuming={report.resuming}
         safety={checkFailed ? 'failed' : safety && !safety.done ? 'running' : 'ok'}
@@ -922,7 +924,10 @@ export function App() {
             setSideOver(false)
             go('home')
           }}
-          onLookUp={openLookUp}
+          onLookUp={() => {
+            setSideOver(false)
+            setLookUp(true)
+          }}
           onCompany={openCompany}
           onPage={(p) => {
             setSideOver(false)

@@ -1715,8 +1715,9 @@ class Server:
     async def m_line_groups(self, p) -> dict[str, Any]:
         """The quick adds and how many companies each holds: the whole S&P 500, each sector,
         the rest (those without a finished report yet), the watchlist, the peers without a
-        report, and what is out of date. That count is taken from the stored reports alone, with no SEC call (out_of_date_on_record, and an
-        open official slot); the plan's SEC check gives the exact one."""
+        report, and what is out of date. That count is taken from the stored reports alone, with
+        no SEC call (out_of_date_on_record, and an open official slot); the plan's SEC check
+        gives the exact one. Each company comes with the quick adds it is in, for the globe."""
         from tearsheet import watchlist
         from tearsheet.batch import finished_reports, finished_versions
         from tearsheet.data import membership
@@ -1730,23 +1731,39 @@ class Server:
         versions = finished_versions(conn)
         watched = watchlist.watched(conn)
         now, prompts = self.now(), current_prompts()
+        out_of_date = {
+            c.cik
+            for c in companies
+            if c.cik in versions
+            and (
+                slot_open(conn, c.cik, now)
+                or out_of_date_on_record(conn, c.cik, now=now, prompts=prompts)
+            )
+        }
+        members = {
+            "rest": {c.cik for c in companies} - set(done),
+            "out_of_date": out_of_date,
+            "watchlist": {c.cik for c in companies if c.cik in watched},
+            "peers": self._peers_without_report(holdings, done),
+        }
         sectors: dict[str, int] = {}
         for c in companies:
             sectors[c.sector] = sectors.get(c.sector, 0) + 1
         return {
             "all": len(companies),
-            "rest": sum(c.cik not in done for c in companies),
+            **{name: len(ciks) for name, ciks in members.items()},
             "sectors": [{"name": k, "count": v} for k, v in sorted(sectors.items())],
-            "out_of_date": sum(
-                c.cik in versions
-                and (
-                    slot_open(conn, c.cik, now)
-                    or out_of_date_on_record(conn, c.cik, now=now, prompts=prompts)
-                )
+            "companies": [
+                {
+                    "ticker": c.tickers[0],
+                    "cik": c.cik,
+                    "name": c.name,
+                    "sector": c.sector,
+                    "weight": c.weight,
+                    "groups": [name for name, ciks in members.items() if c.cik in ciks],
+                }
                 for c in companies
-            ),
-            "watchlist": sum(c.cik in watched for c in companies),
-            "peers": len(self._peers_without_report(holdings, done)),
+            ],
         }
 
     async def m_add_to_line(self, p) -> dict[str, Any]:

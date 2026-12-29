@@ -30,7 +30,7 @@ export function menuTemplate(send: (c: MenuCommand) => void, isDev: boolean): Me
       // Export All Data…: one Excel file with everything Tearsheet has (main/downloads.ts).
       submenu: [
         item('New report', 'CmdOrCtrl+N', 'new'),
-        item('Look up', 'CmdOrCtrl+K', 'lookup'),
+        item('Type a ticker', 'CmdOrCtrl+K', 'lookup'),
         { type: 'separator' },
         item('Export All Data…', '', 'exportAll'),
         { type: 'separator' },
