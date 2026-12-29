@@ -60,15 +60,26 @@ class FakeConnector:
         default: Scripted | None = None,
         program_version: str = "1.0",
         delay_s: float = 0.0,
+        pieces: int = 9,
+        piece_delay_s: float = 0.0,
+        after_pieces: BaseException | None = None,
     ):
         self.script = list(script)
         self.default = default
         self.program_version = program_version
         self.delay_s = delay_s
+        # An answer shown while it is written comes this many characters at a time (0: only
+        # whole), and then fails with `after_pieces` when one is given.
+        self.pieces = pieces
+        self.piece_delay_s = piece_delay_s
+        self.after_pieces = after_pieces
         self.models = {
             "extract": "fake-small",
             "narrate": "fake-large",
             "link_search": "fake-large",
+            "chat_plan": "fake-small",
+            "chat_write": "fake-large",
+            "chat_check": "fake-large",
         }
         self.requests: list[CallRequest] = []
         self.version_calls = 0
@@ -93,6 +104,12 @@ class FakeConnector:
                 item = item(request)
             if isinstance(item, BaseException):
                 raise item
+            if request.on_text is not None and self.pieces and item.text:
+                for start in range(0, len(item.text), self.pieces):
+                    request.on_text(item.text[start : start + self.pieces])
+                    await asyncio.sleep(self.piece_delay_s)
+                if self.after_pieces is not None:
+                    raise self.after_pieces
             return item
         finally:
             self.active -= 1

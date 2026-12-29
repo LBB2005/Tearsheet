@@ -90,7 +90,15 @@ export const CALLS: Record<string, string> = {
   getTakeLine: 'get_take_line',
   carryOnTakeLine: 'carry_on_take_line',
   clearTakeLine: 'clear_take_line',
-  removeFromTakeLine: 'remove_from_take_line'
+  removeFromTakeLine: 'remove_from_take_line',
+  // Ask (engine chat/): one question at a time; ask_step, ask_line, ask_struck, ask_cleared and
+  // ask_done notes follow.
+  ask: 'ask',
+  stopAsk: 'stop_ask',
+  getAsk: 'get_ask',
+  listChats: 'list_chats',
+  getChat: 'get_chat',
+  deleteChat: 'delete_chat'
 }
 
 // The closed allowlist: only the names above, never inherited object properties.

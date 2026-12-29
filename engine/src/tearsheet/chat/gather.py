@@ -1,0 +1,329 @@
+"""Runs a plan's lookups and collects what they found. No AI, and nothing is written. It runs on a
+thread of its own with a read-only connection, so a big search never holds the engine up."""
+
+from __future__ import annotations
+
+import logging
+import re
+import sqlite3
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from tearsheet.chat import compare, house
+from tearsheet.chat.index import SearchIndex
+from tearsheet.chat.lookups import LEVELS, SECTIONS, Lookups
+from tearsheet.chat.names import Names
+from tearsheet.chat.pack import Item, Line, Pack
+from tearsheet.chat.plan import MAX_COMPANIES, Plan
+from tearsheet.chat.stocks import Stock
+
+NOT_COVERED = "{} of the companies Tearsheet covers, which are those in the S&P 500."
+# What to ask when only something not covered was named.
+INSTEAD = [
+    "What are the best stocks to buy?",
+    "Which companies in the S&P 500 are cheap and have low debt?",
+]
+log = logging.getLogger(__name__)
+
+# How many filing passages are read, and at most how many from one company.
+PASSAGES = {"fast": (12, 4), "depth": (40, 8)}
+# Companies set side by side in full; a ranking or a search can cover more.
+SIDE_BY_SIDE = 6
+
+
+# A report's parts read for "why each one".
+WHY = {
+    "fast": ("business", "results", "risks"),
+    "depth": ("business", "results", "risks", "valuation", "trends", "news"),
+}
+
+
+@dataclass
+class House:
+    """An answer whose frame code writes: the AI adds one point for each company between
+    `before` and `after`, and `why` holds code's own for any it can't."""
+
+    before: list[Line] = field(default_factory=list)
+    stocks: list[Stock] = field(default_factory=list)
+    items: list[Item] = field(default_factory=list)
+    why: dict[int, Line] = field(default_factory=dict)
+    after: list[Line] = field(default_factory=list)
+    follow: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Gathered:
+    pack: Pack
+    house: House | None = None
+    # For an answer the AI writes: code's own, shown when none of the AI's can be.
+    plain: list[Line] = field(default_factory=list)
+    follow: list[str] = field(default_factory=list)
+
+
+def read_only(db_path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def watched(conn: sqlite3.Connection) -> list[int]:
+    from tearsheet.watchlist import _WATCHED
+
+    return [int(r[0]) for r in conn.execute(_WATCHED)]
+
+
+def scope_of(plan: Plan, names: Names, conn: sqlite3.Connection) -> tuple[list[int] | None, str]:
+    """The companies a ranking or a search covers, with how to say it. None is every company."""
+    if plan.ciks:
+        return list(plan.ciks), f"the {len(plan.ciks)} companies asked about"
+    if plan.scope == "watchlist":
+        return watched(conn), "your watchlist"
+    if plan.scope == "sector" and plan.sector:
+        members = names.holdings.sector_members(plan.sector)
+        return [c.cik for c in members], f"S&P 500 {plan.sector} companies"
+    return None, "the S&P 500"
+
+
+def _screened(plan: Plan, names: Names, conn: sqlite3.Connection) -> tuple[list[int], str]:
+    if plan.scope == "watchlist":
+        return watched(conn), "companies on your watchlist"
+    if plan.sector:
+        members = names.holdings.sector_members(plan.sector)
+        return [c.cik for c in members], f"{plan.sector} companies in the S&P 500"
+    return [c.cik for c in names.holdings.companies()], "companies in the S&P 500"
+
+
+def _show(block: compare.Block | None) -> list[Line]:
+    return [] if block is None else [Line("show", block.title, list(block.source_ids), block.id)]
+
+
+def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mode: str) -> House:
+    """The whole of an answer but the reasons: the straight answer, the tables and charts, what
+    would change it and what to be careful about."""
+    out = House()
+    screen: compare.Screen | None = None
+    if plan.ciks:
+        out.stocks = [look.stock(c) for c in plan.ciks[:SIDE_BY_SIDE]]
+    else:
+        ciks, among = _screened(plan, look.names, conn)
+        side = "" if plan.parts else plan.side
+        screen = compare.screen(look, ciks, among, side=side, parts=plan.parts, count=plan.count)
+        out.stocks = screen.picks
+        look.pack.searched.append(
+            f"Looked through {screen.covered:,} {among}; {screen.rated:,} have a rating."
+        )
+    out.items = items = [compare.source(look, s) for s in out.stocks]
+    if screen is not None:
+        out.before.append(house.screen_lead(screen, items))
+        if plan.guessed:
+            out.before.append(Line("note", f"No company was named, so this looks at all {among}."))
+    else:
+        out.before.append(house.named_lead(out.stocks, items, question, buying=True))
+        out.before += [Line("note", said) for said in look.pack.missing]
+        if len(plan.ciks) > SIDE_BY_SIDE:
+            out.before.append(
+                Line("note", f"Only the first {SIDE_BY_SIDE} companies are set out here.")
+            )
+    if not out.stocks:
+        return out
+    if screen is None:
+        columns = ["rating", "score", "price", "year", "margin", "pe"]
+    elif screen.parts:
+        columns = ["rating", "score", "price", "pe"]
+    elif all(s.rating == screen.side for s in out.stocks):
+        columns = ["score", "price", "year", "pe", "middle"]
+    else:
+        columns = ["rating", "score", "price", "year", "pe"]
+    out.before += _show(
+        compare.table(look, out.stocks, items, columns, parts=screen.parts if screen else ())
+    )
+    year = compare.year_chart(look, out.stocks, items)
+    if screen is None:
+        out.before += _show(compare.ranges(look, out.stocks, items))
+        out.after += _show(compare.score_parts(look, out.stocks, items)) + _show(year)
+        out.after += house.changes(out.stocks, items)
+    else:
+        out.before += _show(year)
+    # For the AI to read: what each report says about the business, its results and its risks.
+    for s in out.stocks:
+        if s.report_id is not None:
+            for section in WHY[mode]:
+                look.report_section(s.cik, section)
+    for s, item in zip(out.stocks, items, strict=True):
+        out.why[s.cik] = house.why(look, s, item)
+    held = [compare.source(look, s) for s in (screen.held if screen else [])]
+    out.after += house.careful(look, out.stocks, items, screen, held)
+    if screen is not None and (moved := house.movers(look, screen, question)) is not None:
+        out.after.append(moved)
+    out.follow = house.follow_ups(look, out.stocks, screen)
+    return out
+
+
+def gather(
+    db_path: Path,
+    raw_dir: Path,
+    plan: Plan,
+    question: str,
+    *,
+    now: datetime,
+    mode: str = "fast",
+    index_path: Path | None = None,
+    asked: Sequence[str] = (),
+) -> Gathered:
+    """`asked` holds the questions before it in the chat, which aren't suggested again."""
+    conn = read_only(db_path)
+    index: SearchIndex | None = None
+    try:
+        names, pack = Names(conn), Pack()
+        look = Lookups(conn, raw_dir, names, pack, now=now)
+        for text in plan.unknown:
+            pack.miss(NOT_COVERED.format(f"“{text}” isn’t one"))
+        if plan.kind == "advice":
+            made = frame(look, plan, question, conn, mode)
+            return Gathered(pack, made, follow=_new(look, made.follow, [question, *asked]))
+        if plan.kind != "data":
+            return Gathered(pack)
+        if "search_filings" in plan.lookups:
+            index = look.index = SearchIndex(db_path, index_path)
+            index.catch_up()
+        scope, among = scope_of(plan, names, conn)
+        for name in plan.lookups:
+            try:
+                _run(look, name, plan, scope, among, mode)
+            except Exception:  # noqa: BLE001 - the others can still answer
+                log.exception("a lookup for a question failed: %s", name)
+                pack.miss("Part of this couldn’t be looked up. The reason is in the engine log.")
+        if plan.ciks and "overview" not in plan.lookups:
+            # Always at hand, so an answer about a company is never left without a figure.
+            _overview(look, plan.ciks)
+        return Gathered(
+            pack,
+            plain=_plain(look, plan, question),
+            follow=_new(look, _follow(look, plan), [question, *asked]),
+        )
+    finally:
+        if index is not None:
+            index.close()
+        conn.close()
+
+
+def _plain(look: Lookups, plan: Plan, question: str) -> list[Line]:
+    """What is saved, set out by code: the companies' figures and reasons, or what was found."""
+    passages = [b for b in look.pack.blocks if b.kind == "passage"][:3]
+    if not plan.ciks:
+        return [line for block in look.pack.blocks[:3] for line in _show(block)]
+    stocks = [look.stock(c) for c in plan.ciks[:SIDE_BY_SIDE]]
+    items = [i for s in stocks for i in look.pack.items if i.title == compare.title(look, s)]
+    whose = {i.id for i in items}
+    shown = [b for b in look.pack.blocks if set(b.source_ids) and set(b.source_ids) <= whose]
+    found = [line for b in passages for line in _show(b)]
+    return [
+        *(
+            [Line("head", "What the filings say"), *found, Line("head", "Where things stand")]
+            if found
+            else []
+        ),
+        house.named_lead(stocks, items, question),
+        *(line for b in shown[:2] for line in _show(b)),
+        *(house.why(look, s, i) for s, i in zip(stocks, items, strict=True)),
+    ]
+
+
+def _new(look: Lookups, follow: Sequence[str], asked: Sequence[str]) -> list[str]:
+    """The suggestions that aren't a question already asked, however it named the company:
+    "the biggest risks for Micron" is "the biggest risks for Micron Technology"."""
+
+    def words(text: str) -> set[str]:
+        for start, end, cik in reversed(look.names.spans(text)):
+            text = f"{text[:start]}{cik}{text[end:]}"
+        return set(re.findall(r"\w+", text.casefold()))
+
+    before = [words(a) for a in asked]
+    return [f for f in follow if not any(words(f) <= b for b in before)]
+
+
+def _follow(look: Lookups, plan: Plan) -> list[str]:
+    if not plan.ciks:
+        meant = [look.names.close(text) for text in plan.unknown]
+        return [f"Should I buy {name}?" for name in meant if name] + (
+            list(INSTEAD) if plan.unknown else []
+        )
+    return house.follow_ups(look, [look.stock(c) for c in plan.ciks[:SIDE_BY_SIDE]], None)
+
+
+def _run(
+    look: Lookups, name: str, plan: Plan, scope: Sequence[int] | None, among: str, mode: str
+) -> None:
+    ciks = plan.ciks or (list(scope or []) if plan.scope == "watchlist" else [])
+    few = ciks[:SIDE_BY_SIDE]
+    if name == "overview":
+        _overview(look, few)
+    elif name == "reports":
+        look.reports(few)
+    elif name == "report_section":
+        for cik in few:
+            for section in [s for s in SECTIONS if s in plan.sections]:
+                look.report_section(cik, section)
+    elif name == "changes":
+        for cik in few:
+            look.changes(cik)
+    elif name == "metrics" and ciks:
+        # For one or two measures of a few companies, also what they were worked out from: "which
+        # has less debt?" wants the dollars as well as the ratio.
+        close_up = plan.inputs or (0 < len(plan.measures) <= 3 and len(ciks) <= SIDE_BY_SIDE)
+        look.metrics(ciks[:MAX_COMPANIES], plan.measures or None, inputs=close_up)
+    elif name == "rank" and plan.measures:
+        covered = list(scope) if scope is not None else _index_members(look, plan.measures[0])
+        look.rank(plan.measures[0], covered, highest=plan.highest, count=plan.count, among=among)
+    elif name == "history":
+        for cik in few:
+            look.filed_history(cik, plan.items, by=plan.by)
+    elif name == "prices" and few:
+        look.prices(few, plan.span)
+    elif name == "rating_rules":
+        for cik in few:
+            look.rating_rules(cik)
+    elif name == "watchlist":
+        look.watchlist()
+    elif name == "track_record":
+        look.track_record(few)
+    elif name == "search_filings":
+        limit, each = PASSAGES[mode]
+        wide = scope is None or len(scope) > 3
+        look.search_filings(
+            plan.terms,
+            ciks=scope,
+            forms=plan.forms,
+            sections=plan.filing_parts,
+            since=plan.since,
+            until=plan.until,
+            limit=limit,
+            per_company=(2 if mode == "fast" else 4) if wide else each,
+        )
+    if len(ciks) > SIDE_BY_SIDE and name not in ("metrics", "rank", "search_filings", "watchlist"):
+        look.pack.miss(
+            f"Only the first {SIDE_BY_SIDE} of {len(ciks)} companies were looked at for this."
+        )
+
+
+def _overview(look: Lookups, ciks: Sequence[int]) -> None:
+    """The companies' key figures side by side, with every chart they allow."""
+    stocks = [look.stock(c) for c in ciks[:SIDE_BY_SIDE]]
+    if not stocks:
+        return
+    items = [compare.source(look, s) for s in stocks]
+    columns = ["rating", "score", "price", "year", "margin", "pe"]
+    compare.table(look, stocks, items, columns)
+    compare.year_chart(look, stocks, items)
+    compare.ranges(look, stocks, items)
+    compare.score_parts(look, stocks, items)
+
+
+def _index_members(look: Lookups, measure: str) -> list[int]:
+    members = [c.cik for c in look.names.holdings.companies()]
+    if measure not in LEVELS:
+        return members
+    # A report's own figures: only companies with one have them.
+    return members

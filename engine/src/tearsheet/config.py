@@ -142,6 +142,11 @@ def refused_keys(settings: Settings) -> list[str]:
 CALL_BUDGET = 60
 # A Dig deeper take: its draft, the skeptic, one rewrite and its re-check, with room for retries.
 TAKE_CALL_BUDGET = 8
+# One question in Ask (chat/): what to look up and the answer, or with the second check, one
+# rewrite and its re-check, each with room for one retry.
+ASK_CALL_BUDGET = {"fast": 3, "depth": 6}
+ASK_TIME_LIMIT_S = {"fast": 120, "depth": 300}
+ASK_RETRY_WAIT_S = 3
 # 5 at a time (was 3): the same calls, finishing about a minute sooner per report (7 Nov 2026).
 AI_CALLS_IN_PARALLEL = 5
 AI_CALL_TIME_LIMIT_S = 300
@@ -156,6 +161,9 @@ CLAUDE_MODELS = {
     "skeptic": "sonnet",
     "link_search": "sonnet",
     "dig_take": "sonnet",
+    "chat_plan": "haiku",
+    "chat_write": "sonnet",
+    "chat_check": "sonnet",
 }
 # The model for each step on Codex. Empty means Codex's own default model for the user's
 # plan; the live lock-down check records which model that is (docs/phase0-results.md), and a

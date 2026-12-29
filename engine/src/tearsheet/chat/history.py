@@ -1,0 +1,117 @@
+"""A company's figures as it filed them with SEC, by quarter and by year, from the stored
+company-facts file. No estimate: a period with no filed figure is left out. A fourth quarter is
+not filed on its own; it is the year less the first nine months, and says so."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from tearsheet.data.sec import merge_company_facts
+from tearsheet.normalize import PER_SHARE_ITEMS, Financials, _is_annual, _is_quarter
+from tearsheet.rawstore import RawStore
+
+FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
+# The items that can be asked for, in plain words. All are filed income or cash-flow lines.
+ITEMS = {
+    "revenue": "Revenue",
+    "operating_income": "Operating income",
+    "net_income": "Net income",
+    "diluted_eps": "Earnings per share (diluted)",
+    "operating_cash_flow": "Cash from operations",
+    "capital_spending": "Capital spending",
+    "stock_based_pay": "Pay in shares",
+    "dividends_paid": "Dividends paid",
+    "interest_expense": "Interest expense",
+}
+
+
+@dataclass(frozen=True)
+class Period:
+    start: date
+    end: date
+    value: float
+    filed: date
+    accession: str
+    worked_out: bool = False
+
+
+def _stored(conn: sqlite3.Connection, raw_dir: Path, cik: int) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT raw_hash FROM fetch_log WHERE request_key = ? ORDER BY fetched_at DESC LIMIT 1",
+        (FACTS_URL.format(cik=cik),),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        found = json.loads(RawStore.read(raw_dir, row[0]))
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def facts_of(
+    conn: sqlite3.Connection,
+    raw_dir: Path,
+    cik: int,
+    *,
+    today: date,
+    older: Sequence[int] = (),
+    reit: bool = False,
+) -> Financials | None:
+    """The newest stored company-facts file, read as of today, with the figures the company
+    filed under its older SEC numbers."""
+    facts = _stored(conn, raw_dir, cik)
+    for old in older:
+        before = _stored(conn, raw_dir, old)
+        if before is not None:
+            facts = merge_company_facts(facts, before) if facts is not None else before
+    if facts is None:
+        return None
+    try:
+        return Financials(facts, as_of=today, reit=reit)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _nine_months(start: date, end: date) -> bool:
+    return 260 <= (end - start).days <= 285
+
+
+def quarters(fin: Financials, item: str) -> list[Period]:
+    """An item's quarters, oldest first, all from one tag: the one with the newest quarter."""
+    best: list[Period] = []
+    for tag in fin._candidates(fin._flow_tags(item)):
+        facts = [f for f in fin._facts(tag) if f.start]
+        found = {
+            f.end: Period(f.start, f.end, f.value, f.filed, f.accn)
+            for f in facts
+            if _is_quarter(f.start, f.end)
+        }
+        if item not in PER_SHARE_ITEMS:  # quarters' per-share figures don't add up to the year's
+            for year in (f for f in facts if _is_annual(f.start, f.end)):
+                part = next(
+                    (
+                        f
+                        for f in facts
+                        if abs((f.start - year.start).days) <= 7 and _nine_months(f.start, f.end)
+                    ),
+                    None,
+                )
+                if part is not None and year.end not in found:
+                    found[year.end] = Period(
+                        part.end, year.end, year.value - part.value, year.filed, year.accn, True
+                    )
+        ordered = [found[end] for end in sorted(found)]
+        if ordered and (not best or ordered[-1].end > best[-1].end):
+            best = ordered
+    return best
+
+
+def years(fin: Financials, item: str) -> list[Period]:
+    return [Period(v.start, v.end, v.value, v.filed, v.accn) for v in fin.annual(item) if v.start]

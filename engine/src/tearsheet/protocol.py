@@ -28,6 +28,8 @@ ERROR_CODES = (
     "NO_REPORT",
     # Tearsheet is writing a Dig deeper take: a report (or the safety check) waits for it.
     "TAKE_IN_PROGRESS",
+    # Ask is answering a question: one at a time.
+    "ASK_IN_PROGRESS",
     "ENGINE_ERROR",
 )
 ENGINE_ERROR_CODE = -32000
@@ -297,6 +299,28 @@ class WatchSeenParams(Strict):
     ciks: list[int] | None = Field(default=None, max_length=1000)
 
 
+AskMode = Literal["fast", "depth"]
+
+
+class AskParams(Strict):
+    """A question for Ask (chat/). A skill's question is its subject, which may be empty."""
+
+    question: str = Field(default="", max_length=2000)
+    mode: AskMode = "fast"
+    # None starts a new chat.
+    chat_id: str | None = None
+    skill: str | None = None
+    # The companies chosen for a skill.
+    ciks: list[int] = Field(default_factory=list, max_length=25)
+    # The company whose page the question was asked from: what "it" means.
+    cik: int | None = None
+    tool: Literal["claude", "codex"] | None = None
+
+
+class ChatIdParams(Strict):
+    chat_id: str
+
+
 METHODS: dict[str, type[Strict]] = {
     "run_report": RunReportParams,
     "cancel": RunIdParams,
@@ -366,6 +390,14 @@ METHODS: dict[str, type[Strict]] = {
     "carry_on_take_line": NoParams,
     "clear_take_line": NoParams,
     "remove_from_take_line": TickerParams,
+    # Ask (chat/): one question at a time; ask_step, ask_line, ask_struck, ask_cleared and
+    # ask_done notes follow. Saved chats open as they were.
+    "ask": AskParams,
+    "stop_ask": NoParams,
+    "get_ask": NoParams,
+    "list_chats": NoParams,
+    "get_chat": ChatIdParams,
+    "delete_chat": ChatIdParams,
 }
 
 
@@ -1904,8 +1936,257 @@ class TakeDone(Strict):
     reset_at: str | None
 
 
+# --- Ask (chat/) ---------------------------------------------------------------------------------
+
+
+class AskLink(Strict):
+    """A filing passage one of a report section's sentences rests on."""
+
+    id: str
+    text: str
+    url: str
+
+
+class AskSource(Strict):
+    """What a line of an answer rests on, as it was read then."""
+
+    id: str
+    # report: a section of a saved report; figures: numbers code looked up; passage: a filing's.
+    kind: Literal["report", "figures", "passage"]
+    title: str
+    text: str
+    url: str | None
+    date: str | None
+    report_id: str | None
+    section: str | None
+    links: list[AskLink]
+
+
+class AskSeries(Strict):
+    name: str
+    ticker: str | None = None
+    # (date, value), oldest first.
+    points: list[tuple[str, float]]
+
+
+class AskMark(Strict):
+    """A day marked on a price chart: a report's, with its rating."""
+
+    date: str
+    label: str
+
+
+class AskBar(Strict):
+    label: str
+    value: float | None
+    text: str
+
+
+class AskRange(Strict):
+    """A company's 12-month range beside its price."""
+
+    ticker: str
+    name: str
+    price: float
+    low: float
+    middle: float
+    high: float
+
+
+class AskBlock(Strict):
+    """A chart, table or filing page in an answer. Code made it; the app draws it."""
+
+    id: str
+    # ranges: `ranges`. score_parts: a table whose cells are 0 to 100, higher is better.
+    kind: Literal["table", "line", "bars", "ranges", "score_parts", "passage"]
+    title: str
+    note: str | None
+    # How values read: price, percent, amount, ratio or number.
+    unit: str | None
+    source_ids: list[str]
+    columns: list[str]
+    rows: list[list[str]]
+    series: list[AskSeries]
+    marks: list[AskMark]
+    bars: list[AskBar]
+    # Each row's ticker, for its colour, in a table of companies.
+    tickers: list[str]
+    ranges: list[AskRange]
+    # A filing passage's words.
+    text: str | None
+
+
+class AskLine(Strict):
+    """One line of an answer, shown once its checks pass."""
+
+    n: int
+    # fact: cites sources. general: an explanation, shown under "General explanation, not from
+    # your data". missing: something not found. note: the app's own words. show: places `block`.
+    # head: a heading. gap: a place kept, only while the answer is made; a later note with the
+    # same `n` fills it.
+    kind: Literal["fact", "general", "missing", "note", "show", "head", "gap"]
+    # **Two stars** round the words in bold.
+    text: str
+    sources: list[str]
+    block: str | None
+    # lead: the answer itself. point: one of a list, `label` in bold before it. small: small print.
+    style: Literal["lead", "point", "small"] | None
+    label: str | None
+
+
+class AskAnswer(Strict):
+    """An answer as it was shown (chat_messages.answer_json)."""
+
+    lines: list[AskLine]
+    sources: list[AskSource]
+    blocks: list[AskBlock]
+    # What was looked through, a sentence each.
+    searched: list[str]
+    # Lines left out because they didn't pass the checks.
+    left_out: int
+    # The second check: none (Fast, or code wrote the answer), done, or failed (it couldn't run).
+    check: Literal["none", "done", "failed"]
+    by_ai: bool
+    kind: Literal["data", "general", "advice", "out_of_scope"]
+    made_at: str
+    # Fast couldn't answer from what it read: the app offers In depth.
+    offer_depth: bool
+    # Questions to ask next.
+    next: list[str]
+    # Why it ended early, in plain words.
+    error: str | None
+
+
+AskStatus = Literal["running", "done", "stopped", "failed"]
+
+
+class ChatMessage(Strict):
+    message_id: str
+    asked_at: str
+    question: str
+    mode: AskMode
+    skill: str | None
+    # What was typed with a skill, so "Try again" can ask it the same way.
+    subject: str | None
+    status: AskStatus
+    companies: list[int]
+    answer: AskAnswer | None
+
+
+class Chat(Strict):
+    chat_id: str
+    title: str
+    created_at: str
+    updated_at: str
+    messages: list[ChatMessage]
+
+
+class ChatRow(Strict):
+    chat_id: str
+    title: str
+    created_at: str
+    updated_at: str
+    questions: int
+
+
+class AskStarted(Strict):
+    chat_id: str
+    message_id: str
+
+
+class ChatList(Strict):
+    """Every chat, the last used first, and the question being answered."""
+
+    chats: list[ChatRow]
+    running: AskStarted | None
+
+
+class AskSkill(Strict):
+    """A ready-made question."""
+
+    id: str
+    title: str
+    about: str
+    # How many companies it takes.
+    least: int
+    most: int
+    # What to type with it ("What to search for"), or None.
+    subject: str | None
+
+
+class AskState(Strict):
+    """get_ask's answer: what Ask can do now."""
+
+    skills: list[AskSkill]
+    running: AskStarted | None
+    # Why a question can't be asked now, or None.
+    blocked: str | None
+    # In depth, past 80% of the plan's 5-hour window: said before it starts.
+    usage: str | None
+    # Whether every stored filing can be searched yet.
+    search_ready: bool
+
+
+class AskStep(Strict):
+    chat_id: str
+    message_id: str
+    step: Literal["understand", "download", "look", "write", "check"]
+    text: str
+
+
+class AskLineNote(Strict):
+    """A new line, with the sources and the block it uses."""
+
+    chat_id: str
+    message_id: str
+    line: AskLine
+    sources: list[AskSource]
+    block: AskBlock | None
+
+
+class AskStruck(Strict):
+    """The second check struck a line out. A new line with the same `n` puts it right."""
+
+    chat_id: str
+    message_id: str
+    n: int
+    reason: str
+
+
+class AskCleared(Strict):
+    """Every line is taken back, because the AI's call broke the rules. Code's own are sent again."""
+
+    chat_id: str
+    message_id: str
+
+
+class AskDone(Strict):
+    """The question ended. `answer` replaces what was shown."""
+
+    chat_id: str
+    message_id: str
+    status: Literal["done", "stopped", "failed"]
+    code: str | None
+    message: str | None
+    reset_at: str | None
+    answer: AskAnswer
+
+
 ALL_MODELS: tuple[type[BaseModel], ...] = (
     *METHODS.values(),
+    AskSource,
+    AskBlock,
+    AskLine,
+    AskAnswer,
+    Chat,
+    ChatList,
+    AskStarted,
+    AskState,
+    AskStep,
+    AskLineNote,
+    AskStruck,
+    AskCleared,
+    AskDone,
     DigSnapshot,
     DigPage,
     DigTake,

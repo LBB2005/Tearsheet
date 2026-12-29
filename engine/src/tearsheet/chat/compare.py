@@ -1,0 +1,344 @@
+"""Companies side by side: the source the AI reads about each one, and the tables and charts the
+reader sees. Every number comes from one `Stock` (stocks.py), so they always agree."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from tearsheet.chat.lookups import Lookups, day
+from tearsheet.chat.pack import Block, Figure, Item
+from tearsheet.chat.stocks import PARTS, Stock, plain, signed
+from tearsheet.render import format_value
+
+SCORE_NOTE = "Score is out of a hundred, against similar companies."
+# Companies in one table, and the most one chart can show without its lines running together.
+MOST_ROWS = 10
+MOST_LINES = 5
+
+
+def score_words(stock: Stock) -> str:
+    return "not available" if stock.score is None else str(stock.score)
+
+
+def rating_words(stock: Stock) -> str:
+    return stock.rating or ("no rating" if stock.report_id else "no report")
+
+
+def pe_cell(stock: Stock) -> str:
+    return "made a loss" if stock.loss else f"{stock.pe_number()}×" if stock.pe else "not available"
+
+
+def closing(stocks: Sequence[Stock]) -> str:
+    """The day or days the prices are from."""
+    days = sorted({s.price_day for s in stocks if s.price_day is not None})
+    if not days:
+        return "No prices are saved for these."
+    if len(days) == 1:
+        return f"Closing prices on {day(days[0])}."
+    late = [s for s in stocks if s.price_day is not None and s.price_day != days[-1]]
+    return f"Closing prices on {day(days[-1])}, except " + ", ".join(
+        f"{s.name} ({day(s.price_day)})" for s in late if s.price_day
+    ) + "."  # fmt: skip
+
+
+def title(look: Lookups, stock: Stock) -> str:
+    return f"{look.label(stock.cik)}: key figures"
+
+
+def source(look: Lookups, stock: Stock) -> Item:
+    """What is saved on one company, a labelled line each."""
+    look._in_play(stock.cik)
+    lines: list[Any] = []
+    if stock.rating is not None:
+        lines.append(
+            f"Rated {stock.rating} by Tearsheet's rules in the report of {day(stock.made or '')}."
+            " The rating is against similar companies over the next 12 months."
+        )
+    elif stock.report_id is not None:
+        lines.append(f"The report of {day(stock.made or '')} gave no rating.")
+    else:
+        lines.append("There is no Tearsheet report yet, so there is no rating, score or range.")
+    if stock.capped and stock.uncapped:
+        lines.append(
+            f"Its numbers alone would give a {stock.uncapped}, but a red flag holds it at Hold."
+        )
+    for label, why in stock.flags:
+        lines.append(f"Red flag: {label}. {why}. A red flag blocks a Buy.")
+    if stock.risk_changed:
+        lines.append(
+            (
+                "Its yearly filing's risk section against the year before",
+                [
+                    Figure("changed", "text", stock.risk_changed[0]),
+                    Figure("red-flag line", "text", stock.risk_changed[1]),
+                ],
+            )
+        )
+    if stock.score is not None:
+        lines.append(
+            Figure("Score against similar companies, higher is better", "count", stock.score)
+        )
+    if stock.parts:
+        lines.append(
+            (
+                "What is behind the score, higher is better",
+                [Figure(PARTS[k].lower(), "count", v) for k, v in stock.parts.items()],
+            )
+        )
+    if stock.price is not None and stock.price_day is not None:
+        lines.append(
+            (f"Last close, {day(stock.price_day)}", [Figure("price", "price", stock.price)])
+        )
+    if stock.day_change is not None:
+        lines.append(("Over the last trading day", [Figure("change", "percent", stock.day_change)]))
+    if stock.year_change is not None:
+        lines.append(("Over the past year", [Figure("change", "percent", stock.year_change)]))
+    if stock.margin is not None:
+        lines.append(
+            Figure("Operating margin (the share of sales kept as operating profit)", "percent",
+                   stock.margin)
+        )  # fmt: skip
+    if stock.loss:
+        lines.append("It made a loss over its last twelve months, so it has no P/E.")
+    elif stock.pe is not None:
+        lines.append(
+            Figure("Price against its yearly profit per share (P/E)", "text",
+                   f"{stock.pe_number()} times")
+        )  # fmt: skip
+    if stock.has_range:
+        assert stock.to_middle is not None
+        way = "below" if stock.to_middle < 0 else "above"
+        lines.append(
+            (
+                "Tearsheet's 12-month price range",
+                [
+                    Figure("low", "price", stock.low),
+                    Figure("middle", "price", stock.middle),
+                    Figure("high", "price", stock.high),
+                ],
+            )
+        )
+        lines.append(
+            Figure(f"The middle of that range is {way} today's price by", "text",
+                   plain(stock.to_middle))
+        )  # fmt: skip
+    elif stock.range_fault:
+        lines.append(f"Its price range is left out: {stock.range_fault}.")
+    lines += _turning_points(stock)
+    item = look.pack.add_figures(
+        title(look, stock),
+        lines,
+        ciks=[stock.cik],
+        report_id=stock.report_id,
+        date=stock.price_day.isoformat() if stock.price_day else stock.made,
+    )
+    if stock.blocked_below is not None:
+        # For the reader and code's own sentence only: the AI could repeat it without the flag.
+        item.text += f"\nWith no red flag it would be a Buy below {format_value('price', stock.blocked_below)}."
+    return item
+
+
+def _turning_points(s: Stock) -> list[Any]:
+    """The prices that would change the rating. None does while a red flag stands."""
+    if s.rating is None:
+        return []
+    out: list[Any] = []
+    if s.flags:
+        return ["While the red flag stands, no price would change the rating from Hold."]
+    if s.buy_below is not None and s.rating != "Sell":
+        text = (
+            "The price above which it falls back to a Hold, with everything else as it is"
+            if s.rating == "Buy"
+            else "The price below which it turns a Buy, with everything else as it is"
+        )
+        out.append((text, [Figure("price", "price", s.buy_below)]))
+    if s.sell_above is not None and s.rating != "Buy":
+        text = (
+            "The price below which it moves up to a Hold, with everything else as it is"
+            if s.rating == "Sell"
+            else "The price above which it turns a Sell, with everything else as it is"
+        )
+        out.append((text, [Figure("price", "price", s.sell_above)]))
+    return out or ["No price alone would change the rating."]
+
+
+def _middle(stock: Stock) -> str:
+    return "left out" if stock.range_fault else signed(stock.to_middle)
+
+
+COLUMNS = {
+    "rating": ("Rating", rating_words),
+    "score": ("Score", score_words),
+    "price": ("Price", lambda s: format_value("price", s.price)),
+    "year": ("Past year", lambda s: signed(s.year_change)),
+    "margin": ("Profit margin", lambda s: Figure("", "percent", s.margin).written()),
+    "pe": ("P/E", pe_cell),
+    "middle": ("Middle of range vs price", _middle),
+}
+
+
+def table(
+    look: Lookups,
+    stocks: Sequence[Stock],
+    items: Sequence[Item],
+    columns: Sequence[str],
+    *,
+    parts: Sequence[str] = (),
+) -> Block:
+    heads = [COLUMNS[c][0] for c in columns] + [PARTS[p] for p in parts]
+    rows = [
+        [s.name, *(COLUMNS[c][1](s) for c in columns)]
+        + [str(s.parts[p]) if p in s.parts else "not available" for p in parts]
+        for s in stocks
+    ]
+    notes = [SCORE_NOTE] if "score" in columns else []
+    notes.append(closing(stocks))
+    return look.pack.add_block(
+        "table",
+        "Side by side" if len(stocks) > 1 else f"{stocks[0].name}: key figures",
+        {
+            "columns": ["Stock", *heads],
+            "rows": rows,
+            "tickers": [s.ticker for s in stocks],
+            "note": " ".join(notes),
+        },
+        items,
+    )
+
+
+def year_chart(look: Lookups, stocks: Sequence[Stock], items: Sequence[Item]) -> Block | None:
+    """Each price's change over the past year; the line's end is the table's figure."""
+    drawn = [(s, i) for s, i in zip(stocks, items, strict=True) if s.path][:MOST_LINES]
+    if not drawn:
+        return None
+    return look.pack.add_block(
+        "line",
+        "Price change over the past year",
+        {
+            "series": [
+                {
+                    "name": s.name,
+                    "ticker": s.ticker,
+                    "points": [[d.isoformat(), round(c / s.path[0][1] - 1, 6)] for d, c in s.path],
+                }
+                for s, _ in drawn
+            ],
+            "unit": "percent",
+            "note": (
+                ""
+                if len(drawn) == len(stocks)
+                else f"{len(drawn)} of the {len(stocks)} are drawn. "
+            )
+            + "Dividends left out. Prices from Massive, for your own use.",
+        },
+        [i for _, i in drawn],
+    )
+
+
+def ranges(look: Lookups, stocks: Sequence[Stock], items: Sequence[Item]) -> Block | None:
+    drawn = [(s, i) for s, i in zip(stocks, items, strict=True) if s.has_range]
+    if not drawn:
+        return None
+    return look.pack.add_block(
+        "ranges",
+        "Tearsheet’s 12-month range for each price"
+        if len(drawn) > 1
+        else "Tearsheet’s 12-month range for the price",
+        {
+            "ranges": [
+                {
+                    "ticker": s.ticker,
+                    "name": s.name,
+                    "price": s.price,
+                    "low": s.low,
+                    "middle": s.middle,
+                    "high": s.high,
+                }
+                for s, _ in drawn
+            ],
+            "note": "The dot is the middle of the range. Right of the line is above today’s price,"
+            " left is below.",
+        },
+        [i for _, i in drawn],
+    )
+
+
+def score_parts(look: Lookups, stocks: Sequence[Stock], items: Sequence[Item]) -> Block | None:
+    drawn = [(s, i) for s, i in zip(stocks, items, strict=True) if s.parts]
+    if not drawn:
+        return None
+    return look.pack.add_block(
+        "score_parts",
+        "What’s behind each score" if len(drawn) > 1 else "What’s behind the score",
+        {
+            "columns": ["", *PARTS.values()],
+            "rows": [
+                [s.name, *(str(s.parts[p]) if p in s.parts else "" for p in PARTS)]
+                for s, _ in drawn
+            ],
+            "tickers": [s.ticker for s, _ in drawn],
+            "note": "Each part is out of a hundred, against similar companies. Higher is better.",
+        },
+        [i for _, i in drawn],
+    )
+
+
+# --- a list to choose from ---------------------------------------------------------------------
+
+
+@dataclass
+class Screen:
+    """Companies picked from a sector, the watchlist or the whole index, by code."""
+
+    among: str  # "Information Technology companies in the S&P 500"
+    side: str  # Buy, Sell, or "" when it is by score parts
+    parts: list[str] = field(default_factory=list)
+    covered: int = 0
+    rated: int = 0
+    chosen: int = 0  # how many are rated that way
+    picks: list[Stock] = field(default_factory=list)
+    # Scoring above the lowest pick, held at Hold by a red flag: the best of them.
+    held: list[Stock] = field(default_factory=list)
+    # The day's biggest rises and falls.
+    up: list[Stock] = field(default_factory=list)
+    down: list[Stock] = field(default_factory=list)
+
+
+def screen(
+    look: Lookups, ciks: Sequence[int], among: str, *, side: str, parts: Sequence[str], count: int
+) -> Screen:
+    out = Screen(among, side, list(parts), covered=len(ciks))
+    stocks = [look.standing(c) for c in ciks]
+    rated = [s for s in stocks if s.rating is not None and s.score is not None]
+    out.rated = len(rated)
+    count = max(1, min(count, MOST_ROWS))
+    low = side == "Sell"
+
+    def by_score(s: Stock) -> tuple[Any, ...]:
+        return (s.score if low else -(s.score or 0), s.name)
+
+    if out.parts:
+        whole = [s for s in rated if all(p in s.parts for p in out.parts)]
+        whole.sort(key=lambda s: (-sum(s.parts[p] for p in out.parts), *by_score(s)))
+        out.picks, out.chosen = whole[:count], len(whole)
+    else:
+        of_side = sorted((s for s in rated if s.rating == side), key=by_score)
+        out.chosen = len(of_side)
+        out.picks = of_side[:count] or sorted(rated, key=by_score)[: min(count, 5)]
+        if of_side:
+            last = out.picks[-1]
+            out.held = [
+                s
+                for s in sorted(rated, key=by_score)
+                if s.capped and s.uncapped == side and by_score(s) < by_score(last)
+            ]
+    newest = max((s.price_day for s in stocks if s.price_day), default=None)
+    moved = [s for s in stocks if s.day_change is not None and s.price_day == newest]
+    moved.sort(key=lambda s: (-(s.day_change or 0), s.name))
+    out.up = [s for s in moved[:3] if (s.day_change or 0) > 0]
+    out.down = [s for s in moved[::-1][:3] if (s.day_change or 0) < 0]
+    out.picks = [look.stock(s.cik) for s in out.picks]
+    out.held = [look.stock(s.cik) for s in out.held[:1]]
+    return out

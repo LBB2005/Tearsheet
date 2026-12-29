@@ -198,6 +198,19 @@ class _Collected:
     errors: list[str] = field(default_factory=list)
     rate_limit: dict[str, Any] | None = None
     result: _Result | None = None
+    on_text: Callable[[str], None] | None = None
+
+    def _piece(self, event: Mapping[str, Any], inside: Any) -> None:
+        """A new piece of the answer's text. Thinking, tool input and anything said inside a
+        tool are never passed on."""
+        delta = event.get("delta") or {}
+        if (
+            self.on_text is not None
+            and inside is None
+            and event.get("type") == "content_block_delta"
+            and delta.get("type") == "text_delta"
+        ):
+            self.on_text(str(delta.get("text") or ""))
 
     def add_sdk(self, message: Any) -> None:
         from claude_agent_sdk import (
@@ -209,8 +222,11 @@ class _Collected:
             TextBlock,
             ToolUseBlock,
         )
+        from claude_agent_sdk.types import StreamEvent
 
-        if isinstance(message, SystemMessage):
+        if isinstance(message, StreamEvent):
+            self._piece(message.event, message.parent_tool_use_id)
+        elif isinstance(message, SystemMessage):
             if message.subtype == "init":
                 self.init = dict(message.data)
         elif isinstance(message, AssistantMessage):
@@ -241,7 +257,9 @@ class _Collected:
     def add_line(self, data: dict[str, Any]) -> None:
         """One line of the program's stream-json output (fallback mode)."""
         kind = data.get("type")
-        if kind == "system" and data.get("subtype") == "init":
+        if kind == "stream_event":
+            self._piece(data.get("event") or {}, data.get("parent_tool_use_id"))
+        elif kind == "system" and data.get("subtype") == "init":
             self.init = data
         elif kind == "assistant":
             message = data.get("message") or {}
@@ -447,7 +465,7 @@ class ClaudeCodeConnector:
 
         offered = [WEB_SEARCH_TOOL] if request.allow_web_search else []
         output_format = None
-        if STRUCTURED_OUTPUT == "json_schema":
+        if STRUCTURED_OUTPUT == "json_schema" and request.schema is not None:
             output_format = {"type": "json_schema", "schema": request.schema.model_json_schema()}
         return ClaudeAgentOptions(
             **{OFFERED_TOOLS_OPTION: offered, SETTING_SOURCES_OPTION: []},
@@ -462,6 +480,7 @@ class ClaudeCodeConnector:
             max_turns=LINK_SEARCH_MAX_TURNS if request.allow_web_search else MAX_TURNS,
             extra_args={NO_SESSION_HISTORY_FLAG: None},
             output_format=output_format,
+            include_partial_messages=request.on_text is not None,
             stderr=stderr.append,
         )
 
@@ -470,7 +489,7 @@ class ClaudeCodeConnector:
         from claude_agent_sdk import query as sdk_query
 
         query = self._query or sdk_query
-        collected = _Collected(allow_web_search=request.allow_web_search)
+        collected = _Collected(allow_web_search=request.allow_web_search, on_text=request.on_text)
         stderr: list[str] = []
         options = self.sdk_options(request, workdir, collected.denied, stderr)
         try:
@@ -483,6 +502,15 @@ class ClaudeCodeConnector:
         except ClaudeSDKError as exc:
             collected.errors.append(str(exc))
         return collected.finish(stderr)
+
+    @staticmethod
+    def _line(collected: _Collected, line: bytes) -> None:
+        try:
+            data = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError:
+            return
+        if isinstance(data, dict):
+            collected.add_line(data)
 
     def cli_args(self, request: CallRequest) -> list[str]:
         offered = WEB_SEARCH_TOOL if request.allow_web_search else ""
@@ -500,7 +528,9 @@ class ClaudeCodeConnector:
         ]
         if request.model:
             args += ["--model", request.model]
-        if STRUCTURED_OUTPUT == "json_schema":
+        if request.on_text is not None:
+            args.append("--include-partial-messages")
+        if STRUCTURED_OUTPUT == "json_schema" and request.schema is not None:
             args += ["--json-schema", json.dumps(request.schema.model_json_schema())]
         return args
 
@@ -516,20 +546,35 @@ class ClaudeCodeConnector:
             )
         except OSError:
             raise AIUnavailable(f"Claude Code was not found at {self.program}.") from None
+        collected = _Collected(allow_web_search=request.allow_web_search, on_text=request.on_text)
+
+        async def read_lines() -> None:
+            """Each line as it comes, so an answer can be shown while it is written."""
+            assert process.stdout is not None
+            rest = b""
+            while chunk := await process.stdout.read(65_536):
+                *lines, rest = (rest + chunk).split(b"\n")
+                for line in lines:
+                    self._line(collected, line)
+            self._line(collected, rest)
+
+        async def write() -> None:
+            assert process.stdin is not None
+            try:
+                process.stdin.write(user_message(request).encode("utf-8"))
+                await process.stdin.drain()
+                process.stdin.close()
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # it stopped before reading the question; its exit code says why
+
+        assert process.stderr is not None
         try:
-            out, err = await process.communicate(user_message(request).encode("utf-8"))
+            _, _, err = await asyncio.gather(write(), read_lines(), process.stderr.read())
+            await process.wait()
         except asyncio.CancelledError:
             process.kill()
             await process.wait()
             raise
-        collected = _Collected(allow_web_search=request.allow_web_search)
-        for line in out.decode("utf-8", errors="replace").splitlines():
-            try:
-                data = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(data, dict):
-                collected.add_line(data)
         stderr = err.decode("utf-8", errors="replace").splitlines()
         if process.returncode not in (0, None) and collected.result is None:
             collected.errors.append(f"exit {process.returncode}")

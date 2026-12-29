@@ -31,7 +31,7 @@ import shutil
 import signal
 import tempfile
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -296,6 +296,16 @@ class _Thread:
     status: str | None = None
     seen: set[str] = field(default_factory=set)
     sticky_on: list[str] = field(default_factory=list)
+    on_text: Callable[[str], None] | None = None
+
+    def piece(self, item_id: str, text: str) -> None:
+        """A new piece of a message. A second message starts on a line of its own."""
+        fresh = item_id not in self.deltas
+        if self.on_text is not None:
+            if fresh and self.deltas:
+                self.on_text("\n")
+            self.on_text(text)
+        self.deltas.setdefault(item_id, []).append(text)
 
     def item(self, item: Mapping[str, Any], *, completed: bool) -> None:
         kind = str(item.get("type"))
@@ -679,9 +689,7 @@ class CodexConnector:
         elif method == "item/completed":
             thread.item(params.get("item") or {}, completed=True)
         elif method == "item/agentMessage/delta":
-            thread.deltas.setdefault(str(params.get("itemId")), []).append(
-                str(params.get("delta") or "")
-            )
+            thread.piece(str(params.get("itemId")), str(params.get("delta") or ""))
         elif method == "thread/tokenUsage/updated":
             usage = (params.get("tokenUsage") or {}).get("last") or {}
             thread.tokens = {k: v for k, v in usage.items() if isinstance(v, int)} or None
@@ -756,7 +764,7 @@ class CodexConnector:
         }
         if self.plugins_installed:
             params["disabledPluginIds"] = list(self.plugins_installed)
-        if STRUCTURED_OUTPUT == "output_schema":
+        if STRUCTURED_OUTPUT == "output_schema" and request.schema is not None:
             params["outputSchema"] = request.schema.model_json_schema()
         return params
 
@@ -768,7 +776,7 @@ class CodexConnector:
         try:
             started = await self._request("thread/start", self.thread_params(request, workdir))
             thread_id = str((started.get("thread") or {}).get("id"))
-            thread = _Thread(thread_id, request.allow_web_search, started)
+            thread = _Thread(thread_id, request.allow_web_search, started, on_text=request.on_text)
             self._threads[thread_id] = thread
             features = await self.thread_features(thread_id)
             problems = lockdown_problems(features)

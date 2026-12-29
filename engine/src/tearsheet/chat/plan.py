@@ -1,0 +1,346 @@
+"""What a question needs looked up. One small AI call picks from fixed lists; code turns its picks
+into a `Plan`, dropping anything that isn't on a list and any company that can't be found."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from tearsheet.chat import history
+from tearsheet.chat.advice import asked_side, asks_for_advice, may_ask_for_advice, traded
+from tearsheet.chat.lookups import CHART_DAYS, FILING_SECTIONS, FORMS, LEVELS, MEASURES, SECTIONS
+from tearsheet.chat.names import Names
+from tearsheet.chat.stocks import PARTS
+
+LOOKUPS = (
+    "overview",
+    "screen",
+    "reports",
+    "report_section",
+    "changes",
+    "metrics",
+    "rank",
+    "history",
+    "prices",
+    "rating_rules",
+    "watchlist",
+    "track_record",
+    "search_filings",
+)
+# "Apple or Nvidia?", and nothing more.
+_ONE_OR_OTHER = re.compile(
+    r"^\s*(?!(?:is|are|was|were|do|does|did|has|have|had|who|what|which|how|why|when|can|could|will)\b)(?:[\w.&'’-]+\s+){1,3}or(?:\s+[\w.&'’-]+){1,3}\s*\?*\s*$",
+    re.I,
+)
+# A question about the companies before it, not a new list ("Should I buy it?").
+_POINTS_BACK = re.compile(
+    r"\b(?:it|its|they|them|their|these|those|this\s+(?:one|stock|company)|that\s+(?:one|stock|company)"
+    r"|either|both|which\s+(?:one|is|of\s+(?:them|the\s+two)))\b",
+    re.I,
+)
+# Sectors as people name them.
+_SECTOR_WORDS = {
+    "Information Technology": r"tech|technology|software|chips?|chipmakers?|semiconductors?|semis?|ai\s+stocks",
+    "Health Care": r"health|healthcare|pharma|pharmaceuticals?|biotechs?|biotechnology|drug\s?makers?|drug|medical",
+    "Financials": r"financials?|banks?|banking|insurers?|insurance|fintech",
+    "Energy": r"energy|oil|gas",
+    "Utilities": r"utility|utilities|power\s+companies",
+    "Real Estate": r"real\s+estate|property|reits?",
+    "Materials": r"materials?|miners?|mining|chemicals?",
+    "Industrials": r"industrials?|aerospace|defen[cs]e|airlines?|railroads?|machinery",
+    "Consumer Staples": r"staples|food|drinks?|beverages?|groceries|household",
+    "Consumer Discretionary": r"discretionary|retail\w*|cars?|carmakers?|autos?|restaurants?|travel|hotels?|luxury",
+    "Communication Services": r"communications?|telecoms?|media|streaming",
+}
+KINDS = ("data", "general", "advice", "out_of_scope")
+MAX_COMPANIES = 25
+MAX_LOOKUPS = 5
+MAX_TERMS = 10
+
+
+class PlanDraft(BaseModel):
+    """The planner's answer. Everything is a plain word, so one it made up costs only itself:
+    `resolve` checks each against its list."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    kind: str = "data"
+    companies: list[str] = Field(default_factory=list)
+    scope: str = "named"
+    sector: str | None = None
+    lookups: list[str] = Field(default_factory=list)
+    sections: list[str] = Field(default_factory=list)
+    measures: list[str] = Field(default_factory=list)
+    order: str = "highest"
+    side: str = "buy"
+    parts: list[str] = Field(default_factory=list)
+    count: int = 0
+    items: list[str] = Field(default_factory=list)
+    by: str = "quarter"
+    span: str = "year"
+    search_terms: list[str] = Field(default_factory=list)
+    forms: list[str] = Field(default_factory=list)
+    filing_parts: list[str] = Field(default_factory=list)
+    since: str | None = None
+    until: str | None = None
+
+
+@dataclass
+class Plan:
+    kind: str = "data"
+    ciks: list[int] = field(default_factory=list)
+    scope: str = "named"
+    sector: str | None = None
+    lookups: list[str] = field(default_factory=list)
+    sections: list[str] = field(default_factory=list)
+    measures: list[str] = field(default_factory=list)
+    highest: bool = True
+    # A list to choose from: the rating it wants, or the score parts it is put in order by.
+    side: str = "Buy"
+    parts: list[str] = field(default_factory=list)
+    # A list whose companies the question's own words settle, so no planning call is needed.
+    sure: bool = False
+    # "Should I buy it?" with nothing before it to be about.
+    guessed: bool = False
+    count: int = 10
+    items: list[str] = field(default_factory=list)
+    by: str = "quarter"
+    span: str = "year"
+    terms: list[str] = field(default_factory=list)
+    forms: list[str] = field(default_factory=list)
+    filing_parts: list[str] = field(default_factory=list)
+    since: str | None = None
+    until: str | None = None
+    # Say what each measure was worked out from ("Explain this number").
+    inputs: bool = False
+    # Names the question gave that fit no company, or more than one.
+    unknown: list[str] = field(default_factory=list)
+
+    def out(self) -> dict[str, Any]:
+        """What was looked up, for the saved message."""
+        return {k: v for k, v in vars(self).items() if v not in (None, [], "", False)}
+
+
+def _known(values: Sequence[str], allowed: Any, limit: int) -> list[str]:
+    seen = [v.strip() for v in values if isinstance(v, str)]
+    return list(dict.fromkeys(v for v in seen if v in allowed))[:limit]
+
+
+def _day(text: str | None) -> str | None:
+    try:
+        return date.fromisoformat((text or "").strip()).isoformat()
+    except ValueError:
+        return None
+
+
+def instructions(
+    question: str, names: Names, earlier: Sequence[tuple[str, list[int]]], today: date, prompt: str
+) -> str:
+    parts = [
+        prompt,
+        f"Today is {today.isoformat()}. The sectors: {', '.join(names.sectors())}.",
+    ]
+    if earlier:
+        rows = [
+            f"- {asked[:300]}"
+            + (f" [companies: {', '.join(names.ticker(c) for c in ciks)}]" if ciks else "")
+            for asked, ciks in earlier
+        ]
+        parts.append("The earlier questions in this chat, oldest first:\n" + "\n".join(rows))
+    parts.append(f"The question:\n{question}")
+    return "\n\n".join(parts)
+
+
+def _terms_of(question: str) -> list[str]:
+    """The question's own words, for a search when the planner gave none."""
+    common = set(
+        "a about all an and any are as at be been by can did do does for from give had has have how"
+        " i in into is it its latest me mention mentions of on or our over say says show tell than"
+        " that the their them there these they this to up us was were what when where which who"
+        " why will with would you your company companies filing filings report reports".split()
+    )
+    words = [w for w in re.findall(r"[A-Za-z][A-Za-z\-]{2,}", question) if w.lower() not in common]
+    return list(dict.fromkeys(words))[:MAX_TERMS]
+
+
+def resolve(
+    draft: PlanDraft,
+    question: str,
+    names: Names,
+    *,
+    in_play: Sequence[int] = (),
+    shown: int | None = None,
+) -> Plan:
+    """The plan code will run. `in_play` holds the companies of the question before, and `shown`
+    the company whose page the question was asked from."""
+    unknown, found, guessed = [], names.mentioned(question), False
+    for text in draft.companies[:MAX_COMPANIES]:
+        cik = names.find(text) if isinstance(text, str) else None
+        if cik is None:
+            if isinstance(text, str) and text.strip() and text.casefold() in question.casefold():
+                unknown.append(text.strip()[:60])
+        elif cik not in found:
+            found.append(cik)
+    if asks_for_advice(question) and _sector_in(question, names) is None:
+        # "Should I buy bitcoin?": said to be not covered, never answered with other companies.
+        for text in traded(question):
+            cik = names.find(text)
+            if cik is not None:
+                found += [cik] if cik not in found else []
+            elif not names.mentioned(text) and text.casefold() not in map(str.casefold, unknown):
+                unknown.append(text[:60])
+    kind = draft.kind if draft.kind in KINDS else "data"
+    lookups = _known(draft.lookups, LOOKUPS, MAX_LOOKUPS)
+    if (
+        asks_for_advice(question)
+        or (len(found) > 1 and _ONE_OR_OTHER.match(question))
+        or ("screen" in lookups and not found and not unknown)
+    ):
+        kind = "advice"
+    elif found and kind in ("general", "out_of_scope"):
+        kind = "data"
+    sector = next(
+        (s for s in names.sectors() if draft.sector and s.lower() == draft.sector.strip().lower()),
+        None,
+    )
+    scope = draft.scope if draft.scope in ("named", "watchlist", "sector", "index", "none") else ""
+    if scope == "sector" and sector is None:
+        scope = "named"
+    if kind == "advice" and not found:
+        sector = sector or _sector_in(question, names)
+        if re.search(r"\bwatch\s?list\b", question, re.I):
+            scope = "watchlist"
+        elif sector:
+            scope = "sector"
+        elif scope != "watchlist":
+            # "What should I buy?" asks for a list. "Should I buy it?" is about the one before.
+            scope = "named" if _POINTS_BACK.search(question) else "index"
+    if not found and not unknown and kind in ("data", "advice") and scope in ("named", "none", ""):
+        # "What about its margins?": the company open on screen, or the ones just talked about.
+        found = [shown] if shown is not None else list(in_play)
+        if not found and kind == "advice":
+            scope, guessed = "index", _POINTS_BACK.search(question) is not None
+    if unknown and not found and kind == "advice" and scope != "sector":
+        # Only a company nobody here knows: a list of others would answer another question.
+        kind, scope, lookups = "data", "named", []
+    listed = kind == "advice" and not found
+    side = asked_side(question) or (
+        "Sell" if draft.side.strip().lower() == "sell" and kind == "advice" else "Buy"
+    )
+    plan = Plan(
+        kind=kind,
+        ciks=found[:MAX_COMPANIES],
+        scope=scope or "named",
+        sector=sector,
+        lookups=[x for x in lookups if x != "screen"],
+        sections=_known(draft.sections, SECTIONS, 4),
+        measures=_known(draft.measures, {**MEASURES, **LEVELS}, 8),
+        highest=draft.order != "lowest",
+        side=side,
+        guessed=guessed,
+        sure=listed and (scope == "watchlist" or sector is not None),
+        parts=(
+            _known([p.strip().lower() for p in draft.parts if isinstance(p, str)], PARTS, 3)
+            or _parts_in(question)
+        )
+        if listed
+        else [],
+        count=max(1, min(int(draft.count or (5 if listed else 10)), 25)),
+        items=_known(draft.items, history.ITEMS, 4),
+        by=draft.by if draft.by in ("quarter", "year") else "quarter",
+        span=draft.span if draft.span in CHART_DAYS else "year",
+        terms=[t.strip()[:60] for t in draft.search_terms if isinstance(t, str) and t.strip()][
+            :MAX_TERMS
+        ],
+        forms=_known(draft.forms, FORMS, 3),
+        filing_parts=_known(draft.filing_parts, FILING_SECTIONS, 4),
+        since=_day(draft.since),
+        until=_day(draft.until),
+        unknown=list(dict.fromkeys(unknown)),
+    )
+    _complete(plan, question)
+    return plan
+
+
+# A quality asked for, and the score part that measures it.
+_PART_WORDS = {
+    "valuation": r"cheap\w*|undervalued|value\s+stocks?|good\s+value|low\s+p/?e",
+    "balance sheet": r"(?:low|little|no|less)\s+debt|debt[\s-]free|safe\w*|balance\s+sheets?",
+    "profitability": r"profitable|profitability|high\s+margins?|quality",
+    "momentum": r"momentum|trending",
+}
+
+
+def _parts_in(question: str) -> list[str]:
+    return [p for p, words in _PART_WORDS.items() if re.search(rf"\b(?:{words})\b", question, re.I)]
+
+
+def _sector_in(question: str, names: Names) -> str | None:
+    """The one sector a question names in everyday words."""
+    said = [
+        sector
+        for sector, words in _SECTOR_WORDS.items()
+        if re.search(rf"\b(?:{words})\b", question, re.I)
+        or re.search(rf"\b{re.escape(sector)}\b", question, re.I)
+    ]
+    return said[0] if len(said) == 1 and said[0] in names.sectors() else None
+
+
+def _complete(plan: Plan, question: str) -> None:
+    """Fill what a lookup needs and the planner left out, and drop what can't run."""
+    if plan.kind != "data":
+        return
+    if plan.unknown and not plan.ciks and plan.scope == "named":
+        # Only a company nobody here knows: searching every other one would answer another
+        # question.
+        plan.lookups = []
+        return
+    if not plan.lookups:
+        plan.lookups = (
+            ["overview", "report_section", "search_filings"] if plan.ciks else ["search_filings"]
+        )
+    if "search_filings" in plan.lookups and not plan.terms:
+        plan.terms = _terms_of(question)
+        if not plan.terms:
+            plan.lookups.remove("search_filings")
+    if "report_section" in plan.lookups and not plan.sections:
+        plan.sections = ["business", "results", "risks"]
+    if "history" in plan.lookups and not plan.items:
+        plan.items = ["revenue", "net_income"]
+    if "rank" in plan.lookups and not plan.measures:
+        plan.measures = ["score_percentile"]
+    if plan.scope == "watchlist" and not {"watchlist", "search_filings", "rank"} & set(
+        plan.lookups
+    ):
+        plan.lookups.insert(0, "watchlist")
+
+
+_LISTED = re.compile(r"\b(?:stocks?|compan(?:y|ies)|shares|names)\b", re.I)
+_RANKED = re.compile(r"\b(?:best|worst|top|safest|strongest|weakest|riskiest)\b", re.I)
+_A_MEANING = re.compile(
+    r"^\s*(?:what\s+(?:is|are|does)|what['’]s|explain|define)\s+(?:an?\s+|the\s+meaning\s+of\s+)"
+    r"|^\s*what\s+does\b.*\bmean\b",
+    re.I,
+)
+
+
+def fallback(
+    question: str, names: Names, *, in_play: Sequence[int] = (), shown: int | None = None
+) -> Plan:
+    """The plan when the planner's answer can't be read, from the question's own words."""
+    draft = PlanDraft(kind="advice" if may_ask_for_advice(question) else "data")
+    on_the_list = re.search(r"\bwatch\s?list\b", question, re.I) is not None
+    if not names.mentioned(question):
+        if _LISTED.search(question) and (_parts_in(question) or _RANKED.search(question)):
+            draft.kind = "advice"
+            draft.scope = "watchlist" if on_the_list else "index"
+        elif on_the_list and draft.kind == "data":
+            draft.scope, draft.lookups = "watchlist", ["watchlist"]
+        elif _A_MEANING.search(question):
+            draft.kind = "general"
+    return resolve(draft, question, names, in_play=in_play, shown=shown)

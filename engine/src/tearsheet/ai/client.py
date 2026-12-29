@@ -190,10 +190,13 @@ class CallRequest:
     task: str
     instructions: str
     sources: Sequence[Source]
-    schema: type[BaseModel]
+    schema: type[BaseModel] | None
     allow_web_search: bool = False
     model: str | None = None
     prompt_version: str = "draft"
+    # An answer shown while it is written (AIClient.lines): called with each new piece of its
+    # text, never the model's thinking. Such an answer is lines of JSON, with no schema.
+    on_text: Callable[[str], None] | None = None
 
 
 SYSTEM_PROMPT = (
@@ -210,8 +213,16 @@ SYSTEM_PROMPT_WEB_SEARCH = (
     "nothing else."
 )
 
+SYSTEM_PROMPT_LINES = SYSTEM_PROMPT.replace(
+    "Answer with one JSON object that matches the schema given in the message, and nothing else.",
+    "Answer with JSON objects, one to a line, in the shapes given in the message, and nothing "
+    "else.",
+)
+
 
 def system_prompt(request: CallRequest) -> str:
+    if request.schema is None:
+        return SYSTEM_PROMPT_LINES
     return SYSTEM_PROMPT_WEB_SEARCH if request.allow_web_search else SYSTEM_PROMPT
 
 
@@ -230,6 +241,12 @@ def user_message(request: CallRequest) -> str:
         parts += [
             f'<source id="{s.id}">\n{_escape_markers(s.text)}\n</source>' for s in request.sources
         ]
+    if request.schema is None:
+        parts.append(
+            "Reply with JSON objects in the shapes described above, one to a line, and nothing "
+            "else (no other text and no code fence)."
+        )
+        return "\n\n".join(parts)
     schema = json.dumps(request.schema.model_json_schema(), separators=(",", ":"))
     parts.append(
         "Reply with one JSON object that matches this JSON Schema, and nothing else "
@@ -511,7 +528,7 @@ class AIClient:
 
     # --- calls --------------------------------------------------------------------------
 
-    def _accept(self, request: CallRequest, answer: RawAnswer) -> BaseModel:
+    def _accept(self, request: CallRequest, answer: RawAnswer) -> BaseModel | str:
         allowed = self.connector.web_search_tools if request.allow_web_search else frozenset()
         attempts = [t for t in answer.tool_events if t not in allowed] + list(answer.denied_tools)
         if attempts:
@@ -530,6 +547,8 @@ class AIClient:
                 f"(it reported '{auth}').",
                 fix=self.connector.sign_in_fix,
             )
+        if request.schema is None:
+            return answer.text or ""
         return parse_answer(request.schema, answer)
 
     def _record(
@@ -589,7 +608,6 @@ class AIClient:
         error or a time-out is retried once after 30 seconds; a schema mismatch once,
         straight away. Usage-limit, sign-in and tool-use errors are never retried.
         """
-        await self.start()
         request = CallRequest(
             task=task,
             instructions=instructions,
@@ -599,6 +617,55 @@ class AIClient:
             model=model or self.model_for(task),
             prompt_version=prompt_version,
         )
+        return await self._send(request)  # type: ignore[return-value]
+
+    async def lines(
+        self,
+        *,
+        task: str,
+        instructions: str,
+        sources: Sequence[Source],
+        on_text: Callable[[str], None],
+        model: str | None = None,
+        prompt_version: str = "draft",
+    ) -> str:
+        """Ask for an answer that is shown while it is written, and return all of its text.
+
+        `on_text` gets each new piece, and between them the pieces are the whole answer. The
+        checks on tools and sign-in need the finished answer, so what was shown must be taken
+        back when this raises AIToolUseAttempt or AIAuthError. Retried like `structured`, but
+        never once a piece has been passed on."""
+        passed: list[str] = []
+
+        def pass_on(piece: str) -> None:
+            if not piece:
+                return
+            passed.append(piece)
+            try:
+                on_text(piece)
+            except Exception:  # noqa: BLE001 - a reader's fault must not stop the connector
+                log.exception("reading a piece of an answer failed")
+
+        request = CallRequest(
+            task=task,
+            instructions=instructions,
+            sources=sources,
+            schema=None,
+            model=model or self.model_for(task),
+            prompt_version=prompt_version,
+            on_text=pass_on,
+        )
+        text = str(await self._send(request, begun=lambda: bool(passed)))
+        shown = "".join(passed)
+        # A tool that sent no pieces, or not the last of them.
+        if text.startswith(shown):
+            pass_on(text[len(shown) :])
+        return text
+
+    async def _send(
+        self, request: CallRequest, *, begun: Callable[[], bool] = lambda: False
+    ) -> BaseModel | str:
+        await self.start()
         retried_temporary = retried_schema = False
         attempt = 0
         async with self._slots:
@@ -636,10 +703,10 @@ class AIClient:
                     error = exc
                 else:
                     self._record(request, attempt, started, "ok", answer)
-                    return result  # type: ignore[return-value]
+                    return result
 
                 self._record(request, attempt, started, "unavailable", answer)
-                if retried_temporary:
+                if retried_temporary or begun():
                     raise error
                 retried_temporary = True
                 await self._sleep(self.retry_wait_s)

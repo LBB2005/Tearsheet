@@ -284,6 +284,7 @@ def test_every_method_and_error_code_is_declared():
         "SEC_BLOCKED",
         "NO_REPORT",
         "TAKE_IN_PROGRESS",
+        "ASK_IN_PROGRESS",
         "ENGINE_ERROR",
     }
     s = schema()

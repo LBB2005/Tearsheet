@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import re
+import sqlite3
 import sys
 import threading
 import uuid
@@ -41,6 +42,12 @@ from tearsheet.protocol import (
     METHOD_NOT_FOUND,
     METHODS,
     PARSE_ERROR,
+    AskAnswer,
+    AskCleared,
+    AskDone,
+    AskLineNote,
+    AskStep,
+    AskStruck,
     Hello,
     Progress,
     ReportReady,
@@ -87,9 +94,11 @@ SERVICES = [
         "key": "Your own sign-in",
         "cost": "Your existing plan",
         "sent": "The text of filings and press releases, the numbers sent with that text, draft "
-        "sections, a web search for recent news about the company, and, when you ask for a Dig "
-        "deeper take, that page's numbers, news and analysts' ratings. Your plan's own privacy "
-        "terms apply. Codex also loads your own ~/.codex/AGENTS.md and sends it to OpenAI with "
+        "sections, a web search for recent news about the company, when you ask for a Dig "
+        "deeper take, that page's numbers, news and analysts' ratings, and, when you ask a "
+        "question in Ask, the question, the last few in that chat with their answers, and the "
+        "parts of your reports, filings, prices and watchlist that answer it. Your plan's own "
+        "privacy terms apply. Codex also loads your own ~/.codex/AGENTS.md and sends it to OpenAI with "
         "each call (Codex has no setting to stop it)",
     },
     {
@@ -238,6 +247,8 @@ def error_code(exc: BaseException) -> tuple[str, dict[str, Any]]:
     from tearsheet.http import SECBlocked
     from tearsheet.resolve import NotCovered
 
+    if isinstance(exc, EngineError):
+        return exc.code, exc.data
     if isinstance(exc, NotCovered):
         return "NOT_COVERED", {"candidates": exc.candidates}
     if isinstance(exc, AIUsageLimit):
@@ -400,6 +411,19 @@ class Server:
         self.take_job: asyncio.Task | None = None
         # The take under way: its id, company, ticker and step, for list_takes.
         self.take_running: dict[str, Any] | None = None
+        # Ask (chat/): one question at a time, in its own job slot. It may run beside a report,
+        # which never waits for it, but not beside the safety check.
+        self.ask_ai_factory = self._live_ask_ai
+        self.ask_data_factory = self._dig_live
+        self.ask_job: asyncio.Task | None = None
+        # The question being answered: its chat and message, for a reloaded window.
+        self.ask_running: dict[str, str] | None = None
+        self.last_ask_usage: dict[str, Any] = {}
+        # Links stored filings to their companies and fills the search index, on a thread of its
+        # own with its own connections; on for the live engine, as the price job is.
+        self.ask_index_enabled = data_factory is None
+        self.ask_index_stop = threading.Event()
+        self.ask_index_thread: threading.Thread | None = None
         self.safety_connector_factory = safety_connector_factory or self._live_connector
         self.safety_job: asyncio.Task | None = None
         # The check under way: the stop cancel_safety_check sets (read before each probe), and
@@ -489,6 +513,9 @@ class Server:
             lambda: bool(config.get_key("massive")),
         )
         mark_interrupted(self.db.conn)
+        from tearsheet.chat import store as chats
+
+        chats.sweep(self.db.conn)
 
     # --- the defaults: live data and the user's AI tool -----------------------------------------
 
@@ -621,6 +648,23 @@ class Server:
         except AIUnavailable as exc:
             raise EngineError("NO_TOOL", str(exc)) from exc
 
+    def _live_ask_ai(self, conn, tool: str | None, mode: str):
+        from tearsheet.ai import client_for
+        from tearsheet.ai.client import AIUnavailable
+
+        try:
+            client = client_for(
+                conn,
+                config.Settings(conn),
+                tool=tool,
+                signal_dir=self.paths.logs / "ai-signals",
+                budget=config.ASK_CALL_BUDGET[mode],
+            )
+        except AIUnavailable as exc:
+            raise EngineError("NO_TOOL", str(exc)) from exc
+        client.retry_wait_s = config.ASK_RETRY_WAIT_S
+        return client
+
     def _live_connector(self, conn, tool: str):
         from tearsheet.ai import connector_for
         from tearsheet.ai.client import AIUnavailable
@@ -668,6 +712,7 @@ class Server:
         )
         self._watch_start()
         self._start_backfill()
+        self._start_ask_index()
         # A line set to start later before Tearsheet closed still starts by itself.
         self._watch_line_pause()
 
@@ -2405,6 +2450,281 @@ class Server:
                 # Said even when a cancel lands while the tool closes, so the page never waits.
                 self._take_done(take_id, cik, **done)
 
+    # --- Ask (chat/): a question, answered from what is stored here ----------------------------
+
+    def _asking(self) -> bool:
+        return self.ask_job is not None and not self.ask_job.done()
+
+    def _start_ask_index(self) -> None:
+        """Link every stored filing to its company and bring the search index up to date. The
+        first time takes about a minute; after that a question adds what is new by itself. A
+        thread the engine never waits for: cut short, it carries on at the next start."""
+        if not self.ask_index_enabled or self.ask_index_thread is not None:
+            return
+        self.ask_index_thread = threading.Thread(
+            target=self._fill_ask_index, name="ask-index", daemon=True
+        )
+        self.ask_index_thread.start()
+
+    def _fill_ask_index(self) -> None:
+        from tearsheet.chat import filings
+        from tearsheet.chat.index import SearchIndex
+
+        try:
+            conn = sqlite3.connect(self.paths.db, timeout=30)
+            conn.row_factory = sqlite3.Row
+            try:
+                left = filings.backfill(conn, self.paths.raw)
+            finally:
+                conn.close()
+            if left:
+                log.info("%s stored filings have no company, so a search leaves them out", left)
+            index = SearchIndex(self.paths.db)
+            try:
+                while not self.ask_index_stop.is_set() and index.fill_some():
+                    pass
+            finally:
+                index.close()
+        except Exception:  # noqa: BLE001 - the next start tries again; a search says it's not ready
+            log.exception("the search index couldn't be brought up to date")
+
+    def _ask_blocked(self) -> str | None:
+        if self._safety_running():
+            return "The safety check is running. You can ask when it’s done."
+        if self._asking():
+            return "Tearsheet is answering a question. One at a time."
+        return None
+
+    def _usage_warning(self) -> str | None:
+        """Said before In depth starts when the plan's 5-hour window was past 80% at the last
+        AI call the engine saw, and hasn't reset since."""
+        from tearsheet.batch import _gone, _percent
+
+        seen = [
+            self.last_ask_usage,
+            *(u[1] for u in (self.last_usage, self.last_take_usage) if u is not None),
+        ]
+        for readings in seen:
+            five = readings.get("5h")
+            if five is not None and five.high() and not _gone(five.resets_at, self.now()):
+                return (
+                    f"Your plan’s 5-hour window was {_percent(five)} at the last AI call. In depth"
+                    " uses more of it than Fast."
+                )
+        return None
+
+    async def m_get_ask(self, p) -> dict[str, Any]:
+        """The ready-made questions, and what Ask can do now."""
+        from tearsheet.chat.skills import SKILLS
+
+        return {
+            "skills": [
+                {k: getattr(s, k) for k in ("id", "title", "about", "least", "most", "subject")}
+                for s in SKILLS
+            ],
+            "running": dict(self.ask_running) if self._asking() and self.ask_running else None,
+            "blocked": self._ask_blocked(),
+            "usage": self._usage_warning(),
+            "search_ready": self.ask_index_thread is None or not self.ask_index_thread.is_alive(),
+        }
+
+    async def m_list_chats(self, p) -> dict[str, Any]:
+        from tearsheet.chat import store
+
+        return {
+            "chats": store.list_chats(self.db.conn),
+            "running": dict(self.ask_running) if self._asking() and self.ask_running else None,
+        }
+
+    async def m_get_chat(self, p) -> dict[str, Any]:
+        from tearsheet.chat import store
+
+        return store.get_chat(self.db.conn, p.chat_id)
+
+    async def m_delete_chat(self, p) -> dict[str, Any]:
+        """Delete a chat for good; an answer being written in it is stopped first."""
+        from tearsheet.chat import store
+
+        running = self.ask_running
+        if self._asking() and running is not None and running["chat_id"] == p.chat_id:
+            await asyncio.sleep(0)  # as in m_stop_ask
+            self.ask_job.cancel()
+            await asyncio.wait({self.ask_job})
+        store.delete_chat(self.db.conn, p.chat_id)
+        return {"ok": True}
+
+    async def m_stop_ask(self, p) -> dict[str, Any]:
+        """Stop the answer being written. What was shown is kept, marked as stopped."""
+        if not self._asking():
+            return {"ok": False}
+        # A task cancelled before its first step never runs, so its end would never be said.
+        await asyncio.sleep(0)
+        self.ask_job.cancel()
+        return {"ok": True}
+
+    async def m_ask(self, p) -> dict[str, Any]:
+        """Start answering and reply at once; the answer's lines follow as notes."""
+        from tearsheet.chat import store
+        from tearsheet.chat.ask import Question
+        from tearsheet.chat.names import Names
+        from tearsheet.chat.skills import BY_ID, SkillNeeds, plan_for
+
+        blocked = self._ask_blocked()
+        if blocked is not None:
+            code = "SAFETY_CHECK_RUNNING" if self._safety_running() else "ASK_IN_PROGRESS"
+            raise EngineError(code, blocked)
+        text = " ".join(p.question.split())
+        names = Names(self.db.conn)
+        ciks = [c for c in dict.fromkeys(p.ciks) if names.knows(c)]
+        skill = BY_ID.get(p.skill) if p.skill is not None else None
+        if p.skill is not None and skill is None:
+            raise ValueError(f"No ready-made question called {p.skill!r}.")
+        title = None
+        if skill is not None:
+            try:
+                plan_for(skill, ciks, text, names)
+            except SkillNeeds as exc:
+                raise ValueError(str(exc)) from exc
+            about = ", ".join([*(names.ticker(c) for c in ciks[:6]), *([text] if text else [])])
+            title = f"{skill.title}: {about}" if about else skill.title
+        elif not text:
+            raise ValueError("Type a question first.")
+        chat_id, message_id = store.begin(
+            self.db.conn,
+            chat_id=p.chat_id,
+            question=title or text,
+            mode=p.mode,
+            skill=p.skill,
+            subject=text if skill is not None else None,
+        )
+        question = Question(
+            text,
+            mode=p.mode,
+            skill=skill,
+            ciks=ciks,
+            shown=p.cik if p.cik is not None and names.knows(p.cik) else None,
+            earlier=store.earlier(self.db.conn, chat_id, message_id),
+        )
+        self.ask_running = {"chat_id": chat_id, "message_id": message_id}
+        self.ask_job = asyncio.create_task(self._ask(chat_id, message_id, question, p.tool))
+        return dict(self.ask_running)
+
+    async def wait_for_ask(self) -> None:
+        if self.ask_job is not None:
+            await asyncio.wait({self.ask_job})
+
+    async def _ask_fetch(self, message_id: str, ciks, progress):
+        """In depth's downloads, logged under the message's id."""
+        from tearsheet.chat import download
+        from tearsheet.chat.names import Names
+
+        async with self.ask_data_factory(message_id, self.db.conn, self.rawstore) as sources:
+            return await download.fetch(
+                self.db.conn,
+                sources.live,
+                ciks,
+                Names(self.db.conn),
+                self.method.instruction_phrases.get("patterns", []),
+                today=self.now().date(),
+                progress=progress,
+            )
+
+    async def _ask(self, chat_id: str, message_id: str, question, tool: str | None) -> None:
+        from tearsheet.ai import close_connector
+        from tearsheet.batch import usage_readings
+        from tearsheet.chat import store
+        from tearsheet.chat.ask import Ask
+
+        def make_ai():
+            if config.test_mode():
+                raise EngineError(TEST_COPY, "Ask’s AI answers are off in a test copy.")
+            return self.ask_ai_factory(self.db.conn, tool, question.mode)
+
+        ask = Ask(
+            question,
+            db_path=self.paths.db,
+            raw_dir=self.paths.raw,
+            lists=self.method.names,
+            ai=make_ai,
+            checker=lambda ai: self.checker_factory(self.db.conn, ai),
+            fetch=lambda ciks, progress: self._ask_fetch(message_id, ciks, progress),
+            now=self.now(),
+            events=_AskEvents(self, chat_id, message_id),
+        )
+        status, code, message, reset_at = "done", None, None, None
+        limit = config.ASK_TIME_LIMIT_S[question.mode]
+        try:
+            async with asyncio.timeout(limit):
+                await ask.run()
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if task is not None:
+                task.uncancel()
+            status, code, message = "stopped", "CANCELLED", "You stopped this answer."
+        except TimeoutError:
+            status = "stopped"
+            try:
+                await ask.without_ai()
+            except Exception:  # noqa: BLE001 - what was shown is kept
+                log.exception("the question %s couldn't be finished by code", message_id)
+            message = (
+                f"This took longer than {limit // 60} minutes, so it was finished without the AI."
+            )
+        except Exception as exc:  # noqa: BLE001 - said in ask_done, logged here
+            log.warning("the question %s ended: %s", message_id, exc)
+            code, data = error_code(exc)
+            status, message, reset_at = "failed", str(exc), data.get("reset_at")
+            if code == "ENGINE_ERROR":  # a fault of ours, in words that mean something
+                log.exception("a fault while answering %s", message_id)
+                message = "Something went wrong while this was looked up. The reason is in the engine log."
+        readings = usage_readings(r.rate_limit for c in ask.clients for r in c.calls)
+        if readings:
+            self.last_ask_usage = readings
+            self._note_usage_reset(readings, {"code": code, "reset_at": reset_at})
+        answer = ask.out(message)
+        try:
+            answer = AskAnswer.model_validate(answer).model_dump()
+        except ValueError:
+            # What the page can't read would leave it waiting for good, now and when the chat is
+            # opened again.
+            log.exception("the answer %s doesn't fit the protocol", message_id)
+            status, code = "failed", "ENGINE_ERROR"
+            message = "This answer couldn’t be shown. The reason is in the engine log."
+            ask.lines.clear()
+            answer = ask.out(message)
+        try:
+            store.finish(
+                self.db.conn,
+                message_id,
+                status=status,
+                ciks=ask.plan.ciks,
+                lookups=ask.plan.out(),
+                answer=answer,
+            )
+        except Exception:  # noqa: BLE001 - the answer is still shown
+            log.exception("the answer %s couldn't be saved", message_id)
+        try:
+            for client in ask.clients:
+                try:
+                    await close_connector(client.connector)
+                except Exception:  # noqa: BLE001 - cleanup only
+                    log.exception("closing the AI tool after the question %s", message_id)
+        finally:
+            # Said even when a cancel lands while the tool closes, so the page never waits.
+            self.ask_running = None
+            self.notify(
+                "ask_done",
+                AskDone(
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    status=status,
+                    code=code,
+                    message=message,
+                    reset_at=reset_at,
+                    answer=answer,
+                ),
+            )
+
     # --- the take line: Write takes on the Watchlist (dig/take_line.py) -----------------------
 
     def _take_line_state(self) -> dict[str, Any]:
@@ -3115,6 +3435,10 @@ class Server:
             )
         self._refuse_during_safety_check()
         self._refuse_during_take()
+        if self._asking():
+            raise EngineError(
+                "ASK_IN_PROGRESS", "Ask is answering a question. Wait for it, or stop it."
+            )
         self._refuse_during_grading()
         # A test copy's check is a canned one, with no AI tool at all.
         connector = (
@@ -3337,7 +3661,46 @@ class Server:
         return {"ok": True}
 
     def close(self) -> None:
+        self.ask_index_stop.set()
         self.db.close()
+
+
+class _AskEvents:
+    """Sends an answer to the app as it is made (chat/ask.py's Events)."""
+
+    def __init__(self, server: Server, chat_id: str, message_id: str):
+        self.server, self.ids = server, {"chat_id": chat_id, "message_id": message_id}
+        self.pack = None
+
+    def looked(self, pack) -> None:
+        self.pack = pack
+
+    def step(self, name: str, text: str) -> None:
+        self.server.notify("ask_step", AskStep(**self.ids, step=name, text=text))
+
+    def line(self, n: int, line) -> None:
+        from tearsheet.chat.ask import line_out
+
+        pack = self.pack
+        found = [pack.item(s) for s in line.sources] if pack is not None else []
+        block = pack.block(line.block) if pack is not None and line.block else None
+        try:
+            note = AskLineNote(
+                **self.ids,
+                line=line_out(n, line),
+                sources=[i.out() for i in found if i is not None],
+                block=block.out() if block is not None else None,
+            )
+        except ValueError:  # the lines after it are still sent; the end says what happened
+            log.exception("a line of an answer doesn't fit the protocol")
+            return
+        self.server.notify("ask_line", note)
+
+    def struck(self, n: int, reason: str) -> None:
+        self.server.notify("ask_struck", AskStruck(**self.ids, n=n, reason=reason))
+
+    def cleared(self) -> None:
+        self.server.notify("ask_cleared", AskCleared(**self.ids))
 
 
 def stdin_lines(loop: asyncio.AbstractEventLoop) -> asyncio.Queue[str]:
@@ -3417,6 +3780,7 @@ async def serve(paths: config.Paths) -> int:
             *([server.backfill_job] if server.backfill_job else []),
             *([server.watch_job] if server.watch_job else []),
             *([server.take_job] if server.take_job else []),
+            *([server.ask_job] if server.ask_job else []),
             *server.dig_jobs.values(),
         ]
         for task in jobs:

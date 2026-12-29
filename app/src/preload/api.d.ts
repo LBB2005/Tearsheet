@@ -45,6 +45,22 @@ export interface TearsheetApi {
   listTakes(cik: number): Promise<CallResult<import('../shared/protocol').TakeList>>
   writeTake(cik: number): Promise<CallResult<import('../shared/protocol').TakeStarted>>
   cancelTake(cik: number): Promise<CallResult<import('../shared/protocol').Ok>>
+  // Ask: a question, answered from what is stored here. `ask` answers at once with the chat and
+  // message, then ask_step, ask_line, ask_struck, ask_cleared and ask_done notes follow.
+  ask(question: {
+    question: string
+    mode: 'fast' | 'depth'
+    chat_id?: string
+    skill?: string
+    ciks?: number[]
+    cik?: number
+  }): Promise<CallResult<import('../shared/protocol').AskStarted>>
+  stopAsk(): Promise<CallResult<import('../shared/protocol').Ok>>
+  // The ready-made questions, and whether a question can be asked now.
+  getAsk(): Promise<CallResult<import('../shared/protocol').AskState>>
+  listChats(): Promise<CallResult<import('../shared/protocol').ChatList>>
+  getChat(chatId: string): Promise<CallResult<import('../shared/protocol').Chat>>
+  deleteChat(chatId: string): Promise<CallResult<import('../shared/protocol').Ok>>
   // The Watchlist's Write takes: a take on each company given, one after another (the take line).
   startTakeLine(ciks: number[]): Promise<CallResult<import('../shared/protocol').LinePlan>>
   getTakeLine(): Promise<CallResult<import('../shared/protocol').LineState>>

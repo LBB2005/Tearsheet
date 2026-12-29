@@ -36,6 +36,7 @@ from tearsheet.ai.client import (
     AIUsageLimit,
 )
 from tearsheet.ai.schemas import EvidenceItem, SectionKey
+from tearsheet.chat.filings import link_docs
 from tearsheet.data import sec as sec_data
 from tearsheet.data.analyst import consensus
 from tearsheet.data.articles import Allowlist, Skipped
@@ -1592,6 +1593,7 @@ class Run:
     def text_layer(self, docs: list[Doc]) -> dict[tuple[str, str], list[Paragraph]]:
         out: dict[tuple[str, str], list[Paragraph]] = {}
         self.docs_by_role = {d.role: d for d in docs}
+        link_docs(self.conn, docs)
         for doc in docs:
             parsed, notes = self._parse(doc)
             self.notes += notes

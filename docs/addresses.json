@@ -19,7 +19,7 @@
       "browser"
     ],
     "by": "The engine",
-    "when": "When a report is made or updated, and when Dig deeper is refreshed",
+    "when": "When a report is made or updated, when Dig deeper is refreshed, and when a question in Ask is answered In depth",
     "why": "The list of company tickers, and the filings themselves. Each request carries your contact email, which SEC asks for",
     "depends_on": "Your contact email",
     "setting": "sec_contact_email",
@@ -33,7 +33,7 @@
       "contacted"
     ],
     "by": "The engine",
-    "when": "When a report is made or updated, when an update is planned, and when Dig deeper is refreshed",
+    "when": "When a report is made or updated, when an update is planned, when Dig deeper is refreshed, and when a question in Ask is answered In depth",
     "why": "Each company's list of filings and the figures from them. Each request carries your contact email, which SEC asks for",
     "depends_on": "Your contact email",
     "setting": "sec_contact_email",
