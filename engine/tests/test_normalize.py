@@ -135,7 +135,7 @@ def test_balance_items_now_and_a_year_earlier():
     assert f.average("total_assets") == pytest.approx(950.0)
 
 
-def test_total_debt_adds_the_parts_and_leaves_out_leases():
+def test_total_debt_adds_the_parts_and_leaves_out_operating_leases():
     instant = lambda v: ("USD", [fact(None, "2026-03-28", v, "2026-05-01", fp="Q2")])  # noqa: E731
     f = Financials(
         facts(
@@ -795,3 +795,112 @@ def test_a_split_is_dated_by_every_filing_not_the_first_to_restate():
     assert f._split_factor(date(2024, 10, 25), date(2026, 5, 1)) == pytest.approx(2.0)
     for filed in (date(2025, 2, 14), date(2025, 4, 25), date(2026, 2, 13)):
         assert f._split_factor(filed, date(2026, 5, 1)) == 1.0
+
+
+# Finance leases are debt, counted once: many companies keep them inside a debt line already.
+LEASES = {
+    "FinanceLeaseLiability": 10.0,
+    "FinanceLeaseLiabilityNoncurrent": 7.0,
+    "FinanceLeaseLiabilityCurrent": 3.0,
+}
+
+
+@pytest.mark.parametrize(
+    ("tags", "total"),
+    [
+        # Beside the debt lines.
+        ({"LongTermDebtNoncurrent": 80.0, "LongTermDebtCurrent": 5.0}, 95.0),
+        ({"SeniorNotes": 60.0, "SecuredDebt": 20.0}, 90.0),
+        # Inside a line named for them.
+        ({"LongTermDebtAndCapitalLeaseObligations": 80.0, "DebtCurrent": 5.0}, 85.0),
+        ({"DebtAndCapitalLeaseObligations": 80.0}, 80.0),
+        # Only the part due within a year is inside.
+        (
+            {
+                "LongTermDebtNoncurrent": 80.0,
+                "LongTermDebtAndCapitalLeaseObligationsCurrent": 5.0,
+            },
+            92.0,
+        ),
+        # The long-term line is filed under both names with one value, so they are inside it...
+        (
+            {
+                "LongTermDebtNoncurrent": 80.0,
+                "LongTermDebtAndCapitalLeaseObligations": 80.0,
+                "LongTermDebtCurrent": 5.0,
+            },
+            85.0,
+        ),
+        # ...and with two values, the smaller is without them.
+        (
+            {
+                "LongTermDebtNoncurrent": 80.0,
+                "LongTermDebtAndCapitalLeaseObligations": 87.0,
+                "LongTermDebtCurrent": 5.0,
+            },
+            95.0,
+        ),
+        # Nothing owed but the leases.
+        ({}, 10.0),
+        ({"LongTermDebtNoncurrent": 0.0}, 10.0),
+    ],
+)
+def test_finance_leases_are_debt_counted_once(tags, total):
+    assert debt(tags | LEASES) == total
+
+
+def test_finance_leases_filed_only_once_a_year():
+    now = {"LongTermDebtNoncurrent": 80.0}
+    assert debt(now, LEASES) == 90.0
+    # The two parts, where no total is filed.
+    parts = {k: v for k, v in LEASES.items() if k != "FinanceLeaseLiability"}
+    assert debt(now, parts) == 90.0
+    # The last report that filed the long-term line under both names shows they are inside it.
+    both = {"LongTermDebtNoncurrent": 70.0, "LongTermDebtAndCapitalLeaseObligations": 70.0}
+    assert debt(now, both | LEASES) == 80.0
+
+
+def test_finance_leases_long_out_of_date_are_left_out():
+    rows = {
+        "Assets": [fact(None, "2026-03-28", 1000.0, "2026-05-01")],
+        "LongTermDebtNoncurrent": [fact(None, "2026-03-28", 80.0, "2026-05-01")],
+        "FinanceLeaseLiability": [fact(None, "2023-12-31", 10.0, "2024-02-10", form="10-K")],
+    }
+    f = Financials(facts({t: ("USD", r) for t, r in rows.items()}), as_of=date(2026, 6, 1))
+    assert f.latest("total_debt").value == 80.0
+
+
+def test_last_years_debt_has_last_years_finance_leases():
+    def at(day: str, filed: str, debt: float, lease: float | None) -> list:
+        rows = [("Assets", 1000.0), ("LongTermDebtNoncurrent", debt)]
+        rows += [("FinanceLeaseLiability", lease)] if lease else []
+        return [(t, fact(None, day, v, filed)) for t, v in rows]
+
+    rows: dict = {}
+    for t, f in (
+        *at("2024-12-31", "2025-02-10", 50.0, 4.0),
+        *at("2025-09-30", "2025-10-25", 60.0, None),
+        *at("2025-12-31", "2026-02-10", 70.0, 10.0),
+        *at("2026-09-30", "2026-10-25", 80.0, None),
+    ):
+        rows.setdefault(t, []).append(f)
+    f = Financials(facts({t: ("USD", r) for t, r in rows.items()}), as_of=date(2026, 11, 1))
+    assert f.latest("total_debt").value == 90.0
+    assert f.year_ago("total_debt").value == 64.0
+
+
+def test_leases_alone_do_not_stand_in_for_last_years_debt():
+    rows = {
+        "Assets": [
+            fact(None, "2025-03-29", 900.0, "2025-05-01"),
+            fact(None, "2026-03-28", 1000.0, "2026-05-01"),
+        ],
+        "LongTermDebtNoncurrent": [fact(None, "2026-03-28", 80.0, "2026-05-01")],
+        "FinanceLeaseLiability": [
+            fact(None, "2025-03-29", 9.0, "2025-05-01"),
+            fact(None, "2026-03-28", 10.0, "2026-05-01"),
+        ],
+    }
+    f = Financials(facts({t: ("USD", r) for t, r in rows.items()}), as_of=date(2026, 6, 1))
+    assert f.latest("total_debt").value == 90.0
+    assert f.year_ago("total_debt") is None

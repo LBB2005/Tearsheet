@@ -55,6 +55,9 @@ All notable changes to Tearsheet are listed here. The format follows
 - Total debt is read from many more of the names companies file it under, always from one balance
   sheet, and never counted twice. It was missing or badly wrong for dozens of companies: Oracle's
   read as $7.2 billion instead of about $135 billion.
+- Finance leases count as debt, because the company owes them like a loan. Microsoft's debt goes from
+  about $35 billion to about $106 billion. Companies that already keep them inside a debt line are not
+  counted twice.
 - When a company pays more interest than the debt found in its filings' data explains, its value is no
   longer worked out as if it owed nothing. The cash flow valuation, EV/EBIT and the scores that count
   debt are left out, and the key numbers and the Excel download say why.

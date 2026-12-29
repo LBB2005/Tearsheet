@@ -24,7 +24,14 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
-from tearsheet.debt import ALL_LONG_TERM, DEBT_TAGS, debt_lines
+from tearsheet.debt import (
+    ALL_LONG_TERM,
+    DEBT_TAGS,
+    LEASE_TAGS,
+    LONG_TERM,
+    debt_lines,
+    finance_leases,
+)
 
 # Standard items and their tags, in order of preference. FLOW items are durations summed to
 # trailing 12 months; AVERAGE items are durations read for the latest period (weighted share
@@ -641,9 +648,52 @@ class Financials:
         raise KeyError(item)
 
     def _total_debt(self, near: date | None) -> Value | None:
-        """Total debt at the newest balance sheet, or at the one closest to `near`: every line
-        from the same date (debt.py). When the newest filing gives no long-term debt, the
-        newest earlier date that does is used whole."""
+        """Total debt at the newest balance sheet, or at the one closest to `near`: the debt
+        lines and the finance leases not already inside them (debt.py)."""
+        debt = self._debt_lines(near)
+        if debt is None and near is not None and self._debt_lines(None):
+            return None  # that day's debt wasn't found: its leases alone would be too little
+        day = debt.end if debt else near or self._company_latest()
+        if day is None:
+            return debt
+        # Many companies file their leases only once a year: the last figures by that day.
+        leases = self._last_filed(LEASE_TAGS, day)
+        both = self._last_filed(LONG_TERM, day, every=True)
+        used = debt.tag.split(" + ") if debt else []
+        add = finance_leases(
+            {t: f.value for t, f in leases.items()},
+            used,
+            both and {t: f.value for t, f in both.items()},
+        )
+        if add is None:
+            return debt
+        newest = max(leases.values(), key=lambda f: f.filed)
+        if debt is None:
+            return Value("total_debt", add[1], add[0], newest.end, newest.filed)
+        return Value(
+            "total_debt",
+            debt.value + add[1],
+            f"{debt.tag} + {add[0]}",
+            debt.end,
+            max(debt.filed, newest.filed),
+        )
+
+    def _last_filed(
+        self, tags: tuple[str, ...], day: date, *, every: bool = False
+    ) -> dict[str, _Fact]:
+        """These tags' values at the last date by `day`, no more than STALE_TAG before it, that
+        has any of them (`every`: all of them)."""
+        by_day: dict[date, dict[str, _Fact]] = {}
+        for tag in tags:
+            for f in self._facts(tag):
+                if f.start is None and day - STALE_TAG <= f.end <= day + SAME_DATE:
+                    by_day.setdefault(f.end, {})[tag] = f
+        days = [d for d, found in by_day.items() if not every or len(found) == len(tags)]
+        return by_day[max(days)] if days else {}
+
+    def _debt_lines(self, near: date | None) -> Value | None:
+        """The debt lines, all from one date: the newest, or the one closest to `near`. When the
+        newest filing gives no long-term debt, the newest earlier date that does is used whole."""
         filed = {t: [f for f in self._facts(t) if f.start is None] for t in DEBT_TAGS}
         days = {f.end for facts in filed.values() for f in facts}
         if near is not None:

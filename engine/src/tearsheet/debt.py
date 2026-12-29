@@ -2,10 +2,14 @@
 
 There is no one tag for total debt. Companies file it as a long-term line and a current one, as
 one total, or note by note under names of their own, and some file one line under two tags. This
-picks lines dated at one balance sheet and adds each only once. Leases are not debt here, except
-where a company files finance leases in the same line as its debt.
+picks lines dated at one balance sheet and adds each only once.
 
-It was checked against the balance sheets printed in the companies' own reports.
+Finance leases are debt; operating leases are counted on their own. About half the companies that
+have finance leases already keep them inside a debt line, so they are added only when they are not
+(`finance_leases`).
+
+It was checked against the balance sheets printed in the companies' own reports, and the finance
+leases against the line each company's report says they are in.
 """
 
 from __future__ import annotations
@@ -88,6 +92,10 @@ DEBT_TAGS = (
     *KINDS,
 )
 ALL_LONG_TERM = (*LONG_TERM, *LONG_TERM_KINDS)
+LEASES = "FinanceLeaseLiability"
+LEASES_LONG_TERM = "FinanceLeaseLiabilityNoncurrent"
+LEASES_CURRENT = "FinanceLeaseLiabilityCurrent"
+LEASE_TAGS = (LEASES, LEASES_LONG_TERM, LEASES_CURRENT)
 
 
 def total(lines: list[Line]) -> float:
@@ -173,3 +181,30 @@ def debt_lines(at: dict[str, float]) -> tuple[list[Line], bool]:
     if at.get(COMMERCIAL_PAPER) and not by_kind.get("LineOfCredit"):
         lines.append((COMMERCIAL_PAPER, at[COMMERCIAL_PAPER]))
     return lines, True
+
+
+def finance_leases(
+    leases: dict[str, float], used: list[str], both: dict[str, float] | None
+) -> Line | None:
+    """The finance leases to add to the debt lines used, or None when those already hold them.
+
+    The name of a line says so ("...AndCapitalLeaseObligations"). A long-term line can hold them
+    without saying it: `both` is that line under its two names, with leases and without, at the
+    last balance sheet that filed both. One value under both names means they are inside."""
+    total = leases.get(LEASES)
+    if total is None:
+        total = leases.get(LEASES_LONG_TERM, 0.0) + leases.get(LEASES_CURRENT, 0.0)
+    if total <= 0:
+        return None
+    inside = [t for t in used if "CapitalLeaseObligations" in t]
+    if any(t != "LongTermDebtAndCapitalLeaseObligationsCurrent" for t in inside):
+        return None
+    if (
+        used[:1] == [LONG_TERM[0]]
+        and both
+        and _same(both[LONG_TERM[0]], both[LONG_TERM[1]], 0.0005)
+    ):
+        return None
+    if inside and leases.get(LEASES_LONG_TERM) is not None:
+        return LEASES_LONG_TERM, leases[LEASES_LONG_TERM]  # the current part is already in
+    return LEASES, total

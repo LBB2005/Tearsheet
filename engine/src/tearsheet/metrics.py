@@ -5,7 +5,7 @@ balance items are the latest reported value; "average" is the mean of the latest
 the value 12 months earlier. Each metric keeps its inputs, so the report can show its working.
 
 Shared terms: EBIT is operating income; EBITDA is EBIT plus depreciation and amortization;
-total debt is short- and long-term debt, not counting leases; cash includes short-term
+total debt is short- and long-term debt and finance leases, not operating leases; cash includes short-term
 investments; enterprise value is market value of all share classes + total debt + lease
 liabilities + minority interest + preferred stock − cash; invested capital is total equity +
 total debt + lease liabilities − cash.

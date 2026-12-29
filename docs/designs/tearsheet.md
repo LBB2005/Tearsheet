@@ -1628,7 +1628,7 @@ Phase 1 runs in three parts:
     *   **Shared terms:**
         *   **EBIT:** operating income.
         *   **EBITDA:** EBIT plus depreciation and amortization.
-        *   **Total debt:** short-term and long-term debt, not counting leases. Every debt line comes from one balance sheet date and is counted once: a filed total is used instead of its parts, never with them (method version 7, `debt.py`).
+        *   **Total debt:** short-term and long-term debt and finance leases, not counting operating leases, which are lease liabilities. Finance leases are added only when the company's debt lines don't already hold them: a line named for them does, and so does a long-term line filed with one value both with and without leases in its name (method version 7). A company that files its finance leases once a year uses the last figures, up to 400 days old. Every debt line comes from one balance sheet date and is counted once: a filed total is used instead of its parts, never with them (method version 7, `debt.py`).
         *   **Interest expense:** as filed. For a company that files none, the larger of the interest it paid and its net interest expense (method version 7).
         *   **Share units:** splits come from the price data and are checked against the share counts the filings state again a year later. A split the price data missed is added, and a spin-off it recorded as a split is not applied to shares.
         *   **Cash:** cash, cash equivalents and short-term investments.
