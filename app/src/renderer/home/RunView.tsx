@@ -9,19 +9,24 @@
 // error) can't resume, so it offers Start again: the company written again after the same confirm
 // as Refresh, an update of its last finished report or a full report (UI sweep, 15 Nov 2026).
 // Cancel run sits in the toolbar (App.tsx). Under the card, the line's strip says what is up next,
-// and a dashed row adds more companies. Its only motion is the working stage's small spinner and
-// the bars sliding, none of it under Reduce motion (styles.css). The logic is in run.ts.
+// and a dashed row adds more companies. The card's only motion is the working stage's small spinner
+// and the bars sliding, none of it under Reduce motion (styles.css). Beside it the globe's dots act
+// out the stage (home/globeScene.ts): the company among its peers, the sources, the sections and
+// the checks as each is done, then the rating spelled out. The logic is in run.ts.
 
 import './home.css'
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { about, clock, leftText, pace, usualTimes } from '../../shared/pace'
+import type { CompanyRow } from '../../shared/protocol'
 import { REPORT_STEPS } from '../../shared/steps'
 import { at } from '../setup/parts'
 import { money } from '../shell/Sidebar'
 import type { ToolKind } from '../../shared/tools'
 import { SignInAgain } from './fix'
+import { Globe, useLineGroups } from './Globe'
+import { runScene } from './globeScene'
 import { aiCalls, doneFacts, lastNote, liveRows, runStep, runSub, stageLine, stageMark, stageTime, STAGES, TOTAL, type RunState } from './run'
 
 export type { RunFailure, RunState } from './run'
@@ -93,13 +98,18 @@ export interface RunViewProps {
   // what it waits for, in a sentence (home/line.ts's waitText), and when ("2:00 am").
   waiting?: string
   until?: string | null
+  // The companies with a report, for the dots' colours on the globe.
+  reports?: CompanyRow[]
 }
 
-export function RunView({ run, ready, resuming, safety, tool, buttonOn, onResume, onStartAgain, onRecheck, onOpen, more = 0, place, typicalCalls, official = null, strip, adder, waiting, until = null }: RunViewProps) {
+const NONE: CompanyRow[] = []
+
+export function RunView({ run, ready, resuming, safety, tool, buttonOn, onResume, onStartAgain, onRecheck, onOpen, more = 0, place, typicalCalls, official = null, strip, adder, waiting, until = null, reports = NONE }: RunViewProps) {
   const done = runStep(run, ready) === TOTAL
   const failure = run.failure
   const now = useNow(!done && !failure)
   const open = useRef<HTMLButtonElement>(null)
+  const groups = useLineGroups()
   // The Done box's button takes the keyboard, so Return opens the report.
   useEffect(() => {
     if (done) open.current?.focus()
@@ -145,102 +155,105 @@ export function RunView({ run, ready, resuming, safety, tool, buttonOn, onResume
   const end = done ? (run.readyAt ?? now) : failure ? lastNote(run) : now
   return (
     <div className="runv">
-      <header className="pghead mv" style={at(0)}>
-        <h2>New report</h2>
-        <p>{runSub(run, ready, more, until)}</p>
-      </header>
-      <section className="card rcpt mv" style={at(1)} aria-label="Report progress">
-        <header className="rh">
-          <div>
-            <span>
-              {done ? 'Written' : place ? `Writing report ${place}` : 'Writing'}, {done && run.readyAt ? `finished at ${timeOfDay(run.readyAt)}` : `started ${timeOfDay(run.startedAt)}`}
-            </span>
-            <h3>
-              {run.ticker ?? run.name ?? 'New report'} {run.ticker && name && <span>{name}</span>}
-            </h3>
-          </div>
-          <div className="rt">
-            <span>
-              {clock(end - run.startedAt)} <small>{done ? 'in all' : 'so far'}</small>
-            </span>
-            {!done && !failure && <span>{leftText(left)}</span>}
-          </div>
+      <Globe companies={groups?.companies} reports={reports} scene={runScene(run, ready)} />
+      <div className="hcol">
+        <header className="pghead mv" style={at(0)}>
+          <h2>New report</h2>
+          <p>{runSub(run, ready, more, until)}</p>
         </header>
-        <ol>
-          {STAGES.map((stage, k) => {
-            const mark = stageMark(run, ready, k)
-            return (
-              <li key={stage.name} className={mark === 'x' && limit ? 'x wait' : mark} aria-current={mark === 'now' ? 'step' : undefined}>
-                <i className="ck" aria-hidden="true" />
-                <b>{stage.name}</b>
-                <span className="dt">{stageLine(run, ready, k)}</span>
-                <span className="tm">{mark === 'x' ? (limit ? 'Paused' : 'Stopped') : stageTime(run, ready, k, now)}</span>
-              </li>
-            )
-          })}
-        </ol>
-        {ai.total > 0 && (
-          <div className="aic">
-            <div className="fr">
-              <span>AI calls</span>
+        <section className="card rcpt mv" style={at(1)} aria-label="Report progress">
+          <header className="rh">
+            <div>
               <span>
-                {ai.done} of {ai.exact ? '' : 'about '}
-                {ai.total}
+                {done ? 'Written' : place ? `Writing report ${place}` : 'Writing'}, {done && run.readyAt ? `finished at ${timeOfDay(run.readyAt)}` : `started ${timeOfDay(run.startedAt)}`}
               </span>
+              <h3>
+                {run.ticker ?? run.name ?? 'New report'} {run.ticker && name && <span>{name}</span>}
+              </h3>
             </div>
-            <div className="bar" role="progressbar" aria-label="AI calls" aria-valuemin={0} aria-valuemax={ai.total} aria-valuenow={Math.min(ai.done, ai.total)}>
-              <i style={{ width: pct(ai.done / ai.total) }} />
+            <div className="rt">
+              <span>
+                {clock(end - run.startedAt)} <small>{done ? 'in all' : 'so far'}</small>
+              </span>
+              {!done && !failure && <span>{leftText(left)}</span>}
             </div>
-          </div>
-        )}
-        {rows.length > 0 && (
-          <ul className="live" aria-label="Under way">
-            {rows.map((row) => (
-              <li key={row.name}>
-                <span>{row.name}</span>
-                {row.frac !== null && <i style={{ ['--w' as string]: pct(row.frac) }} />}
-              </li>
-            ))}
-          </ul>
-        )}
-        {done && (
-          <div className="rbox good">
-            {facts.rating && <em className={rating ? `big ${rating}` : 'big'}>{facts.rating}</em>}
-            <div>
-              <p>
-                <b>{facts.title} in {facts.took}.</b> {facts.result}
-              </p>
-              {facts.claims && <p className="sm">{facts.claims}</p>}
+          </header>
+          <ol>
+            {STAGES.map((stage, k) => {
+              const mark = stageMark(run, ready, k)
+              return (
+                <li key={stage.name} className={mark === 'x' && limit ? 'x wait' : mark} aria-current={mark === 'now' ? 'step' : undefined}>
+                  <i className="ck" aria-hidden="true" />
+                  <b>{stage.name}</b>
+                  <span className="dt">{stageLine(run, ready, k)}</span>
+                  <span className="tm">{mark === 'x' ? (limit ? 'Paused' : 'Stopped') : stageTime(run, ready, k, now)}</span>
+                </li>
+              )
+            })}
+          </ol>
+          {ai.total > 0 && (
+            <div className="aic">
+              <div className="fr">
+                <span>AI calls</span>
+                <span>
+                  {ai.done} of {ai.exact ? '' : 'about '}
+                  {ai.total}
+                </span>
+              </div>
+              <div className="bar" role="progressbar" aria-label="AI calls" aria-valuemin={0} aria-valuemax={ai.total} aria-valuenow={Math.min(ai.done, ai.total)}>
+                <i style={{ width: pct(ai.done / ai.total) }} />
+              </div>
             </div>
-            <button ref={open} className="btn2 primary2" onClick={onOpen}>
-              Open the report
-            </button>
-          </div>
-        )}
-        {failure && (
-          <div className={limit ? 'rbox hold' : 'rbox bad'} role="alert">
-            <div>
-              <p>
-                <b>{title}.</b> {failure.message}
-              </p>
-              {failure.resetAt && !waiting && <p>Your usage resets at {resetTime(failure.resetAt)}.</p>}
-              {waiting && <p>{waiting} Or resume it now.</p>}
-              {!resumable && onStartAgain && <p>It can’t carry on from where it stopped. Start again asks first, then writes it again.</p>}
-              {failure.fix && <SignInAgain kind={tool} buttonOn={buttonOn} />}
-              {lockedOut && safety !== 'ok' && <p>{resumable ? 'Resume' : 'Start again'} comes back once the safety check passes.</p>}
-              {run.reportId && <p>The report so far is saved, and opens from the sidebar.</p>}
+          )}
+          {rows.length > 0 && (
+            <ul className="live" aria-label="Under way">
+              {rows.map((row) => (
+                <li key={row.name}>
+                  <span>{row.name}</span>
+                  {row.frac !== null && <i style={{ ['--w' as string]: pct(row.frac) }} />}
+                </li>
+              ))}
+            </ul>
+          )}
+          {done && (
+            <div className="rbox good">
+              {facts.rating && <em className={rating ? `big ${rating}` : 'big'}>{facts.rating}</em>}
+              <div>
+                <p>
+                  <b>{facts.title} in {facts.took}.</b> {facts.result}
+                </p>
+                {facts.claims && <p className="sm">{facts.claims}</p>}
+              </div>
+              <button ref={open} className="btn2 primary2" onClick={onOpen}>
+                Open the report
+              </button>
             </div>
-            {fix}
-          </div>
+          )}
+          {failure && (
+            <div className={limit ? 'rbox hold' : 'rbox bad'} role="alert">
+              <div>
+                <p>
+                  <b>{title}.</b> {failure.message}
+                </p>
+                {failure.resetAt && !waiting && <p>Your usage resets at {resetTime(failure.resetAt)}.</p>}
+                {waiting && <p>{waiting} Or resume it now.</p>}
+                {!resumable && onStartAgain && <p>It can’t carry on from where it stopped. Start again asks first, then writes it again.</p>}
+                {failure.fix && <SignInAgain kind={tool} buttonOn={buttonOn} />}
+                {lockedOut && safety !== 'ok' && <p>{resumable ? 'Resume' : 'Start again'} comes back once the safety check passes.</p>}
+                {run.reportId && <p>The report so far is saved, and opens from the sidebar.</p>}
+              </div>
+              {fix}
+            </div>
+          )}
+        </section>
+        {strip}
+        {adder}
+        {!failure && !done && (
+          <p className="fine mv" style={at(3)}>
+            Usually {about(usual)}. Keep using your Mac; Tearsheet tells you when it’s ready.
+          </p>
         )}
-      </section>
-      {strip}
-      {adder}
-      {!failure && !done && (
-        <p className="fine mv" style={at(3)}>
-          Usually {about(usual)}. Keep using your Mac; Tearsheet tells you when it’s ready.
-        </p>
-      )}
+      </div>
     </div>
   )
 }

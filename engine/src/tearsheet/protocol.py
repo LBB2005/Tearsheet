@@ -1540,6 +1540,22 @@ class LineGroup(Strict):
     count: int
 
 
+class GroupCompany(Strict):
+    """A company in the S&P 500 and the quick adds it is in, for the globe on the New report
+    page, which lights up the companies of the list Liam points at."""
+
+    ticker: str = Field(title="GroupCompanyTicker")
+    cik: int = Field(title="GroupCompanyCik")
+    name: str = Field(title="GroupCompanyName")
+    sector: str = Field(title="GroupCompanySector")
+    # Its share of the index (its share classes together), for the size of its dot.
+    weight: float = Field(title="GroupCompanyWeight")
+    # "all" and its sector go without saying, so neither is named here.
+    groups: list[Literal["rest", "out_of_date", "watchlist", "peers"]] = Field(
+        title="GroupCompanyGroups"
+    )
+
+
 class LineGroups(Strict):
     """The line's quick adds, with how many companies each holds."""
 
@@ -1557,6 +1573,8 @@ class LineGroups(Strict):
     watchlist: int = Field(default=0, title="LineWatchlist")
     # Peers (peers.py) of the companies with a finished report that have none themselves.
     peers: int = Field(default=0, title="LinePeers")
+    # Every company, largest weight first, with the quick adds it is in.
+    companies: list[GroupCompany] = Field(default_factory=list, title="LineCompanies")
 
 
 class SlotDay(Strict):

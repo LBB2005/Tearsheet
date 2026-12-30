@@ -1,5 +1,5 @@
 // The sidebar (the Floating design kit, 15 Dec 2026): one flush pane of glass. From top to bottom:
-// the strip that drags the window, with the hide button at its right end; New report and Look up;
+// the strip that drags the window, with the hide button at its right end; New report and Type a ticker;
 // "Reports", with Search and the sort and filter menu, and one row per company (the one being
 // written first, as "writing…"); Watchlist, Prediction log and Settings; what is being written, or
 // why writing stopped, only while there is something to say; and the profile row (Profile.tsx).
@@ -439,7 +439,7 @@ export function Sidebar(props: SidebarProps) {
             {ICONS.plus}New report<kbd>⌘N</kbd>
           </button>
           <button className="row4" onClick={onLookUp}>
-            {ICONS.search}Look up<kbd>⌘K</kbd>
+            {ICONS.search}Type a ticker<kbd>⌘K</kbd>
           </button>
         </div>
         <div className="hd4">

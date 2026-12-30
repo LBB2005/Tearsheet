@@ -14,7 +14,7 @@ import type { ViewId } from '../../main/navigation'
 import type { UpdateStatus } from '../../main/updates'
 import type { CallResult, EngineNotification, TearsheetApi, ToolStatus } from '../../preload/api'
 import type { InstallProgress, InstallStatus, RunResult } from '../../shared/install'
-import type { ChartSeries, CompanyRow, KeyNumbers, KeyRow, LineGroups, LineItem, LinePlan, LineState, LogBatch, LogSpan, LogTotals, PredictionPrices, PredictionSummary, ReportBar, ReportNumbers, ReportResult, ReportSummary, SearchHit, SettingsResult } from '../../shared/protocol'
+import type { ChartSeries, CompanyRow, GroupCompany, KeyNumbers, KeyRow, LineGroups, LineItem, LinePlan, LineState, LogBatch, LogSpan, LogTotals, PredictionPrices, PredictionSummary, ReportBar, ReportNumbers, ReportResult, ReportSummary, SearchHit, SettingsResult } from '../../shared/protocol'
 import { toolFlags, type ToolCommands, type ToolKind, type ToolState } from '../../shared/tools'
 import { analysts } from './analysts'
 import { digPage, digSnapshot, takeList } from './dig'
@@ -309,7 +309,22 @@ export const EMPTY_LINE: LineState = { waiting: [], writing: null, finished: [],
 
 // The groups to start from: the bundled list's size, its sectors, the companies without a report
 // yet, the watchlist's, and the peers of the reports written.
+const inGroups = (ticker: string, name: string, sector: string, weight: number, groups: GroupCompany['groups'] = []): GroupCompany => ({ ticker, cik: HITS.find((h) => h.ticker === ticker)?.cik ?? 1000 + Math.round(weight * 100), name, sector, weight, groups })
+
+// A few of the companies, for the globe (home/Globe.tsx): the counts below are the whole index's.
+export const GROUP_COMPANIES: GroupCompany[] = [
+  inGroups('NVDA', 'NVIDIA Corp', 'Information Technology', 7.6, ['rest', 'peers', 'watchlist']),
+  inGroups('AAPL', 'Apple Inc.', 'Information Technology', 6.8),
+  inGroups('MSFT', 'Microsoft Corp', 'Information Technology', 6.1, ['out_of_date']),
+  inGroups('AVGO', 'Broadcom', 'Information Technology', 2.9, ['rest', 'peers']),
+  inGroups('JPM', 'JPMorgan Chase', 'Financials', 1.5, ['rest', 'watchlist']),
+  inGroups('BAC', 'Bank of America', 'Financials', 0.7, ['rest']),
+  inGroups('XOM', 'Exxon Mobil', 'Energy', 0.9, ['rest']),
+  inGroups('CVX', 'Chevron', 'Energy', 0.5, ['rest'])
+]
+
 export const LINE_GROUPS: LineGroups = {
+  companies: GROUP_COMPANIES,
   all: 503,
   rest: 461,
   watchlist: 4,

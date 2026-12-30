@@ -17,6 +17,8 @@ export const HOME_ICONS = {
   clock: icon('M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16zM12 8v4.5l3 1.8'),
   all: icon('M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5'),
   down: icon('M6 9l6 6 6-6'),
+  left: icon('M15 6l-6 6 6 6'),
+  right: icon('M9 6l6 6-6 6'),
   plus: icon('M12 5v14M5 12h14'),
   search: icon('M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM20 20l-3.5-3.5'),
   x: icon('M6 6l12 12M18 6L6 18')

@@ -46,6 +46,26 @@ All notable changes to Tearsheet are listed here. The format follows
 - Reports from now on carry method version 5, because of these three fixes. No stored report, rating
   or grade is changed.
 
+## [0.3.0-beta] - 2026-12-29
+
+### Added
+
+- **Type a ticker** in the sidebar (it was Look up, ⌘K). Type a company from any page and press
+  Return: its report opens, or Tearsheet writes one if there is none yet.
+- On New report, Return adds a company and Return again starts its report. A longer list still
+  waits for its button.
+
+### Changed
+
+- New report has a new look. Beside the field, every company in the S&P 500 is a dot on a globe,
+  grouped by sector, with its rating's colour once it has a report. Point at the globe to magnify
+  the companies there, press one to add it, drag to turn it. Pointing at a list (your watchlist,
+  never researched, out of date and the rest) lights its companies. The lists are larger, and the
+  sectors open in their place.
+- While a report is written, the same dots show the companies it is compared with, then the AI
+  reads, the sections and the checks as each is done, and spell the rating at the end. Under Reduce
+  motion, or Animations set to Off, nothing moves.
+
 ## [0.2.2-beta] - 2026-12-22
 
 ### Changed
@@ -183,7 +203,8 @@ to click **Open Anyway** the first time.
   filings and web pages is fenced so it can't pose as instructions.
 - An online off switch for the Install button, for copies already handed out.
 
-[Unreleased]: https://github.com/LBB2005/Tearsheet/compare/v0.2.2-beta...HEAD
+[Unreleased]: https://github.com/LBB2005/Tearsheet/compare/v0.3.0-beta...HEAD
+[0.3.0-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.2.2-beta...v0.3.0-beta
 [0.2.2-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.2.1-beta...v0.2.2-beta
 [0.2.1-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.2.0-beta...v0.2.1-beta
 [0.2.0-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.1.0-beta...v0.2.0-beta

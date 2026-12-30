@@ -1401,6 +1401,7 @@ def test_quick_adds_the_watchlist_and_peers_without_a_report(tmp_path, fake_list
     assert (before["watchlist"], before["peers"]) == (0, 0)
     # T0's sector is T0 to T9: the nine others are its peers, none with a report.
     assert (after["watchlist"], after["peers"]) == (2, 9)
+    assert [c["ticker"] for c in after["companies"] if "watchlist" in c["groups"]] == ["T3", "T12"]
     assert [i["ticker"] for i in watched["items"]] == ["T3", "T12"]  # largest weight first
     assert [i["ticker"] for i in peers["items"]] == [f"T{i}" for i in range(1, 10)]
     h.server.close()
@@ -1426,6 +1427,9 @@ def test_quick_adds_the_whole_list_a_sector_or_the_rest(tmp_path, fake_list):
         return before, after, everything, sector, rest, left, nowhere
 
     before, after, everything, sector, rest, left, nowhere = run(go())
+    companies = before["result"].pop("companies")
+    assert [c["ticker"] for c in companies] == [f"T{i}" for i in range(20)]  # largest first
+    assert all(c["groups"] == ["rest"] for c in companies)
     assert before["result"] == {
         "all": 20,
         "rest": 20,
@@ -1437,6 +1441,11 @@ def test_quick_adds_the_whole_list_a_sector_or_the_rest(tmp_path, fake_list):
     assert after["result"]["rest"] == 19  # T0 has a finished report now
     # FakeData writes no news or trends: T0's report has sections no version wrote.
     assert after["result"]["out_of_date"] == 1
+    # Each company says which lists it is in, and the lists are as long as their counts.
+    now = {c["ticker"]: c["groups"] for c in after["result"]["companies"]}
+    assert (now["T0"], now["T1"], now["T10"]) == (["out_of_date"], ["rest", "peers"], ["rest"])
+    for name in ("rest", "out_of_date", "watchlist", "peers"):
+        assert sum(name in groups for groups in now.values()) == after["result"][name]
     assert [i["ticker"] for i in everything["result"]["items"]] == [f"T{i}" for i in range(20)]
     assert [i["ticker"] for i in sector["result"]["items"]] == [f"T{i}" for i in range(10, 20)]
     tickers = [i["ticker"] for i in rest["result"]["items"]]

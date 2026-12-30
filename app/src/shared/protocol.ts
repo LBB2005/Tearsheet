@@ -897,6 +897,12 @@ export type Skipped = LineSkip[];
 export type LineNextSlots = SlotDay[];
 export type Done = number;
 export type Total4 = number;
+export type GroupCompanyTicker = string;
+export type GroupCompanyCik = number;
+export type GroupCompanyName = string;
+export type GroupCompanySector = string;
+export type GroupCompanyWeight = number;
+export type GroupCompanyGroups = ("rest" | "out_of_date" | "watchlist" | "peers")[];
 export type Name20 = string;
 export type Count1 = number;
 export type All = number;
@@ -905,6 +911,7 @@ export type Sectors = LineGroup[];
 export type LineOutOfDate = number;
 export type LineWatchlist = number;
 export type LinePeers = number;
+export type LineCompanies = GroupCompany[];
 export type ListId5 = number;
 export type WatchName2 = string;
 export type Position1 = number;
@@ -3095,6 +3102,21 @@ export interface PlanProgress {
   total: Total4;
 }
 /**
+ * A company in the S&P 500 and the quick adds it is in, for the globe on the New report
+ * page, which lights up the companies of the list Liam points at.
+ *
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "GroupCompany".
+ */
+export interface GroupCompany {
+  ticker: GroupCompanyTicker;
+  cik: GroupCompanyCik;
+  name: GroupCompanyName;
+  sector: GroupCompanySector;
+  weight: GroupCompanyWeight;
+  groups: GroupCompanyGroups;
+}
+/**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
  * via the `definition` "LineGroup".
  */
@@ -3115,6 +3137,7 @@ export interface LineGroups {
   out_of_date?: LineOutOfDate;
   watchlist?: LineWatchlist;
   peers?: LinePeers;
+  companies?: LineCompanies;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema

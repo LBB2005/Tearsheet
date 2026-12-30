@@ -764,7 +764,7 @@ describe('the look-up box (⌘K)', () => {
     expect(screen.queryByRole('dialog', { name: 'Look up a company' })).toBeNull()
 
     await user.click(screen.getByRole('button', { name: /Prediction log/ }))
-    await user.click(screen.getByRole('button', { name: /Look up/ }))
+    await user.click(screen.getByRole('button', { name: /Type a ticker/ }))
     const box = within(screen.getByRole('dialog', { name: 'Look up a company' }))
     expect(box.getByRole('combobox')).toHaveFocus()
     await user.keyboard('xyz')
