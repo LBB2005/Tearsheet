@@ -137,6 +137,9 @@ export function Sidebar(props: SidebarProps) {
   const [prefs, setPrefsState] = useState<ListPrefs>(loadPrefs)
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
+  // The chats' own search (Chats.tsx): null while closed. Changing lists closes it.
+  const [chatSearch, setChatSearch] = useState<string | null>(null)
+  useEffect(() => setChatSearch(null), [which])
   const [selected, setSelected] = useState<number[]>([])
   const [anchor, setAnchor] = useState<number | null>(null)
   const [menu, setMenu] = useState<Opened | null>(null)
@@ -436,28 +439,38 @@ export function Sidebar(props: SidebarProps) {
   const menuHidden = menu ? hiddenRows.find((r) => hiddenKey(r.report_id) === menu.key) : undefined
   const sortShown = menu?.key === 'sort'
 
+  // Search, Reports / Chats, and the filter. One row for both lists, so the switch can slide and
+  // keep the cursor, with a place held for each button so the switch stays in the middle.
+  const onChats = which === 'chats'
+  const searchOpen = onChats ? chatSearch !== null : searching
+  const searchName = onChats ? 'Search your chats' : 'Search your reports'
   const heading = (
-    <ListSwitch
-      list={which}
-      onList={(l) => {
-        clearSelection()
-        onList(l)
-      }}
-    />
-  )
-  const reports = (
-    <>
-      <div className="hd4">
-        {heading}
+    <div className="hd4">
+      {(!onChats || chats.chats.length > 0) && (
         <button
-          className={searching || query ? 'ib4 on' : 'ib4'}
-          aria-label="Search your reports"
-          aria-pressed={searching}
-          title="Search your reports"
-          onClick={() => (searching ? closeSearch() : setSearching(true))}
+          className={searchOpen ? 'ib4 on' : 'ib4'}
+          aria-label={searchName}
+          aria-pressed={searchOpen}
+          title={searchName}
+          // A press never takes the cursor out of an empty search, which would close it first.
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            if (onChats) setChatSearch(searchOpen ? null : '')
+            else if (searchOpen) closeSearch()
+            else setSearching(true)
+          }}
         >
           {ICONS.search}
         </button>
+      )}
+      <ListSwitch
+        list={which}
+        onList={(l) => {
+          clearSelection()
+          onList(l)
+        }}
+      />
+      {!onChats && (
         <button
           className={filters > 0 || prefs.showHidden || prefs.sort !== 'newest' ? 'ib4 on' : 'ib4'}
           aria-label={filters > 0 ? `Sort and filter (${filters === 1 ? 'a filter' : `${filters} filters`} on)` : 'Sort and filter'}
@@ -469,7 +482,11 @@ export function Sidebar(props: SidebarProps) {
           {ICONS.filter}
           {filters > 0 && <i className="dot4" />}
         </button>
-      </div>
+      )}
+    </div>
+  )
+  const reports = (
+    <>
       {searching && (
         <label className="find4">
           {ICONS.search}
@@ -604,7 +621,8 @@ export function Sidebar(props: SidebarProps) {
           </button>
           <AskRow on={page === 'ask' && (which === 'reports' || chats.openId === null)} answering={which === 'reports' && chats.answering !== null} onClick={onAsk} />
         </div>
-        {which === 'chats' ? <ChatList heading={heading} {...chats} openId={page === 'ask' ? chats.openId : null} /> : reports}
+        {heading}
+        {onChats ? <ChatList search={chatSearch} onSearch={setChatSearch} {...chats} openId={page === 'ask' ? chats.openId : null} /> : reports}
         <div className="foot4">
           <button className={row(page === 'watch')} aria-current={page === 'watch' ? 'page' : undefined} onClick={() => onPage('watch')}>
             {ICONS.watch}Watchlist

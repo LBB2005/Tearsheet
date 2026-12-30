@@ -241,15 +241,23 @@ html { accent-color: var(--accent); }
 .list4::-webkit-scrollbar { width: 8px; }
 .empty4 { padding: 4px 8px; color: var(--faint); font-size: var(--fs-sm); white-space: normal; }
 
-/* "Reports", with Search and the sort and filter button. */
-.hd4 { flex: none; display: flex; align-items: center; gap: 2px; padding: 12px 10px 4px 16px; font: var(--fs-xs) var(--ui); font-size: var(--fs-sm); font-weight: calc(600 + var(--wt)); color: var(--muted); }
-.hd4 > span { flex: 1; }
-/* Which list shows: Reports or Chats (shell/Chats.tsx). The one picked is in the text colour. */
-.pick4 { display: flex; gap: 12px; }
-.pick4 button { all: unset; cursor: pointer; color: var(--muted); font-weight: calc(400 + var(--wt)); border-radius: var(--r-xs); transition: color var(--dur-1); }
-.pick4 button:hover, .pick4 button[aria-pressed="true"] { color: var(--text); }
-.pick4 button[aria-pressed="true"] { font-weight: calc(600 + var(--wt)); }
-.pick4 button:focus-visible { outline: var(--focus); outline-offset: 2px; }
+/* Search, Reports / Chats in the middle, and the sort and filter button. The side columns keep their
+   width when a list has no button there, so the switch never moves. */
+.hd4 { flex: none; display: grid; grid-template-columns: 28px minmax(0, 220px) 28px; justify-content: space-between; align-items: center; gap: 4px; padding: 14px 8px 8px; }
+.hd4 > .pick4 { grid-area: 1 / 2; }
+.hd4 > .ib4 { grid-row: 1; width: 28px; height: 28px; border-radius: 50%; }
+.hd4 > .ib4 svg { width: 15px; height: 15px; stroke-width: 1.7; }
+.hd4 > .ib4 .dot4 { top: 4px; right: 4px; }
+/* Which list shows: Reports or Chats (shell/Chats.tsx). The one picked looks like a picked row
+   (.row4.on): the same tint, corners and height. The tint slides to it. */
+.pick4 { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.pick4 > i { position: absolute; top: 0; bottom: 0; left: 0; width: calc(50% - 2px); border-radius: var(--r-sm); background: rgb(var(--accent-rgb) / .12); transition: transform var(--dur-2) var(--ease-out); }
+.pick4[data-list="chats"] > i { transform: translateX(calc(100% + 4px)); }
+.pick4 button { all: unset; position: relative; height: 30px; border-radius: var(--r-sm); cursor: pointer; text-align: center; font-size: var(--fs-md); font-weight: calc(600 + var(--wt)); color: var(--muted); transition: background var(--dur-1), color var(--dur-2); }
+.pick4 button:hover { color: var(--text); }
+.pick4 button[aria-pressed="false"]:hover { background: rgb(var(--text-rgb) / .06); }
+.pick4 button[aria-pressed="true"] { color: var(--accent-fg); }
+.pick4 button:focus-visible { outline: var(--focus); outline-offset: -2px; }
 .ib4 { all: unset; position: relative; width: 24px; height: 24px; border-radius: var(--r-sm); display: grid; place-items: center; color: var(--muted); cursor: pointer; transition: background var(--dur-1), color var(--dur-1); }
 .ib4:hover { background: rgb(var(--text-rgb) / .07); color: var(--text); }
 .ib4.on { color: var(--accent-fg); }

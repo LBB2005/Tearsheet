@@ -3,7 +3,7 @@
 // its title in place of the ticker: the same height, hover, raised look and "…" menu (also on
 // right-click), and the same keys: ↑ ↓ Home End move, Return opens, ⌘⌫ deletes, ⇧F10 opens the menu.
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
 import type { ChatRow } from '../../shared/protocol'
 import { Menu, type MenuEntry } from './Menu'
@@ -40,9 +40,11 @@ export function AskRow({ on, answering, onClick }: { on: boolean; answering: boo
   )
 }
 
+// The tint slides to the list picked, so Sidebar.tsx keeps this in the page as the lists change.
 export function ListSwitch({ list, onList }: { list: SideList; onList: (list: SideList) => void }) {
   return (
-    <span className="pick4" role="group" aria-label="What the list shows">
+    <span className="pick4" role="group" aria-label="What the list shows" data-list={list}>
+      <i />
       {(['reports', 'chats'] as const).map((l) => (
         <button key={l} id={`side-${l}`} aria-pressed={list === l} onClick={() => onList(l)}>
           {l === 'reports' ? 'Reports' : 'Chats'}
@@ -71,9 +73,11 @@ export function groupChats(chats: ChatRow[], query: string, now: Date = new Date
   return groups
 }
 
-export function ChatList({ heading, chats, openId, answering, onOpen, onRename, onPin, onDelete }: SideChats & { heading: ReactNode }) {
-  const [query, setQuery] = useState('')
-  const [searching, setSearching] = useState(false)
+// `search`: the words being looked for, or null while the search is closed. Its button is in the
+// sidebar's row over the list.
+export function ChatList({ search, onSearch, chats, openId, answering, onOpen, onRename, onPin, onDelete }: SideChats & { search: string | null; onSearch: (search: string | null) => void }) {
+  const query = search ?? ''
+  const searching = search !== null
   const [menu, setMenu] = useState<{ id: string; at: { left: number; top: number } } | null>(null)
   const [naming, setNaming] = useState<string | null>(null)
   const [focusId, setFocusId] = useState<string | null>(null)
@@ -97,10 +101,7 @@ export function ChatList({ heading, chats, openId, answering, onOpen, onRename, 
     rows.current.get(id)?.focus()
   })
 
-  const closeSearch = () => {
-    setQuery('')
-    setSearching(false)
-  }
+  const closeSearch = () => onSearch(null)
   const focusRow = (id: string | undefined) => {
     if (!id) return
     setFocusId(id)
@@ -199,21 +200,6 @@ export function ChatList({ heading, chats, openId, answering, onOpen, onRename, 
 
   return (
     <>
-      <div className="hd4">
-        {heading}
-        {chats.length > 0 && (
-          <button
-            className={searching ? 'ib4 on' : 'ib4'}
-            aria-label="Search your chats"
-            aria-pressed={searching}
-            title="Search your chats"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => (searching ? closeSearch() : setSearching(true))}
-          >
-            {ICONS.search}
-          </button>
-        )}
-      </div>
       {searching && (
         <label className="find4">
           {ICONS.search}
@@ -223,7 +209,7 @@ export function ChatList({ heading, chats, openId, answering, onOpen, onRename, 
             placeholder="Search your chats"
             aria-label="Search your chats"
             spellCheck={false}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => onSearch(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 e.preventDefault()
@@ -238,7 +224,7 @@ export function ChatList({ heading, chats, openId, answering, onOpen, onRename, 
               }
             }}
             onBlur={() => {
-              if (!query) setSearching(false)
+              if (!query) closeSearch()
             }}
           />
           {query && (
@@ -247,7 +233,7 @@ export function ChatList({ heading, chats, openId, answering, onOpen, onRename, 
               aria-label="Clear the search"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
-                setQuery('')
+                onSearch('')
                 field.current?.focus()
               }}
             >

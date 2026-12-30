@@ -55,6 +55,37 @@ describe('the switch', () => {
     expect(rows()).toEqual([])
   })
 
+  test('stays in the page as the list changes, with the cursor on it', async () => {
+    const { user } = await renderApp()
+    const chats = side().getByRole('button', { name: 'Chats' })
+    await user.click(chats)
+    await waitFor(() => expect(rows()).toHaveLength(3))
+    expect(side().getByRole('button', { name: 'Chats' })).toBe(chats)
+    expect(chats).toHaveFocus()
+    expect(chats).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  test('changing lists closes the chats’ search', async () => {
+    const { user } = await showChats()
+    await user.click(side().getByRole('button', { name: 'Search your chats' }))
+    await user.type(side().getByRole('textbox', { name: 'Search your chats' }), 'visa')
+    await user.click(side().getByRole('button', { name: 'Reports' }))
+    expect(side().queryByRole('textbox')).toBeNull()
+    await user.click(side().getByRole('button', { name: 'Chats' }))
+    expect(rows()).toHaveLength(3)
+    expect(side().queryByRole('textbox')).toBeNull()
+  })
+
+  test.each(['Reports', 'Chats'])('with %s showing, a second press on Search closes it', async (list) => {
+    const { user } = await showChats()
+    await user.click(side().getByRole('button', { name: list }))
+    const button = side().getByRole('button', { name: `Search your ${list.toLowerCase()}` })
+    await user.click(button)
+    expect(side().getByRole('textbox')).toHaveFocus()
+    await user.click(button)
+    expect(side().queryByRole('textbox')).toBeNull()
+  })
+
   test('with no chats, says where they will be', async () => {
     bridge.listChats.mockResolvedValue(ok({ chats: [], running: null }))
     const { user } = await renderApp()
