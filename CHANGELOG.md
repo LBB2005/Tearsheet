@@ -6,6 +6,14 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1-beta] - 2026-12-30
+
+### Changed
+
+- New report opens at once. Its lists, the globe and what has happened since you were last here took
+  one to two seconds to fill in with a large library, and now take about a tenth of a second.
+- Tearsheet opens in about a quarter of the time it took.
+
 ## [0.3.0-beta] - 2026-12-29
 
 ### Added
@@ -163,7 +171,8 @@ to click **Open Anyway** the first time.
   filings and web pages is fenced so it can't pose as instructions.
 - An online off switch for the Install button, for copies already handed out.
 
-[Unreleased]: https://github.com/LBB2005/Tearsheet/compare/v0.3.0-beta...HEAD
+[Unreleased]: https://github.com/LBB2005/Tearsheet/compare/v0.3.1-beta...HEAD
+[0.3.1-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.3.0-beta...v0.3.1-beta
 [0.3.0-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.2.2-beta...v0.3.0-beta
 [0.2.2-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.2.1-beta...v0.2.2-beta
 [0.2.1-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.2.0-beta...v0.2.1-beta
