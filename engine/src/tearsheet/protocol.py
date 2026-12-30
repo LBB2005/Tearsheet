@@ -2051,10 +2051,10 @@ class AskLine(Strict):
 
     n: int
     # fact: cites sources. general: an explanation, shown under "General explanation, not from
-    # your data". missing: something not found. note: the app's own words. show: places `block`.
+    # your data". say: ordinary chat, from the AI. missing: something not found. note: the app's own words. show: places `block`.
     # head: a heading. gap: a place kept, only while the answer is made; a later note with the
     # same `n` fills it.
-    kind: Literal["fact", "general", "missing", "note", "show", "head", "gap"]
+    kind: Literal["fact", "general", "say", "missing", "note", "show", "head", "gap"]
     # **Two stars** round the words in bold.
     text: str
     sources: list[str]
@@ -2077,7 +2077,8 @@ class AskAnswer(Strict):
     # The second check: none (Fast, or code wrote the answer), done, or failed (it couldn't run).
     check: Literal["none", "done", "failed"]
     by_ai: bool
-    kind: Literal["data", "general", "advice", "out_of_scope"]
+    # chat: ordinary chat. out_of_scope: only in answers saved before there was any.
+    kind: Literal["data", "general", "advice", "chat", "out_of_scope"]
     made_at: str
     # Fast couldn't answer from what it read: the app offers In depth.
     offer_depth: bool

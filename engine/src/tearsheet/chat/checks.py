@@ -11,6 +11,7 @@ from functools import lru_cache
 from importlib.resources import files
 from typing import Any
 
+from tearsheet.chat import talk
 from tearsheet.chat.figures import _DATE, table_like
 from tearsheet.chat.names import Names
 from tearsheet.chat.pack import Item, Line, Pack
@@ -1131,6 +1132,39 @@ class LineChecks:
         if _THE_COMPANY.search(text):
             reasons.append("an explanation about one company")
         return Checked(None, reasons) if reasons else Checked(Line("general", text))
+
+    def say(self, raw: Any) -> Checked:
+        """A line of ordinary chat (talk.py): free to say what it likes, but for a fact about a
+        company or a market, what to buy, and a web address nobody checked."""
+        if not isinstance(raw, dict) or not isinstance(raw.get("text"), str):
+            return Checked(None, ["not a line"])
+        text, label = talk.tidy(raw["text"]), None
+        if raw.get("t") == "point":
+            label = raw.get("label") if isinstance(raw.get("label"), str) else ""
+            label = talk.tidy(label).replace("\n", " ").rstrip(".:")[:SHORT] or None
+        if not text:
+            return Checked(None, ["no words"])
+        if len(text) > 3 * LONGEST:
+            return Checked(None, ["too long"])
+        reasons = ["a web address"] if re.search(r"https?://|\bwww\.", text, re.I) else []
+        if talk.INVESTING.search(f"{self.question} {label or ''} {text}"):
+            reasons += self._advice(text, [])
+        for sentence in _SENTENCE.split(text):
+            reasons += talk.claims(
+                sentence,
+                company=bool(self.names.mentioned(f"{label or ''}: {sentence}")),
+                happened=bool(_HAPPENED.search(sentence) or _VERDICT.search(sentence)),
+            )
+        if reasons:
+            return Checked(None, list(dict.fromkeys(reasons)))
+        return Checked(
+            Line(
+                "say",
+                text,
+                style="point" if label or raw.get("t") == "point" else None,
+                label=label,
+            )
+        )
 
     def _show(self, id_: Any) -> Checked:
         block = self.pack.block(id_) if isinstance(id_, str) else None

@@ -25,6 +25,8 @@
 .ayou { align-self: flex-end; max-width: 82%; margin: 10px 0 2px; padding: 9px 16px; border-radius: var(--r-md); background: rgb(var(--ink) / .09); color: var(--hi); font: var(--fs-lg)/1.55 var(--ui); font-weight: calc(400 + var(--wt)); overflow-wrap: anywhere; white-space: pre-wrap; }
 .aans { display: flex; flex-direction: column; gap: 18px; min-width: 0; animation: fade var(--dur-4) var(--ease-out); }
 .aans p { margin: 0; line-height: 1.62; text-wrap: pretty; overflow-wrap: anywhere; }
+/* Ordinary chat keeps the line breaks of a poem or an address. */
+.aans p.say { white-space: pre-line; }
 .aans p.lead { font-size: var(--lead); line-height: 1.5; color: var(--hi); }
 .aans h3 { margin: 14px 0 -8px; font-size: var(--head); font-weight: calc(600 + var(--wt)); color: var(--hi); text-wrap: balance; }
 .aans > ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 14px; }

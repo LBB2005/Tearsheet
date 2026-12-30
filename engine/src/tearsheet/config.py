@@ -163,6 +163,7 @@ CLAUDE_MODELS = {
     "dig_take": "sonnet",
     "chat_plan": "haiku",
     "chat_write": "sonnet",
+    "chat_talk": "sonnet",
     "chat_check": "sonnet",
 }
 # The model for each step on Codex. Empty means Codex's own default model for the user's

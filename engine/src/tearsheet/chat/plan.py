@@ -16,6 +16,7 @@ from tearsheet.chat.advice import asked_side, asks_for_advice, may_ask_for_advic
 from tearsheet.chat.lookups import CHART_DAYS, FILING_SECTIONS, FORMS, LEVELS, MEASURES, SECTIONS
 from tearsheet.chat.names import Names
 from tearsheet.chat.stocks import PARTS
+from tearsheet.chat.talk import INVESTING, PLAY
 
 LOOKUPS = (
     "overview",
@@ -57,7 +58,7 @@ _SECTOR_WORDS = {
     "Consumer Discretionary": r"discretionary|retail\w*|cars?|carmakers?|autos?|restaurants?|travel|hotels?|luxury",
     "Communication Services": r"communications?|telecoms?|media|streaming",
 }
-KINDS = ("data", "general", "advice", "out_of_scope")
+KINDS = ("data", "general", "advice", "chat")
 MAX_COMPANIES = 25
 MAX_LOOKUPS = 5
 MAX_TERMS = 10
@@ -179,6 +180,13 @@ def resolve(
     """The plan code will run. `in_play` holds the companies of the question before, and `shown`
     the company whose page the question was asked from."""
     unknown, found, guessed = [], names.mentioned(question), False
+    # "out_of_scope" was this kind's name when such a question was turned away.
+    if draft.kind in ("chat", "out_of_scope"):
+        traded_for = draft.companies or INVESTING.search(question)
+        named = any(names.find(c) for c in draft.companies if isinstance(c, str))
+        stocks = found or named or (traded_for and asks_for_advice(question))
+        if PLAY.search(question) or not stocks:
+            return Plan(kind="chat")
     for text in draft.companies[:MAX_COMPANIES]:
         cik = names.find(text) if isinstance(text, str) else None
         if cik is None:
@@ -194,7 +202,7 @@ def resolve(
                 found += [cik] if cik not in found else []
             elif not names.mentioned(text) and text.casefold() not in map(str.casefold, unknown):
                 unknown.append(text[:60])
-    kind = draft.kind if draft.kind in KINDS else "data"
+    kind = draft.kind if draft.kind in KINDS and draft.kind != "chat" else "data"
     lookups = _known(draft.lookups, LOOKUPS, MAX_LOOKUPS)
     if (
         asks_for_advice(question)
@@ -202,7 +210,7 @@ def resolve(
         or ("screen" in lookups and not found and not unknown)
     ):
         kind = "advice"
-    elif found and kind in ("general", "out_of_scope"):
+    elif found and kind == "general":
         kind = "data"
     sector = next(
         (s for s in names.sectors() if draft.sector and s.lower() == draft.sector.strip().lower()),
@@ -329,18 +337,116 @@ _A_MEANING = re.compile(
 )
 
 
+_PE = r"(?:p/?e|price[- ]to[- ]earnings)(?:\s+ratios?)?"
+ASKS_FOR_PE = re.compile(rf"(?<![\w/]){_PE}(?![\w/])", re.I)
+# The figures a question can name in its own words, and the lookup that has each. The narrower
+# name comes first: a match is taken out before the next is tried, so "profit margin" isn't
+# profit as well.
+_FIGURES: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("overview", (), rf"{_PE}|scores?"),
+    ("metrics", ("interest_coverage",), r"interest\s+coverage"),
+    ("metrics", ("free_cash_flow_yield",), r"(?:free\s+cash\s+flow|fcf)\s+yields?"),
+    ("metrics", ("earnings_yield",), r"earnings\s+yields?"),
+    ("metrics", ("return_on_invested_capital",), r"roic|returns?\s+on\s+(?:invested\s+)?capital"),
+    ("metrics", ("return_on_equity",), r"roe|returns?\s+on\s+equity"),
+    ("metrics", ("net_debt_to_ebitda",),
+     r"(?:net\s+)?debt(?:\s*(?:to|/)\s*ebitda)?(?:\s+(?:levels?|loads?|ratios?))?|leverage"),
+    ("metrics", ("net_share_issuance",), r"share\s+counts?|buy-?backs?|dilution"),
+    ("metrics", ("asset_growth",), r"asset\s+growth"),
+    ("history", ("net_income",), r"net\s+margins?"),
+    ("metrics", ("operating_margin",), r"(?<!gross\s)(?:(?:operating|profit)\s+)?margins?"),
+    ("history", ("operating_cash_flow", "capital_spending"), r"free\s+cash\s+flows?|fcf"),
+    ("history", ("operating_cash_flow",), r"(?:operating\s+)?cash\s+flows?|cash\s+from\s+operations"),
+    ("history", ("diluted_eps",), r"eps|earnings\s+per\s+share"),
+    ("history", ("operating_income",), r"operating\s+(?:income|profits?)"),
+    ("history", ("interest_expense",), r"interest\s+(?:expenses?|costs?|payments?)"),
+    ("history", ("capital_spending",), r"cap-?ex|capital\s+(?:spending|expenditures?)"),
+    ("history", ("stock_based_pay",), r"(?:stock|share)[- ]based\s+(?:pay|compensation)"),
+    ("history", ("dividends_paid",), r"dividends?(?:\s+paid)?"),
+    ("history", ("revenue",), r"revenues?|(?:net\s+)?sales"),
+    ("history", ("net_income",), r"net\s+(?:income|profits?)|profits?|earnings"),
+    ("prices", (),
+     r"(?:share|stock|closing)\s+prices?|(?:stock|shares)\s+(?:done|moved|performed|performance)"),
+)  # fmt: skip
+# Words that go with asking for a figure. Any other says the question is about something else too.
+_ASKING = re.compile(
+    r"\b(?:compared?|comparing|comparison|versus|high(?:er|est)?|low(?:er|est)?|most|least|more|less"
+    r"|much|many|big(?:ger|gest)?|large(?:st|r)?|small(?:er|est)?|gr(?:ow|ows|own|ew|owth)|changed?"
+    r"|moved?|done|trend(?:s|ed)?|years?|quarters?|quarterly|yearly|annual(?:ly)?|months?|last|past"
+    r"|current(?:ly)?|today|now|recent(?:ly)?|between|levels?|ratios?|figures?|numbers?|five|three"
+    r"|time|give|list|please|look|looks|like|stock|stocks|shares?)\b",
+    re.I,
+)
+_IN_FILINGS = re.compile(
+    r"\b(?:say(?:s|ing)?|said|mention\w*|warn\w*|discuss\w*|talk\w*|describ\w*)\b", re.I
+)
+_MOST = re.compile(r"\b(?:most|highest|biggest|largest|least|lowest|smallest)\b", re.I)
+_LEAST = re.compile(r"\b(?:least|lowest|smallest)\b", re.I)
+
+
+def _figures_in(question: str, names: Names) -> tuple[dict[str, list[str]], bool]:
+    """The figures a question names, by the lookup that has them, and whether it is about
+    anything more than those."""
+    rest = question
+    for start, end, _ in sorted(names.spans(question), reverse=True):
+        rest = f"{rest[:start]} {rest[end:]}"
+    found: dict[str, list[str]] = {}
+    for lookup, wanted, words in _FIGURES:
+        rest, count = re.subn(rf"(?<![\w/])(?:{words})(?![\w/])", " ", rest, flags=re.I)
+        if count:
+            found.setdefault(lookup, []).extend(wanted)
+    more = _IN_FILINGS.search(rest) is not None or bool(_terms_of(_ASKING.sub(" ", rest)))
+    return found, more
+
+
+def _ask_for(draft: PlanDraft, figures: dict[str, list[str]], more: bool) -> None:
+    """Look up the figures named, and search as well when the question is about more."""
+    draft.lookups = list(figures)
+    if more:
+        others = ("overview", "report_section", "search_filings")
+        draft.lookups += [x for x in others if x not in figures]
+    draft.measures = figures.get("metrics", [])
+    draft.items = figures.get("history", [])
+
+
 def fallback(
     question: str, names: Names, *, in_play: Sequence[int] = (), shown: int | None = None
 ) -> Plan:
     """The plan when the planner's answer can't be read, from the question's own words."""
     draft = PlanDraft(kind="advice" if may_ask_for_advice(question) else "data")
     on_the_list = re.search(r"\bwatch\s?list\b", question, re.I) is not None
-    if not names.mentioned(question):
-        if _LISTED.search(question) and (_parts_in(question) or _RANKED.search(question)):
-            draft.kind = "advice"
-            draft.scope = "watchlist" if on_the_list else "index"
-        elif on_the_list and draft.kind == "data":
-            draft.scope, draft.lookups = "watchlist", ["watchlist"]
-        elif _A_MEANING.search(question):
-            draft.kind = "general"
+    figures, more = _figures_in(question, names)
+    if re.search(
+        r"\b(?:years|yearly|annual(?:ly)?|(?:last|fiscal|full|each|every|per|by)[- ]year)\b",
+        question,
+        re.I,
+    ):
+        draft.by = "year"
+    if names.mentioned(question):
+        if draft.kind == "data" and figures:
+            _ask_for(draft, figures, more)
+    elif _LISTED.search(question) and (_parts_in(question) or _RANKED.search(question)):
+        draft.kind = "advice"
+        draft.scope = "watchlist" if on_the_list else "index"
+    elif (
+        draft.kind == "data"
+        and figures.get("metrics")
+        and _MOST.search(question)
+        and (_LISTED.search(question) or on_the_list)
+        and not _IN_FILINGS.search(question)
+        and not _POINTS_BACK.search(question)
+    ):
+        draft.lookups, draft.measures = ["rank"], figures["metrics"][:1]
+        draft.order = "lowest" if _LEAST.search(question) else "highest"
+        draft.sector = _sector_in(question, names)
+        draft.scope = "watchlist" if on_the_list else "sector" if draft.sector else "index"
+    elif on_the_list and draft.kind == "data":
+        draft.scope, draft.lookups = "watchlist", ["watchlist"]
+        if figures.get("metrics"):
+            draft.lookups, draft.measures = ["metrics", "watchlist"], figures["metrics"]
+    elif _A_MEANING.search(question):
+        draft.kind = "general"
+    elif draft.kind == "data" and figures and (in_play or shown is not None):
+        # "And its debt?": the company before, or the one open on screen.
+        _ask_for(draft, figures, more)
     return resolve(draft, question, names, in_play=in_play, shown=shown)

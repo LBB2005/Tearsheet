@@ -18,9 +18,9 @@ from tearsheet import watchlist
 from tearsheet.chat import history
 from tearsheet.chat.index import Hit, SearchIndex
 from tearsheet.chat.names import Names
-from tearsheet.chat.pack import Block, Figure, Item, Pack
+from tearsheet.chat.pack import Block, Figure, Item, Pack, joined
 from tearsheet.chat.restated import Restated
-from tearsheet.chat.stocks import NEAR_DAYS, Stock, read, short, signed, trading_days
+from tearsheet.chat.stocks import NEAR_DAYS, Stock, plain, read, short, signed, trading_days
 from tearsheet.data.prices import PriceStore, split_factor_after
 from tearsheet.dig.target import NoReport, Target, target
 from tearsheet.render import format_value
@@ -86,6 +86,10 @@ MARGINS = {
     "operating_income": "operating margin (operating income over revenue)",
     "net_income": "net margin (net income over revenue)",
 }
+TRACK_RECORD = "Tearsheet's track record"
+PLURAL = frozenset({"diluted_eps", "dividends_paid"})  # "earnings per share were"
+# The most companies whose figures are also put in a sentence.
+IN_WORDS = 6
 CHART_DAYS = {"month": 30, "quarter": 91, "year": 365, "three_years": 1095, "all": 40_000}
 
 
@@ -595,7 +599,22 @@ class Lookups:
                     + (f" to {day(max(dates))}" if min(dates) != max(dates) else ""),
                 },
                 items,
+                words=self._measured(kept, table) if len(kept) <= IN_WORDS else "",
             )
+
+    def _measured(self, ciks: Sequence[int], table: dict[str, list[str]]) -> str:
+        """Up to three measures in words, the first in bold. A company without one is left out."""
+        said = []
+        for name, values in list(table.items())[:3]:
+            none = format_value(measure_kind(name), None)
+            have = [
+                f"{short(self.names.name(c))} {v}"
+                for c, v in zip(ciks, values, strict=True)
+                if v != none
+            ]
+            if have:
+                said.append(f"{({**MEASURES, **LEVELS})[name]}: {joined(have)}.")
+        return " ".join([f"**{said[0]}**", *said[1:]]) if said else ""
 
     def rank(
         self, name: str, ciks: Sequence[int], *, highest: bool, count: int, among: str
@@ -639,6 +658,11 @@ class Lookups:
                 f" {day(first)}" + (f" to {day(last)}" if first != last else "") + ".",
             },
             [item],
+            words=f"**{label}, {side} first: "
+            + joined(
+                [f"{short(self.names.name(c))} {format_value(kind, v)}" for c, v, _ in top[:3]]
+            )
+            + ".**",
         )
 
     # --- 6. filed figures over time -----------------------------------------------------------
@@ -671,16 +695,17 @@ class Lookups:
             newer = self._newer_release(cik, periods[-1], by)
             if newer:
                 lines.append(newer)
-            points = []
+            points, moved = [], ""
             for p in periods:
                 before = next(
                     (q for q in periods if 350 <= (p.end - q.end).days <= 380 and q.value > 0), None
                 )
                 figures = [Figure(label, kind, p.value)]
+                moved = ""  # the newest period's is the one said
                 if before is not None and p.value > 0:
-                    figures.append(
-                        Figure("against a year before", "percent", p.value / before.value - 1)
-                    )
+                    change = p.value / before.value - 1
+                    moved = f", {'down' if change < 0 else 'up'} {plain(change)} on a year before"
+                    figures.append(Figure("against a year before", "percent", change))
                 if item in MARGINS and revenue.get(p.end, 0) > 0:
                     figures.append(Figure(MARGINS[item], "percent", p.value / revenue[p.end]))
                 note = " (worked out: the year less its first nine months)" if p.worked_out else ""
@@ -700,6 +725,9 @@ class Lookups:
                 f"{self.names.name(cik)}: {label.lower()} by {by}",
                 {"bars": points, "unit": kind, "note": "As filed with SEC."},
                 [source],
+                words=f"**{short(self.names.name(cik))}'s {label.lower()}"
+                f" {'were' if item in PLURAL else 'was'} {points[-1]['text']} in the newest {by}"
+                f" filed**, which ended {points[-1]['label']}{moved}.",
             )
 
     def _newer_release(self, cik: int, last: history.Period, by: str) -> str | None:
@@ -723,7 +751,7 @@ class Lookups:
 
     def prices(self, ciks: Sequence[int], span: str = "year") -> None:
         """Daily closes in today's shares, without dividends."""
-        series, items, marks = [], [], []
+        series, items, marks, closed = [], [], [], []
         for cik in ciks:
             closes = trading_days(self.prices_store.closes(cik))
             if not closes:
@@ -781,6 +809,12 @@ class Lookups:
                 )
             )
             series.append((cik, shown))
+            moved = last[1] / shown[0][1] - 1
+            closed.append(
+                f"**{short(self.names.name(cik))} closed at {format_value('price', last[1])} on"
+                f" {day(last[0])}**, {'down' if moved < 0 else 'up'} {plain(moved)} since"
+                f" {day(shown[0][0])}."
+            )
             marks += [
                 {
                     "date": r["created_at"][:10],
@@ -817,6 +851,7 @@ class Lookups:
                 "note": "In today's shares, dividends left out. Prices from Massive, for your own use.",
             },
             items,
+            words=" ".join(closed),
         )
 
     @staticmethod
@@ -985,7 +1020,7 @@ class Lookups:
                         [Figure("return against its peers", "percent", result.get("excess"))],
                     )
                 )
-        return self.pack.add_figures("Tearsheet's track record", lines, ciks=list(ciks))
+        return self.pack.add_figures(TRACK_RECORD, lines, ciks=list(ciks))
 
     # --- 11. filing passages ------------------------------------------------------------------
 

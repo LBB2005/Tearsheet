@@ -72,6 +72,8 @@ function How({ turn }: { turn: Turn }) {
     turn.secs ? `${turn.secs} ${turn.secs === 1 ? 'second' : 'seconds'}` : null,
     a.check === 'done' ? 'second check done' : a.check === 'failed' ? 'the second check couldn’t run' : null,
     a.by_ai ? null : 'written by code, no AI',
+    // Said here, once, rather than on every line of an ordinary chat.
+    a.kind === 'chat' && a.by_ai ? 'general chat, not from your data' : null,
     a.left_out ? `${a.left_out} ${a.left_out === 1 ? 'line' : 'lines'} left out by the checks` : null
   ]
     .filter(Boolean)
@@ -139,7 +141,7 @@ function Lines({ turn, onOpenReport }: { turn: Turn; onOpenReport: (reportId: st
           )
         const { style, kind } = p.line
         return (
-          <p key={i} className={style === 'lead' ? 'lead' : style === 'small' || kind !== 'fact' ? 'fine' : undefined}>
+          <p key={i} className={style === 'lead' ? 'lead' : kind === 'say' ? 'say' : style === 'small' || kind !== 'fact' ? 'fine' : undefined}>
             {words(p.line)}
           </p>
         )

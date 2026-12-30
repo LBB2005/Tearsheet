@@ -61,6 +61,18 @@ describe('an answer', () => {
     expect(bridge.ask).toHaveBeenLastCalledWith({ question: 'How big is that cost?', mode: 'fast', chat_id: 'chat-new' })
   })
 
+  test('ordinary chat reads as plain paragraphs, and says once that it is not from the data', async () => {
+    const { user } = await openAsk()
+    await user.type(field(), 'whats up{Enter}')
+    done({ kind: 'chat', lines: [line(1, { kind: 'say', text: 'Not much!\nYou?' }), line(2, { kind: 'say', style: 'point', label: 'Light', text: 'Keep it dark.' })] })
+    const said = page().getByText(/Not much!/)
+    expect(said).toHaveClass('say')
+    expect(said).not.toHaveClass('fine')
+    expect(page().getByRole('listitem')).toHaveTextContent('Light. Keep it dark.')
+    expect(page().getByText(/^Fast.*general chat, not from your data$/)).toBeInTheDocument()
+    expect(page().queryByText(/General explanation/)).toBeNull()
+  })
+
   test('a source opens over the page with its words and the filing at SEC; Esc closes it', async () => {
     const { user } = await openAsk()
     await user.type(field(), 'Tariffs?{Enter}')

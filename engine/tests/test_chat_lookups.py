@@ -154,6 +154,27 @@ def test_history_works_out_the_fourth_quarter_and_says_so(look, rawstore):
     check(look.pack)
 
 
+def test_rolling_twelve_months_are_not_fiscal_years(look, rawstore):
+    """Amazon files the twelve months up to every quarter; only its own years are years."""
+    ends = [("2025-01-01", "2025-12-31", 40e9), ("2025-04-01", "2026-03-31", 43e9),
+            ("2025-07-01", "2026-06-30", 46e9), ("2025-10-01", "2026-09-30", 49e9),
+            ("2024-01-01", "2024-12-31", 30e9), ("2024-10-01", "2025-09-30", 37e9),
+            ("2023-01-02", "2023-12-31", 20e9)]  # fmt: skip
+    rows = [fact(start, end, value, "2026-10-30", "a") for start, end, value in ends]
+    nine = fact("2026-01-01", "2026-09-30", 36e9, "2026-10-30", "a")
+    put_facts(rawstore, AAPL, facts_doc("Apple Inc.", [*rows, nine]))
+    look.filed_history(AAPL, ["revenue"], by="year")
+    bars = look.pack.blocks[0].data["bars"]
+    assert [b["value"] for b in bars] == [20e9, 30e9, 40e9]
+    assert "$40.0 billion in the newest year filed**, which ended 31 Dec 2025, up 33.3%" in (
+        look.pack.blocks[0].words
+    )
+    # Without a nine-month figure to tell them apart, still never two that overlap.
+    put_facts(rawstore, NVDA, facts_doc("Nvidia", rows))
+    look.filed_history(NVDA, ["revenue"], by="year")
+    assert [b["value"] for b in look.pack.blocks[1].data["bars"]] == [37e9, 49e9]
+
+
 def test_history_reads_the_older_sec_number_too(look, rawstore):
     put_facts(rawstore, OLD_XOM, facts_doc("Old", quarters(2026, (80e9, 85e9), "old")))
     put_facts(

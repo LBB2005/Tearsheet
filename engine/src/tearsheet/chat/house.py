@@ -10,9 +10,9 @@ from collections.abc import Sequence
 from datetime import date
 
 from tearsheet.chat.advice import asked_side
-from tearsheet.chat.compare import Screen
-from tearsheet.chat.lookups import Lookups, day
-from tearsheet.chat.pack import Item, Line
+from tearsheet.chat.compare import Screen, pe_cell
+from tearsheet.chat.lookups import TRACK_RECORD, Lookups, day
+from tearsheet.chat.pack import Item, Line, joined
 from tearsheet.chat.stocks import PARTS, Stock, plain
 from tearsheet.render import format_value
 
@@ -29,10 +29,6 @@ _WORDS = "no one two three four five six seven eight nine".split()
 
 def number(n: int) -> str:
     return _WORDS[n] if 0 <= n < len(_WORDS) else f"{n:,}"
-
-
-def joined(names: Sequence[str]) -> str:
-    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def _money(value: float | None) -> str:
@@ -307,6 +303,26 @@ def changes(stocks: Sequence[Stock], items: Sequence[Item]) -> list[Line]:
             continue
         out.append(Line("fact", _up(change(stock)), [item.id], style="point", label=stock.name))
     return [Line("head", CHANGE), *out] if out else []
+
+
+def price_to_earnings(stocks: Sequence[Stock], items: Sequence[Item]) -> Line:
+    """Each company's P/E ratio in words, those without one said."""
+    have = [f"{s.name} {pe_cell(s)}" for s in stocks if s.pe and not s.loss]
+    said = [f"**P/E ratio: {joined(have)}.**"] if have else []
+    if lost := [s.name for s in stocks if s.loss]:
+        said.append(f"{joined(lost)} made a loss, so there is none.")
+    if none := [s.name for s in stocks if not s.pe and not s.loss]:
+        said.append(f"No P/E ratio is saved for {joined(none)}.")
+    return Line("fact", " ".join(said), _ids(items), style="lead")
+
+
+def track_record(items: Sequence[Item]) -> list[Line]:
+    """How past ratings turned out, from the lookup's own lines."""
+    item = next((i for i in items if i.title == TRACK_RECORD), None)
+    if item is None:
+        return []
+    said = [x.rstrip(".") + "." for x in item.text.splitlines()[:6]]
+    return [Line("head", TRACK_RECORD), Line("fact", " ".join(said), [item.id])]
 
 
 def change(s: Stock) -> str:

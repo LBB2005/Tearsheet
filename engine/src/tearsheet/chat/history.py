@@ -114,4 +114,31 @@ def quarters(fin: Financials, item: str) -> list[Period]:
 
 
 def years(fin: Financials, item: str) -> list[Period]:
-    return [Period(v.start, v.end, v.value, v.filed, v.accn) for v in fin.annual(item) if v.start]
+    """An item's fiscal years, oldest first. Some companies (Amazon) also file the twelve months
+    up to every quarter: those are left out, so no two years overlap."""
+    found = [
+        Period(v.start, v.end, v.value, v.filed, v.accn)
+        for v in sorted(fin.annual(item), key=lambda v: v.end, reverse=True)
+        if v.start
+    ]
+    if not found:
+        return []
+    # A fiscal year starts on the day the newest nine months to date were counted from.
+    tag = fin.annual(item)[-1].tag
+    nine = [f.start for f in fin._facts(tag) if f.start and _nine_months(f.start, f.end)]
+    first = next((n for n, y in enumerate(found) if nine and _same_day(y.start, max(nine))), 0)
+    kept = [found[first]]
+    for year in found[first + 1 :]:
+        gap = (kept[-1].start - year.end).days
+        if gap >= -WEEKS_OFF and (gap <= WEEKS_OFF or _same_day(year.start, kept[-1].start)):
+            kept.append(year)
+    return kept[::-1]
+
+
+WEEKS_OFF = 10  # a year of whole weeks can start or end this many days off the calendar's
+
+
+def _same_day(a: date, b: date) -> bool:
+    """About the same day of the year."""
+    off = abs((a - b).days) % 365.25
+    return min(off, 365.25 - off) <= WEEKS_OFF

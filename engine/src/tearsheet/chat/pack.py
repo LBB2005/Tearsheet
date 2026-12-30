@@ -22,11 +22,15 @@ def shorten(text: str, limit: int = PASSAGE_CHARS) -> str:
     return cut[: end + 1] if end > limit // 2 else cut[: cut.rfind(" ")]
 
 
+def joined(names: Sequence[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 @dataclass
 class Line:
     """One line of an answer (protocol.AskLine)."""
 
-    # fact, general, note, missing, show, head; gap: a place kept for a line being put right.
+    # fact, general, say (ordinary chat), note, missing, show, head; gap: a place kept for a line being put right.
     kind: str
     text: str
     sources: list[str] = field(default_factory=list)
@@ -83,6 +87,8 @@ class Block:
     title: str
     data: dict[str, Any]
     source_ids: tuple[str, ...] = ()
+    # Its newest or main figures in a sentence, for an answer code writes. Never sent to the AI.
+    words: str = ""
 
     def out(self) -> dict[str, Any]:
         """protocol.AskBlock."""
@@ -215,8 +221,15 @@ class Pack:
         return self._add(Item(id_, kind, title, text, shown, tuple(ciks), **where))
 
     def add_block(
-        self, kind: str, title: str, data: dict[str, Any], sources: Sequence[Item] = ()
+        self,
+        kind: str,
+        title: str,
+        data: dict[str, Any],
+        sources: Sequence[Item] = (),
+        *,
+        words: str = "",
     ) -> Block:
-        block = Block(f"B{len(self.blocks) + 1}", kind, title, data, tuple(s.id for s in sources))
+        ids = tuple(s.id for s in sources)
+        block = Block(f"B{len(self.blocks) + 1}", kind, title, data, ids, words)
         self.blocks.append(block)
         return block

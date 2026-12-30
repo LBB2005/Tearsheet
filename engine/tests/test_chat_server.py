@@ -446,3 +446,24 @@ def test_a_fault_in_the_engine_is_said_in_plain_words(h, monkeypatch):
     done = h.notes("ask_done")[0]
     assert (done["status"], done["code"]) == ("failed", "ENGINE_ERROR")
     assert "engine log" in done["message"] and "not defined" not in str(done)
+
+
+def test_a_thank_you_does_not_lose_the_company_being_talked_about(h):
+    from tearsheet.chat import store
+
+    conn = h.server.db.conn
+
+    def turn(question, ciks, kind, *said, chat=None):
+        chat, message = store.begin(conn, chat_id=chat, question=question, mode="fast", skill=None)
+        rows = [{"kind": k, "text": t} for k, t in said]
+        store.finish(conn, message, status="done", ciks=ciks, lookups={},
+                     answer={"kind": kind, "lines": rows})  # fmt: skip
+        return chat
+
+    chat = turn("Apple margins?", [AAPL], "data", ("fact", "They rose."))
+    turn("thanks", [], "chat", ("say", "You are welcome."), chat=chat)
+    _, message = store.begin(conn, chat_id=chat, question="And its debt?", mode="fast", skill=None)
+    assert store.earlier(conn, chat, message) == [
+        ("Apple margins?", [AAPL], "They rose."),
+        ("thanks", [AAPL], "You are welcome."),
+    ]

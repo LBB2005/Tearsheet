@@ -16,7 +16,7 @@ from tearsheet.chat.index import SearchIndex
 from tearsheet.chat.lookups import LEVELS, SECTIONS, Lookups
 from tearsheet.chat.names import Names
 from tearsheet.chat.pack import Item, Line, Pack
-from tearsheet.chat.plan import MAX_COMPANIES, Plan
+from tearsheet.chat.plan import ASKS_FOR_PE, MAX_COMPANIES, Plan
 from tearsheet.chat.stocks import Stock
 
 NOT_COVERED = "{} of the companies Tearsheet covers, which are those in the S&P 500."
@@ -31,6 +31,8 @@ log = logging.getLogger(__name__)
 PASSAGES = {"fast": (12, 4), "depth": (40, 8)}
 # Companies set side by side in full; a ranking or a search can cover more.
 SIDE_BY_SIDE = 6
+# The most tables and charts the backup answer shows of what was asked for.
+MOST_ASKED = 6
 
 
 # A report's parts read for "why each one".
@@ -59,6 +61,8 @@ class Gathered:
     house: House | None = None
     # For an answer the AI writes: code's own, shown when none of the AI's can be.
     plain: list[Line] = field(default_factory=list)
+    # The tables and charts looked up for this question.
+    asked: set[str] = field(default_factory=set)
     follow: list[str] = field(default_factory=list)
 
 
@@ -202,6 +206,7 @@ def gather(
         return Gathered(
             pack,
             plain=_plain(look, plan, question),
+            asked={b.id for b in _asked_for(look, plan)},
             follow=_new(look, _follow(look, plan), [question, *asked]),
         )
     finally:
@@ -212,23 +217,63 @@ def gather(
         conn.close()
 
 
-def _plain(look: Lookups, plan: Plan, question: str) -> list[Line]:
-    """What is saved, set out by code: the companies' figures and reasons, or what was found."""
-    passages = [b for b in look.pack.blocks if b.kind == "passage"][:3]
-    if not plan.ciks:
-        return [line for block in look.pack.blocks[:3] for line in _show(block)]
+def _key_figures(look: Lookups, stocks: Sequence[Stock]) -> list[Item]:
+    """The key figures every answer about a company has at hand (`_overview`)."""
+    return [i for s in stocks for i in look.pack.items if i.title == compare.title(look, s)]
+
+
+def _asked_for(look: Lookups, plan: Plan) -> list[compare.Block]:
+    """The tables and charts looked up for this question, not the key figures every one gets."""
     stocks = [look.stock(c) for c in plan.ciks[:SIDE_BY_SIDE]]
-    items = [i for s in stocks for i in look.pack.items if i.title == compare.title(look, s)]
+    whose = {i.id for i in _key_figures(look, stocks)}
+    return [
+        b
+        for b in look.pack.blocks
+        if b.kind != "passage" and not (b.source_ids and set(b.source_ids) <= whose)
+    ]
+
+
+def _with_words(blocks: Sequence[compare.Block]) -> list[Line]:
+    """Each table or chart after its figures in words, the first of which is the answer."""
+    out: list[Line] = []
+    for block in blocks:
+        if block.words:
+            style = None if any(x.style == "lead" for x in out) else "lead"
+            out.append(Line("fact", block.words, list(block.source_ids), style=style))
+        out += _show(block)
+    return out
+
+
+def _plain(look: Lookups, plan: Plan, question: str) -> list[Line]:
+    """What is saved, set out by code: first what the question asked for, then the pages found,
+    then the companies' key figures and reasons."""
+    if not plan.ciks:
+        return _with_words(look.pack.blocks[:3])
+    stocks = [look.stock(c) for c in plan.ciks[:SIDE_BY_SIDE]]
+    items = _key_figures(look, stocks)
     whose = {i.id for i in items}
     shown = [b for b in look.pack.blocks if set(b.source_ids) and set(b.source_ids) <= whose]
-    found = [line for b in passages for line in _show(b)]
+    first = _with_words(_asked_for(look, plan)[:MOST_ASKED])
+    if "rating_rules" in plan.lookups:
+        first += house.changes(stocks, items)
+        first += [line for b in shown if b.kind == "ranges" for line in _show(b)]
+    if "track_record" in plan.lookups:
+        first += house.track_record(look.pack.items)
+    passages = [b for b in look.pack.blocks if b.kind == "passage"][:3]
+    if passages:
+        first += [Line("head", "What the filings say"), *(x for b in passages for x in _show(b))]
+    if first:
+        first.append(Line("head", "Where things stand"))
+    if not first and ASKS_FOR_PE.search(question):
+        first = [house.price_to_earnings(stocks, items), *_show(shown[0] if shown else None)]
+        shown = shown[1:]
+        first.append(Line("head", "Where things stand"))
+    lead = house.named_lead(stocks, items, question)
+    if any(x.style == "lead" for x in first):
+        lead.style = None
     return [
-        *(
-            [Line("head", "What the filings say"), *found, Line("head", "Where things stand")]
-            if found
-            else []
-        ),
-        house.named_lead(stocks, items, question),
+        *first,
+        lead,
         *(line for b in shown[:2] for line in _show(b)),
         *(house.why(look, s, i) for s, i in zip(stocks, items, strict=True)),
     ]

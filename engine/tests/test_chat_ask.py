@@ -12,12 +12,13 @@ from tearsheet.ai.client import AIAuthError, AIToolUseAttempt, AIUnavailable, AI
 from tearsheet.chat.ask import FULLER, NEEDS_AI, NO_WORDS, PLAIN, Ask, Events, Question, lead_words
 from tearsheet.chat.download import Downloaded
 from tearsheet.chat.gather import NOT_COVERED
-from tearsheet.chat.house import SMALL_LINE
+from tearsheet.chat.house import CHANGE, SMALL_LINE
 from tearsheet.chat.index import SearchIndex
 from tearsheet.chat.skills import BY_ID
 from tearsheet.methodology import load
 from tearsheet.protocol import AskAnswer
-from tests.chat_data import AAPL, JPM, NOW, NVDA, add_company, seed
+from tests.chat_data import AAPL, JPM, NOW, NVDA, add_company, facts_doc, put_facts, seed
+from tests.chat_data import fact as filed
 from tests.fakes.ai import FakeConnector, answer
 from tests.test_ai_client import make_client
 
@@ -351,11 +352,126 @@ def test_the_first_sentence_is_the_answer():
     assert lead_words("It rose.") == "It rose."
 
 
+# --- ordinary chat ----------------------------------------------------------------------------
+
+
+def say(text, **more):
+    return {"t": "say", "text": text, **more}
+
+
+CHAT = answer({"kind": "chat"})
+
+
 @sync
-async def test_out_of_scope(make):
-    ask = make("Write me a poem", [answer({"kind": "out_of_scope"})])
+async def test_a_greeting_gets_a_reply_in_one_call(make):
+    ask = make("whats up", [lines(say("Not much! What are you looking into today?"))])
     await ask.run()
-    assert tasks(ask) == ["chat_plan"] and ask.lines[0].kind == "note"
+    out = ask.out()
+    AskAnswer.model_validate(out)
+    assert tasks(ask) == ["chat_talk"]
+    assert (out["kind"], out["by_ai"], out["offer_depth"]) == ("chat", True, False)
+    assert [(x["kind"], x["text"]) for x in out["lines"]] == [
+        ("say", "Not much! What are you looking into today?")
+    ]
+    assert not out["blocks"] and not out["sources"] and not out["next"]
+
+
+@sync
+async def test_an_everyday_question_is_answered(make):
+    poem = "Rain on the window,\nthe kettle begins to sing.\nNobody is late."
+    ask = make("Write me a poem", [CHAT, lines(say(poem), say("Want it **longer**?"))])
+    await ask.run()
+    assert tasks(ask) == ["chat_plan", "chat_talk"]
+    # Its lines stay apart, and it is not made to look like an answer from the data.
+    assert said(ask) == [poem, "Want it longer?"]
+    assert ask.events.steps == ["understand", "write"]
+
+
+@sync
+async def test_an_old_word_for_it_is_ordinary_chat_too(make):
+    ask = make("What is 12 times 8?", [answer({"kind": "out_of_scope"}), lines(say("96."))])
+    await ask.run()
+    assert said(ask) == ["96."] and ask.out()["kind"] == "chat"
+
+
+@sync
+async def test_everyday_advice_and_lists_are_fine(make):
+    ask = make(
+        "How do I sleep better?",
+        [
+            CHAT,
+            lines(
+                say("You should avoid coffee after 2 pm."),
+                {"t": "point", "label": "Light", "text": "Keep the room dark."},
+            ),
+        ],
+    )
+    await ask.run()
+    out = ask.out()
+    assert out["left_out"] == 0 and out["lines"][1]["style"] == "point"
+    assert out["lines"][1]["label"] == "Light"
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        "Apple made $94 billion last quarter.",
+        "Nvidia's sales fell again.",
+        "Bitcoin is at $90,000.",
+        "The S&P 500 is up 12% this year.",
+        "Nvidia is undervalued.",
+        "You should buy stocks while they are low.",
+        "Read more at https://example.com/made-up.",
+    ],
+)
+@sync
+async def test_chat_never_states_a_company_or_market_fact_or_gives_advice(make, wrong):
+    fixed = {"n": 1, **say("Name a company and I can look that up.")}
+    ask = make("Tell me something about money", [CHAT, lines(say(wrong)), lines(fixed)])
+    await ask.run()
+    assert said(ask) == ["Name a company and I can look that up."]
+
+
+@sync
+async def test_chat_can_say_what_ask_covers(make):
+    text = "I can look at any company in the S&P 500, like Apple, and read its 10-K for you."
+    ask = make("what can you do?", [lines(say(text))])
+    await ask.run()
+    assert said(ask) == [text]
+
+
+@sync
+async def test_chat_knows_what_was_said_before(make):
+    question = Question("Make it shorter", earlier=[("Write me a poem", [], "Rain on the window")])
+    ask = make(question, [CHAT, lines(say("Rain. Kettle. Home."))])
+    await ask.run()
+    assert "Rain on the window" in ask.connector.requests[-1].instructions
+
+
+@pytest.mark.parametrize("text", ["hey", "Hello!", "whats up", "thanks!", "what can you do?"])
+@sync
+async def test_small_talk_without_the_ai_is_still_answered(make, text):
+    ask = make(text, [AIUnavailable("not there")] * 3)
+    with pytest.raises(AIUnavailable):
+        await ask.run()
+    out = ask.out()
+    AskAnswer.model_validate(out)
+    assert out["lines"][0]["kind"] == "say" and not out["by_ai"]
+
+
+@sync
+async def test_chat_whose_lines_all_fail_still_says_something(make):
+    bad = say("Nvidia's sales fell again.")
+    ask = make("Tell me a story", [CHAT, lines(bad), lines({"n": 1, **bad})])
+    await ask.run()
+    assert len(ask.out()["lines"]) == 1 and ask.out()["lines"][0]["text"]
+
+
+@sync
+async def test_in_depth_does_not_check_ordinary_chat_against_filings(make):
+    ask = make(Question("hello", mode="depth"), [lines(say("Hi there."))])
+    await ask.run()
+    assert tasks(ask) == ["chat_talk"] and ask.out()["check"] == "none"
 
 
 @sync
@@ -565,5 +681,142 @@ async def test_a_comparison_that_is_not_about_buying(make):
     ask = make("How do Apple and Nvidia compare on margins?", [AIUnavailable("down")] * 3)
     with pytest.raises(AIUnavailable):
         await ask.run()
+    said = [x["text"] for x in ask.out()["lines"]]
     lead = next(x for x in ask.out()["lines"] if x["style"] == "lead")["text"]
-    assert lead.startswith("**Tearsheet's rules rate") and "Not on" not in lead
+    assert lead == "**Operating margin: Apple 33.0% and Nvidia 66.0%.**"
+    assert any(x.startswith("**Tearsheet's rules rate") for x in said)
+    assert "Not on" not in " ".join(said)
+
+
+# --- the backup answer: what was asked for comes first -----------------------------------------------
+
+PAIR = {"companies": ["AAPL", "NVDA"]}
+MARGINS = {**PAIR, "lookups": ["metrics"], "measures": ["operating_margin"]}
+
+
+def backup(ask):
+    """The backup answer's lines after its first note, each table or chart by its title."""
+    out = ask.out()
+    AskAnswer.model_validate(out)
+    assert not out["by_ai"]
+    titles = {b["id"]: b["title"] for b in out["blocks"]}
+    rows = [titles[x["block"]] if x["block"] else x["text"] for x in out["lines"]]
+    return rows[rows.index(PLAIN) + 1 :], out
+
+
+@sync
+async def test_the_backup_answer_starts_with_the_figures_asked_for(make):
+    ask = make("Compare the margins of Apple and Nvidia", [answer(MARGINS), lines(BAD), lines(BAD)])
+    await ask.run()
+    rows, out = backup(ask)
+    assert rows[0] == "**Operating margin: Apple 33.0% and Nvidia 66.0%.**"
+    assert rows[1:3] == ["Measures side by side", "Where things stand"]
+    first = next(x for x in out["lines"] if x["style"] == "lead")
+    assert first["text"] == rows[0] and len(first["sources"]) == 2
+    assert [x["style"] for x in out["lines"]].count("lead") == 1
+    assert "Hold" in " ".join(rows[3:]) and rows[-1] == SMALL_LINE
+
+
+@sync
+async def test_the_backup_answer_puts_figures_before_filing_pages(make):
+    plan = {**MARGINS, "lookups": ["search_filings", "metrics"], "search_terms": ["memory chip"]}
+    ask = make("Memory chips and margins at Apple and Nvidia?", [answer(plan), lines(BAD), lines()])
+    await ask.run()
+    rows, _ = backup(ask)
+    order = [
+        rows.index(x)
+        for x in ("Measures side by side", "What the filings say", "Where things stand")
+    ]
+    assert order == sorted(order) and order[0] == 1
+
+
+@sync
+async def test_the_backup_answer_shows_filed_figures_and_prices(make, rawstore):
+    rows = [filed("2026-04-01", "2026-06-30", 90e9, "2026-07-30", "a"),
+            filed("2026-07-01", "2026-09-30", 95e9, "2026-10-30", "b")]  # fmt: skip
+    put_facts(rawstore, AAPL, facts_doc("Apple Inc.", rows))
+    plan = {"companies": ["AAPL"], "lookups": ["history", "prices"], "items": ["revenue"]}
+    ask = make("How have Apple's sales and shares done?", [answer(plan), lines(BAD), lines()])
+    await ask.run()
+    said, _ = backup(ask)
+    assert said[0] == (
+        "**Apple's revenue was $95.0 billion in the newest quarter filed**, which ended 30 Sep 2026."
+    )
+    assert said[1] == "Apple Inc.: revenue by quarter"
+    assert (
+        said[2] == ("**Apple closed at $110.00 on 9 Nov 2026**, up 37.5% since 1 Sep 2026.")
+        and said[3] == "Apple Inc.: closing price"
+    )
+
+
+@sync
+async def test_the_backup_answer_says_the_price_to_earnings_asked_for(make):
+    for script in (
+        [AIUnavailable("down")] * 3,
+        [answer({**PAIR, "lookups": ["overview"]}), lines(BAD), lines()],
+    ):
+        ask = make("What are the P/E ratios of Apple and Nvidia?", script)
+        try:
+            await ask.run()
+        except AIUnavailable:
+            pass
+        said, _ = backup(ask)
+        assert said[0] == "No P/E ratio is saved for Apple and Nvidia."
+        assert said[1] == "Side by side"
+
+
+@sync
+async def test_the_backup_answer_says_what_would_change_the_rating(make):
+    plan = {"companies": ["AAPL"], "lookups": ["rating_rules", "track_record"]}
+    ask = make("What price would make Apple a Buy?", [answer(plan), lines(BAD), lines()])
+    await ask.run()
+    said, _ = backup(ask)
+    assert said[0] == CHANGE and "Ratings logged: " in " ".join(said)
+    assert said.index("Where things stand") > 1
+
+
+@sync
+async def test_the_backup_answer_ranks_when_a_ranking_was_asked_for(make):
+    plan = {
+        "scope": "index",
+        "lookups": ["rank"],
+        "measures": ["operating_margin"],
+        "order": "lowest",
+    }
+    ask = make("Which companies have the lowest margins?", [answer(plan), lines(BAD), lines()])
+    await ask.run()
+    said, _ = backup(ask)
+    assert said[0].startswith("**Operating margin, lowest first: Apple 33.0%, ")
+    assert said[1] == "Operating margin, lowest first"
+
+
+@pytest.mark.parametrize("down", [AIUnavailable("down"), AIUsageLimit("limit", reset_at=None)])
+@sync
+async def test_with_the_ai_down_the_figures_asked_for_still_come_first(make, down):
+    ask = make("Compare the operating margins of Apple and Nvidia", [down] * 4)
+    with pytest.raises(type(down)):
+        await ask.run()
+    rows, _ = backup(ask)
+    assert rows[:2] == [
+        "**Operating margin: Apple 33.0% and Nvidia 66.0%.**", "Measures side by side",
+    ]  # fmt: skip
+    assert "What the filings say" not in rows
+
+
+@sync
+async def test_a_company_without_the_figure_is_named_not_guessed(make):
+    plan = {**PAIR, "lookups": ["metrics"], "measures": ["net_debt_to_ebitda"]}
+    ask = make("Net debt to EBITDA of Apple and Nvidia?", [answer(plan), lines(BAD), lines()])
+    await ask.run()
+    text = " ".join(x["text"] for x in ask.out()["lines"])
+    assert "No saved measures for Apple" in text and "not available" not in text
+
+
+@sync
+async def test_an_ai_answer_without_a_table_gets_the_one_asked_for(make):
+    plan = {**MARGINS, "lookups": ["overview", "metrics"]}
+    good = fact("Nvidia keeps more of its sales as profit than Apple does.", "S1", "S2", "S3", "S4")
+    ask = make("Compare the margins of Apple and Nvidia", [answer(plan), lines(good)])
+    await ask.run()
+    out = whole(ask)
+    assert out["by_ai"] and [b["title"] for b in out["blocks"]] == ["Measures side by side"]

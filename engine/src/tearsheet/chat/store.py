@@ -182,7 +182,13 @@ def earlier(
     ).fetchall()
     out = []
     for r in reversed(rows):
-        lines = json.loads(r["answer_json"]).get("lines") or []
-        words = " ".join(x["text"] for x in lines if x["kind"] == "fact" and not x.get("struck"))
-        out.append((r["question"], json.loads(r["companies_json"]), words[:900]))
+        answer = json.loads(r["answer_json"])
+        lines = answer.get("lines") or []
+        words = " ".join(
+            x["text"] for x in lines if x["kind"] in ("fact", "say") and not x.get("struck")
+        )
+        ciks = json.loads(r["companies_json"])
+        if answer.get("kind") == "chat" and out:
+            ciks = ciks or out[-1][1]  # "thanks", then "and its debt?"
+        out.append((r["question"], ciks, words[:900]))
     return out

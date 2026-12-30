@@ -12,6 +12,10 @@ All notable changes to Tearsheet are listed here. The format follows
   the filings, each figure with its source. Fast answers from what is saved on your Mac. In depth
   also checks SEC for new filings and checks the answer a second time. It is general research, not
   personal advice.
+- When the AI can't answer, Ask still starts with the figures you asked for, from what is saved, then
+  shows the filings and ratings.
+- Ask also chats: greetings, writing help and everyday questions get a normal reply, marked as not from
+  your data. Facts about companies still come only from the data.
 - Ask works out the debt, earnings per share and score parts of older reports again with the newest
   rules, from the filings each report read, and says so where they differ. The reports themselves
   never change.

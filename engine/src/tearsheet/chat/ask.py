@@ -17,6 +17,7 @@ from pydantic import Field
 from tearsheet.ai.client import AIBudgetExhausted, AIClient, AISchemaError, Source
 from tearsheet.ai.schemas import Strict
 from tearsheet.chat import plan as planning
+from tearsheet.chat import talk
 from tearsheet.chat.checks import _SENTENCE, LineChecks, LineReader
 from tearsheet.chat.download import MOST, Downloaded
 from tearsheet.chat.gather import Gathered, House, gather, read_only, scope_of
@@ -26,14 +27,11 @@ from tearsheet.chat.pack import Line, Pack
 from tearsheet.chat.plan import Plan, PlanDraft
 from tearsheet.chat.skills import Skill, plan_for
 from tearsheet.chat.stocks import Stock
+from tearsheet.chat.talk import small_talk
 from tearsheet.prompts import load_prompt
 
 log = logging.getLogger(__name__)
 
-OUT_OF_SCOPE = (
-    "Ask answers questions about companies, their SEC filings and what Tearsheet has saved here."
-    " This one is outside that."
-)
 NOTHING_HERE = "Nothing saved here answers this."
 NO_WORDS = "No explanation of this passed the checks. Asking it another way may help."
 NEEDS_AI = "Explaining this needs the AI, and it couldn’t be reached this time."
@@ -139,17 +137,15 @@ class Ask:
     async def run(self) -> None:
         self.events.step("understand", "Working out what to look up")
         self.plan = await self._plan()
-        if self.plan.kind == "out_of_scope":
-            self._add(Line("note", OUT_OF_SCOPE))
-            return
         if self.question.mode == "depth" and self.plan.kind == "data":
             await self._download()
-        found = await self._look()
+        # Ordinary chat has nothing to look up.
+        found = await self._look() if self.plan.kind != "chat" else Gathered(self.pack)
         nothing = self.plan.kind == "data" and not self.pack.items
         if self.trouble is None and not nothing and (found.house is None or self._slots):
             try:
                 await self._write()
-                if self.question.mode == "depth" and self.plan.kind != "general":
+                if self.question.mode == "depth" and self.plan.kind not in ("general", "chat"):
                     await self._second_check()
             except asyncio.CancelledError:
                 raise
@@ -163,7 +159,7 @@ class Ask:
 
     async def without_ai(self) -> None:
         """Finish by code alone, for when the time is up."""
-        if self.found is None and self.plan.kind != "out_of_scope":
+        if self.found is None and self.plan.kind != "chat":
             q = self.question
             if self.plan == Plan():
                 names = await asyncio.to_thread(self._names)
@@ -232,9 +228,12 @@ class Ask:
         """Make the answer whole: code's own words wherever the AI's are missing or didn't hold,
         so it is never empty and never stops half way. Also after the AI failed or time ran out."""
         found = self.found
-        if found is None or self._settled:
+        if self._settled or (found is None and self.plan.kind != "chat"):
             return
         self._settled = True
+        if found is None:
+            self.lines = [x for x in self.lines if x.kind == "say"] or [self._reply()]
+            return
         if found.house is not None:
             for cik, n in self._slots.items():
                 if self.lines[n - 1].kind == "gap" or self.lines[n - 1].struck:
@@ -254,6 +253,11 @@ class Ask:
         if self.check != "none" and not self._facts():
             self.check = "none"
 
+    def _reply(self) -> Line:
+        """Code's own words when ordinary chat got none from the AI."""
+        text = small_talk(self.question.text)
+        return Line("say", text or (talk.NO_REPLY if self.trouble is None else talk.NEEDS_AI))
+
     def _rounded_off(self, lines: list[Line], found: Gathered) -> list[Line]:
         """An answer the AI wrote: the answer first, something to look at, and what is saved
         when nothing it wrote can be shown."""
@@ -271,7 +275,10 @@ class Ask:
         lines[0].style, lines[0].label = "lead", None
         lines[0].text = lead_words(lines[0].text)
         if not any(x.kind == "show" for x in lines):
-            block = next((b for b in self.pack.blocks if b.kind != "passage"), None)
+            charts = [b for b in self.pack.blocks if b.kind != "passage"]
+            # What the question asked for, before the key figures every answer has at hand.
+            charts.sort(key=lambda b: b.id not in found.asked)
+            block = charts[0] if charts else None
             if block is not None:
                 lines.insert(1, Line("show", block.title, list(block.source_ids), block.id))
         return [*lines, _small()]
@@ -283,6 +290,8 @@ class Ask:
         names = await asyncio.to_thread(self._names)
         if q.skill is not None:
             return plan_for(q.skill, q.ciks, q.text, names)
+        if small_talk(q.text) and not names.mentioned(q.text):
+            return Plan(kind="chat")  # nothing to work out, so it is answered in one call
         in_play = q.earlier[-1][1] if q.earlier else []
         if planning.asks_for_advice(q.text):
             # Code writes the answer's frame, so no call is needed to know what to look up.
@@ -367,6 +376,15 @@ class Ask:
 
     def _instructions(self, extra: str = "") -> str:
         q, pack = self.question, self.pack
+        if self.plan.kind == "chat":
+            parts = [load_prompt("chat_talk").text, f"Today is {self.now.date().isoformat()}."]
+            if q.earlier:
+                parts.append(
+                    "Earlier in this chat:\n"
+                    + "\n".join(f"They said: {a[:300]}\nYou said: {w}" for a, _, w in q.earlier)
+                )
+            parts.append(f"Their message:\n{q.text}")
+            return "\n\n".join([*parts, extra] if extra else parts)
         parts = [load_prompt("chat_write").text]
         if self._slots:
             who = "\n".join(f"- {s.name}" for s in self._stocks())
@@ -424,7 +442,7 @@ class Ask:
         self.events.step("write", "Writing the answer")
         names = await asyncio.to_thread(self._names)
         self._checks = LineChecks(self.pack, names, self.lists, self.now.year, self.question.text)
-        if self.question.mode == "depth" and self.plan.kind != "general":
+        if self.question.mode == "depth" and self.plan.kind not in ("general", "chat"):
             self.check = "pending"
         failed: dict[int, tuple[Any, list[str]]] = {}
 
@@ -459,7 +477,7 @@ class Ask:
             # The meaning itself, sent as the answer's first line: an explanation all the same,
             # and held to an explanation's checks.
             raw = {"t": "general", "text": raw.get("text")}
-        checked = self._checks.check(raw)
+        checked = self._checks.say(raw) if self.plan.kind == "chat" else self._checks.check(raw)
         line = checked.line
         if line is not None:
             line.ai = True
@@ -485,16 +503,21 @@ class Ask:
         self, instructions: str, sources: list[Source], on_object: Callable[[Any], None]
     ) -> None:
         reader = LineReader(on_object)
-        version = load_prompt("chat_write").version
+        task = "chat_talk" if self.plan.kind == "chat" else "chat_write"
+        version = load_prompt(task).version
         if self._slots:
             version += f"+{load_prompt('chat_why').version}"
         try:
             await self.ai.lines(
-                task="chat_write",
+                task=task,
                 instructions=instructions,
                 sources=sources,
                 on_text=reader.feed,
                 prompt_version=version,
+                # A hello doesn't need the larger model, and comes back sooner without it.
+                model=self.ai.model_for("chat_plan")
+                if task == "chat_talk" and small_talk(self.question.text)
+                else None,
             )
         except asyncio.CancelledError:
             raise
