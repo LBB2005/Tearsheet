@@ -221,6 +221,9 @@ LINE_SLEEP_S = 60.0
 USAGE_RESET = "usage_resets_at"
 # How often the open app checks for a newly closed session to add to the stored prices.
 KEEP_CURRENT_EVERY_S = 1800.0
+# How long after the engine starts it counts the stored files, and the setting that keeps the count.
+COUNT_RAW_AFTER_S = 5.0
+RAW_BYTES_COUNTED = "raw_bytes_counted"
 # A test copy (config.test_mode(), first-run design §6): its canned safety check takes a step
 # every fifth of a second, and its reports end before any data or AI call.
 CANNED_CHECK_STEP_S = 0.2
@@ -467,6 +470,9 @@ class Server:
         # The watchlist's alert check on the clock (watchlist.py): the 30-day window, and a Mac
         # that slept. It runs with or without a Massive key; None makes it one pass (tests).
         self.watch_job: asyncio.Task | None = None
+        # The first count of the stored files, once the app has opened (_count_raw).
+        self.size_job: asyncio.Task | None = None
+        self.count_raw_after_s = COUNT_RAW_AFTER_S
         self.watch_every_s: float | None = KEEP_CURRENT_EVERY_S
         # The watchlist's counts as last sent or read, so a check that changes them says so.
         self._watch_counts: dict[str, int] | None = None
@@ -714,8 +720,32 @@ class Server:
         self._watch_start()
         self._start_backfill()
         self._start_ask_index()
+        self.size_job = asyncio.create_task(self._count_raw())
         # A line set to start later before Tearsheet closed still starts by itself.
         self._watch_line_pause()
+
+    # --- the stored files' size -----------------------------------------------------------------
+
+    async def _count_raw(self) -> None:
+        """The first count of the stored files reads every one of them, and the app waits for its
+        settings as it opens: so it is made a little later, off the loop, and kept for the next
+        start. After it, each count reads only the folders that changed (RawStore.folder_size)."""
+        await asyncio.sleep(self.count_raw_after_s)
+        try:
+            size = await asyncio.to_thread(self.rawstore.folder_size)
+            settings = config.Settings(self.db.conn)
+            if settings.get(RAW_BYTES_COUNTED) != str(size):
+                settings.set_internal(RAW_BYTES_COUNTED, str(size))
+        except Exception:  # noqa: BLE001 - logged; the settings count it themselves
+            log.exception("counting the stored files")
+
+    def _raw_bytes(self) -> int:
+        """The stored files' size: as last counted, until this start's first count is in."""
+        if self.size_job is not None and not self.size_job.done():
+            last = config.Settings(self.db.conn).get(RAW_BYTES_COUNTED)
+            if last is not None:
+                return int(last)
+        return self.rawstore.folder_size()
 
     # --- the background price job ---------------------------------------------------------------
 
@@ -1813,9 +1843,14 @@ class Server:
         from tearsheet.batch import finished_reports, finished_versions
         from tearsheet.data import membership
         from tearsheet.predictions import slot_open
-        from tearsheet.section_refresh import current_prompts, out_of_date_on_record
+        from tearsheet.section_refresh import (
+            current_prompts,
+            out_of_date_on_record,
+            visible_versions,
+        )
 
         conn = self.db.conn
+        written = visible_versions(conn)
         holdings = membership.load_bundled()
         companies = holdings.companies()
         done = finished_reports(conn)
@@ -1828,7 +1863,9 @@ class Server:
             if c.cik in versions
             and (
                 slot_open(conn, c.cik, now)
-                or out_of_date_on_record(conn, c.cik, now=now, prompts=prompts)
+                or out_of_date_on_record(
+                    conn, c.cik, now=now, prompts=prompts, versions=written.get(c.cik, ())
+                )
             )
         }
         members = {
@@ -3127,9 +3164,10 @@ class Server:
     async def m_list_predictions(self, p) -> list[dict[str, Any]]:
         from tearsheet.data.prices import PriceStore
         from tearsheet.grading import JUDGED_MONTHS, is_left_out, load_rules, market_day
-        from tearsheet.predictions import summary_extras
+        from tearsheet.predictions import newest_reports, summary_extras
 
         rules, market = load_rules(), market_day(PriceStore(self.db.conn))
+        reports = newest_reports(self.db.conn)
         out = []
         for r in self.db.conn.execute("SELECT * FROM predictions ORDER BY run_at DESC").fetchall():
             grades = [
@@ -3154,7 +3192,7 @@ class Server:
                     )
                 }
                 | {"grades": grades}
-                | summary_extras(self.db.conn, r)
+                | summary_extras(self.db.conn, r, reports)
                 | {
                     "left_out": is_left_out(
                         r["run_at"],
@@ -3677,7 +3715,7 @@ class Server:
             "keys": keys,
             # Only a key that is there can have been refused; a missing one shows as missing.
             "rejected_keys": [s for s in config.refused_keys(settings) if keys[s] == "set"],
-            "raw_bytes": self.rawstore.folder_size(),
+            "raw_bytes": self._raw_bytes(),
             "raw_cap": settings.number("raw_cap_gb", config.RAW_CAP_BYTES / 1024**3),
             "backup_dir": str(backup),
             "backup_in_icloud": in_icloud,
@@ -3831,6 +3869,7 @@ async def serve(paths: config.Paths) -> int:
             *server.history_jobs.values(),
             *([server.backfill_job] if server.backfill_job else []),
             *([server.watch_job] if server.watch_job else []),
+            *([server.size_job] if server.size_job else []),
             *([server.take_job] if server.take_job else []),
             *([server.ask_job] if server.ask_job else []),
             *server.dig_jobs.values(),

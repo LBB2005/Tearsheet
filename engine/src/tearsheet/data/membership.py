@@ -84,9 +84,15 @@ class Holdings:
             )
             for cik, rows in by_cik.items()
         }
+        # Largest index weight first, sorted once: the peer rule asks for a sector's members once
+        # per company.
+        self._by_weight = sorted(self._companies.values(), key=lambda c: (-c.weight, c.cik))
+        self._by_sector: dict[str, list[Company]] = {}
+        for company in self._by_weight:
+            self._by_sector.setdefault(company.sector, []).append(company)
 
     def companies(self) -> list[Company]:
-        return sorted(self._companies.values(), key=lambda c: (-c.weight, c.cik))
+        return list(self._by_weight)
 
     def company(self, cik: int) -> Company:
         return self._companies[cik]
@@ -102,7 +108,7 @@ class Holdings:
 
     def sector_members(self, sector: str) -> list[Company]:
         """Largest index weight first."""
-        return [c for c in self.companies() if c.sector == sector]
+        return list(self._by_sector.get(sector, ()))
 
 
 def _check(rows: list[HoldingRow], unmatched: list[str]) -> None:

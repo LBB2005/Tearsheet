@@ -34,6 +34,8 @@ class RawStore:
         self.raw_dir = raw_dir
         self._conn = conn
         self._now = now
+        # folder_size: each folder's time, the size of its files, and the folders in it.
+        self._folders: dict[str, tuple[int, int, list[str]]] = {}
         raw_dir.mkdir(parents=True, exist_ok=True)
 
     def path_for(self, raw_hash: str) -> Path:
@@ -155,7 +157,30 @@ class RawStore:
         return int(row[0])
 
     def folder_size(self) -> int:
-        return sum(p.stat().st_size for p in self.raw_dir.rglob("*.gz"))
+        """The stored files' size. Settings asks for it each time a page opens, and there are tens
+        of thousands of files, so each folder's total is kept until the folder changes: a file
+        is never changed once it has its name (_write_once), and a new or a removed one changes
+        its folder's time."""
+        kept: dict[str, tuple[int, int, list[str]]] = {}
+        folders = [str(self.raw_dir)]
+        while folders:
+            folder = folders.pop()
+            # Read before the files, so one added meanwhile is counted next time.
+            changed = os.stat(folder).st_mtime_ns
+            known = self._folders.get(folder)
+            if known is None or known[0] != changed:
+                size, inside = 0, []
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        if entry.is_dir(follow_symlinks=False):
+                            inside.append(entry.path)
+                        elif entry.name.endswith(".gz"):
+                            size += entry.stat().st_size
+                known = (changed, size, inside)
+            kept[folder] = known
+            folders += known[2]
+        self._folders = kept
+        return sum(size for _, size, _ in kept.values())
 
     def cap_warning(self, cap_bytes: int, warn_share: float = 0.9) -> str | None:
         """A plain warning when the folder is near its cap. Pruning is not built in Phase 0."""

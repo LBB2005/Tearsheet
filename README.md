@@ -226,7 +226,7 @@ This product uses the FRED® API but is not endorsed or certified by the Federal
 
 ## Status
 
-### Beta (0.3.0-beta)
+### Beta (0.3.1-beta)
 
 Tearsheet is an early public beta. What to expect:
 

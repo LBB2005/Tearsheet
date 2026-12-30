@@ -8,6 +8,7 @@ import json
 from datetime import date
 
 from tearsheet import config
+from tearsheet import server as server_module
 from tearsheet.ai.client import AIUsageLimit
 from tests.test_pipeline import clean_ai
 from tests.test_protocol import Harness, run
@@ -766,4 +767,25 @@ def test_two_companies_history_downloads_asked_back_to_back_both_finish(tmp_path
     run(go())
     assert "result" in _reply(h, 1) and "result" in _reply(h, 2)
     assert not h.server._downloading()
+    h.server.close()
+
+
+def test_the_stored_files_are_counted_after_the_start(tmp_path):
+    """The settings the app waits for as it opens give the last count; the new one comes later."""
+    h = Harness(tmp_path)
+    h.server.count_raw_after_s = 0.05
+
+    async def go():
+        settings = config.Settings(h.server.db.conn)
+        settings.set_internal(server_module.RAW_BYTES_COUNTED, "123")
+        folder = h.server.rawstore.raw_dir / "ab"
+        folder.mkdir()
+        (folder / "one.gz").write_bytes(b"x" * 456)
+        await h.server.start()
+        first = (await h.call("get_settings", {}))["result"]["raw_bytes"]
+        await asyncio.wait_for(h.server.size_job, 5)
+        then = (await h.call("get_settings", {}, id_=2))["result"]["raw_bytes"]
+        return first, then, settings.get(server_module.RAW_BYTES_COUNTED)
+
+    assert run(go()) == (123, 456, "456")
     h.server.close()

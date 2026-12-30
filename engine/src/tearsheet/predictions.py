@@ -174,9 +174,23 @@ def _made_on(run_at: str) -> date:
     return (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(EASTERN).date()
 
 
-def summary_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
+def newest_reports(conn: sqlite3.Connection) -> dict[str, str]:
+    """Each run's newest report, by run ID, in one read: asked one run at a time, each read goes
+    through every report."""
+    return {
+        run_id: report_id
+        for run_id, report_id in conn.execute(
+            "SELECT run_id, report_id FROM reports ORDER BY created_at, rowid"
+        )
+    }
+
+
+def summary_extras(
+    conn: sqlite3.Connection, row: sqlite3.Row, reports: dict[str, str] | None = None
+) -> dict:
     """What the log page shows beside a prediction: the company, the run's numbers, its report,
-    and the report's price and today's, both in the prediction's shares. Reads only."""
+    and the report's price and today's, both in the prediction's shares. Reads only. `reports`:
+    newest_reports, when it is read already."""
     from tearsheet.companies import report_close
     from tearsheet.data.prices import PriceStore, split_factor_after
     from tearsheet.valuation import saved as valuation_inputs
@@ -184,10 +198,8 @@ def summary_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     company = conn.execute(
         "SELECT name, sector FROM companies WHERE cik = ?", (row["cik"],)
     ).fetchone()
-    report = conn.execute(
-        "SELECT report_id FROM reports WHERE run_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
-        (row["run_id"],),
-    ).fetchone()
+    if reports is None:
+        reports = newest_reports(conn)
     store = PriceStore(conn)
     share_class = row["share_class"] or ""
     latest = store.latest_close(row["cik"], share_class)
@@ -217,7 +229,7 @@ def summary_extras(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         "score": row["score"],
         "probability": row["probability"],
         "uncertainty": row["uncertainty"],
-        "report_id": report[0] if report else None,
+        "report_id": reports.get(row["run_id"]),
         "price": price,
         "price_date": price_date,
         "report_price": report_price,
