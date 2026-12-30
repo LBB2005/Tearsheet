@@ -242,6 +242,50 @@ def test_delete_removes_the_chat_even_mid_answer(h):
         assert h.server.db.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
 
 
+def test_a_chat_can_be_renamed_and_pinned(h):
+    with_ai(h, answer(PLAN), lines(GOOD))
+
+    async def go():
+        first = (await ask(h))["chat_id"]
+        second = (await ask(h, "Should I buy Apple?", id_=2))["chat_id"]
+        assert (
+            await h.call("rename_chat", {"chat_id": first, "title": "  Memory   chips "}, id_=3)
+        )["result"]["ok"]
+        for id_ in (4, 5):  # pinning twice is the same as once
+            assert (await h.call("pin_chat", {"chat_id": first, "pinned": True}, id_=id_))["result"]
+        pinned = ChatList.model_validate((await h.call("list_chats", {}, id_=6))["result"])
+        await h.call("pin_chat", {"chat_id": first, "pinned": False}, id_=7)
+        after = ChatList.model_validate((await h.call("list_chats", {}, id_=8))["result"])
+        return first, second, pinned.chats, after.chats
+
+    first, second, pinned, after = run(go())
+    # Neither moves the chat in the list: only a question does.
+    assert [(c.chat_id, c.pinned) for c in pinned] == [(second, False), (first, True)]
+    assert pinned[1].title == "Memory chips"
+    assert not any(c.pinned for c in after)
+
+
+def test_a_chat_that_is_gone_or_has_no_name_is_not_renamed_or_pinned(h):
+    with_ai(h, answer(PLAN), lines(GOOD))
+
+    async def go():
+        chat = (await ask(h))["chat_id"]
+        blank = await h.call("rename_chat", {"chat_id": chat, "title": "   "}, id_=2)
+        await h.call("pin_chat", {"chat_id": chat, "pinned": True}, id_=3)
+        await h.call("delete_chat", {"chat_id": chat}, id_=4)
+        return (
+            blank,
+            await h.call("rename_chat", {"chat_id": chat, "title": "x"}, id_=5),
+            await h.call("pin_chat", {"chat_id": chat, "pinned": True}, id_=6),
+        )
+
+    blank, renamed, pinned = run(go())
+    assert "Type a name" in blank["error"]["message"]
+    assert "deleted" in renamed["error"]["message"] and "deleted" in pinned["error"]["message"]
+    left = h.server.db.conn.execute("SELECT COUNT(*) FROM pinned_chats").fetchone()[0]
+    assert left == 0
+
+
 def test_a_usage_limit_is_said_and_saved(h):
     with_ai(h, AIUsageLimit("Your plan’s usage limit is reached.", reset_at=None))
     run(ask(h))

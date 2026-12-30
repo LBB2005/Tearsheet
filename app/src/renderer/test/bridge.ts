@@ -442,6 +442,8 @@ function makeBridge(): FakeBridge {
     listChats: vi.fn<TearsheetApi['listChats']>(async () => ok({ chats: [], running: null })),
     getChat: vi.fn<TearsheetApi['getChat']>(async (id) => ok({ chat_id: id, title: 'A question', created_at: '2026-11-09T20:00:00+00:00', updated_at: '2026-11-09T20:00:00+00:00', messages: [] })),
     deleteChat: vi.fn<TearsheetApi['deleteChat']>(async () => ok({ ok: true })),
+    renameChat: vi.fn<TearsheetApi['renameChat']>(async () => ok({ ok: true })),
+    pinChat: vi.fn<TearsheetApi['pinChat']>(async () => ok({ ok: true })),
     // The take line: empty until a test says otherwise (or sends take_line_changed with emit).
     startTakeLine: vi.fn<TearsheetApi['startTakeLine']>(async () => ok({ items: [], skipped: [], line: line() })),
     getTakeLine: vi.fn<TearsheetApi['getTakeLine']>(async () => ok(line())),

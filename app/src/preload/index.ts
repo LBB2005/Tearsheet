@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('tearsheet', {
   listChats: () => call('listChats'),
   getChat: (chatId: string) => call('getChat', { chat_id: chatId }),
   deleteChat: (chatId: string) => call('deleteChat', { chat_id: chatId }),
+  renameChat: (chatId: string, title: string) => call('renameChat', { chat_id: chatId, title }),
+  pinChat: (chatId: string, pinned: boolean) => call('pinChat', { chat_id: chatId, pinned }),
   startTakeLine: (ciks: number[]) => call('startTakeLine', { ciks }),
   getTakeLine: () => call('getTakeLine', {}),
   carryOnTakeLine: () => call('carryOnTakeLine', {}),

@@ -8,6 +8,12 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ### Added
 
+- Ask (⌘E): questions about your companies in plain words, answered with tables, charts and pages from
+  the filings, each figure with its source. Fast answers from what is saved on your Mac. In depth
+  also checks SEC for new filings and checks the answer a second time. It is general research, not
+  personal advice.
+- Chats beside Reports in the sidebar: every chat is kept, and can be searched, renamed, pinned to
+  the top, and deleted with Undo.
 - [How Tearsheet's results will be judged](docs/how-we-will-judge-it.md): what will count as a pass
   and as a failure, written before any prediction was graded.
 - [What leaves your Mac](docs/what-leaves-your-mac.md): every site Tearsheet contacts or opens in your

@@ -197,7 +197,8 @@ describe.each([
     const { user, clicks } = await open(NEITHER, { buttonOn })
     expect(await card('Connect your AI')).toHaveTextContent('Which AI do you pay for?')
     expect(screen.getByRole('img', { name: 'Step 1 of 3' })).toBeInTheDocument()
-    expect(screen.queryByRole('group')).toBeNull()
+    // Nothing to choose on the page itself (the sidebar behind it, which has a switch, is not shown).
+    expect(within(document.querySelector('.on-setup .mainarea') as HTMLElement).queryByRole('group')).toBeNull()
     expect(bridge.windowState).toHaveBeenLastCalledWith({ waiting: true })
     if (buttonOn) {
       // Whose installers run is always said; the commands themselves are one click away.

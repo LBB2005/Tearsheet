@@ -139,12 +139,16 @@ export type Ciks5 = number[];
 export type Cik8 = number | null;
 export type Tool3 = ("claude" | "codex") | null;
 export type ChatId1 = string;
+export type ChatId2 = string;
+export type Title = string;
+export type ChatId3 = string;
+export type Pinned1 = boolean;
 export type Id = string;
 export type Text = string;
 export type Url = string;
 export type Id1 = string;
 export type Kind1 = "report" | "figures" | "passage";
-export type Title = string;
+export type Title1 = string;
 export type Text1 = string;
 export type Url1 = string | null;
 export type Date = string | null;
@@ -167,7 +171,7 @@ export type Ticker1 = string | null;
 export type Points = [unknown, unknown][];
 export type Id2 = string;
 export type Kind2 = "table" | "line" | "bars" | "ranges" | "score_parts" | "passage";
-export type Title1 = string;
+export type Title2 = string;
 export type Note2 = string | null;
 export type Unit = string | null;
 export type SourceIds = string[];
@@ -206,21 +210,22 @@ export type Skill1 = string | null;
 export type Subject = string | null;
 export type Status = "running" | "done" | "stopped" | "failed";
 export type Companies = number[];
-export type ChatId2 = string;
-export type Title2 = string;
+export type ChatId4 = string;
+export type Title3 = string;
 export type CreatedAt = string;
 export type UpdatedAt = string;
 export type Messages = ChatMessage[];
-export type ChatId3 = string;
+export type ChatId5 = string;
 export type MessageId1 = string;
-export type ChatId4 = string;
-export type Title3 = string;
+export type ChatId6 = string;
+export type Title4 = string;
 export type CreatedAt1 = string;
 export type UpdatedAt1 = string;
 export type Questions = number;
+export type Pinned2 = boolean;
 export type Chats = ChatRow[];
 export type Id3 = string;
-export type Title4 = string;
+export type Title5 = string;
 export type About = string;
 export type Least = number;
 export type Most = number;
@@ -229,20 +234,20 @@ export type Skills = AskSkill[];
 export type Blocked = string | null;
 export type Usage = string | null;
 export type SearchReady = boolean;
-export type ChatId5 = string;
+export type ChatId7 = string;
 export type MessageId2 = string;
 export type Step = "understand" | "download" | "look" | "write" | "check";
 export type Text5 = string;
-export type ChatId6 = string;
+export type ChatId8 = string;
 export type MessageId3 = string;
 export type Sources2 = AskSource[];
-export type ChatId7 = string;
+export type ChatId9 = string;
 export type MessageId4 = string;
 export type N1 = number;
 export type Reason = string;
-export type ChatId8 = string;
+export type ChatId10 = string;
 export type MessageId5 = string;
-export type ChatId9 = string;
+export type ChatId11 = string;
 export type MessageId6 = string;
 export type Status1 = "done" | "stopped" | "failed";
 export type Code = string | null;
@@ -374,7 +379,7 @@ export type State4 = "ok" | "stale" | "off" | "down";
 export type Note7 = string | null;
 export type AsOf3 = string | null;
 export type Since2 = string | null;
-export type Title5 = string;
+export type Title6 = string;
 export type Publisher = string;
 export type Published = string;
 export type Url2 = string;
@@ -556,7 +561,7 @@ export type MoveNote1 = string | null;
 export type Rating3 = string | null;
 export type Official1 = boolean;
 export type Sector2 = string | null;
-export type Pinned1 = boolean;
+export type Pinned3 = boolean;
 export type Ticker11 = string;
 export type Name11 = string;
 export type Sector3 = string | null;
@@ -626,7 +631,7 @@ export type Items2 = string[] | null;
 export type Total1 = number;
 export type Slices = Slice[];
 export type Key8 = string;
-export type Title6 = string;
+export type Title7 = string;
 export type Rows5 = string[][];
 export type ReportId14 = string;
 export type Ticker13 = string;
@@ -852,7 +857,7 @@ export type ResetAt2 = string | null;
 export type FixCommand = string | null;
 export type Resumable = boolean;
 export type Key10 = "business" | "risks" | "results" | "news" | "trends" | "watch";
-export type Title7 = string;
+export type Title8 = string;
 export type WrittenAt = string | null;
 export type OutOfDate = boolean;
 export type Why1 = string;
@@ -990,7 +995,7 @@ export type Events = WatchEvent[];
 export type Notify = boolean;
 
 /**
- * App-engine protocol, version 17.
+ * App-engine protocol, version 18.
  */
 export interface TearsheetProtocol {
   [k: string]: unknown;
@@ -1336,6 +1341,22 @@ export interface ChatIdParams {
   chat_id: ChatId1;
 }
 /**
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "RenameChatParams".
+ */
+export interface RenameChatParams {
+  chat_id: ChatId2;
+  title: Title;
+}
+/**
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "PinChatParams".
+ */
+export interface PinChatParams {
+  chat_id: ChatId3;
+  pinned: Pinned1;
+}
+/**
  * A filing passage one of a report section's sentences rests on.
  *
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -1355,7 +1376,7 @@ export interface AskLink {
 export interface AskSource {
   id: Id1;
   kind: Kind1;
-  title: Title;
+  title: Title1;
   text: Text1;
   url: Url1;
   date: Date;
@@ -1414,7 +1435,7 @@ export interface AskSeries {
 export interface AskBlock {
   id: Id2;
   kind: Kind2;
-  title: Title1;
+  title: Title2;
   note: Note2;
   unit: Unit;
   source_ids: SourceIds;
@@ -1482,8 +1503,8 @@ export interface ChatMessage {
  * via the `definition` "Chat".
  */
 export interface Chat {
-  chat_id: ChatId2;
-  title: Title2;
+  chat_id: ChatId4;
+  title: Title3;
   created_at: CreatedAt;
   updated_at: UpdatedAt;
   messages: Messages;
@@ -1493,7 +1514,7 @@ export interface Chat {
  * via the `definition` "AskStarted".
  */
 export interface AskStarted {
-  chat_id: ChatId3;
+  chat_id: ChatId5;
   message_id: MessageId1;
 }
 /**
@@ -1501,11 +1522,12 @@ export interface AskStarted {
  * via the `definition` "ChatRow".
  */
 export interface ChatRow {
-  chat_id: ChatId4;
-  title: Title3;
+  chat_id: ChatId6;
+  title: Title4;
   created_at: CreatedAt1;
   updated_at: UpdatedAt1;
   questions: Questions;
+  pinned: Pinned2;
 }
 /**
  * Every chat, the last used first, and the question being answered.
@@ -1525,7 +1547,7 @@ export interface ChatList {
  */
 export interface AskSkill {
   id: Id3;
-  title: Title4;
+  title: Title5;
   about: About;
   least: Least;
   most: Most;
@@ -1549,7 +1571,7 @@ export interface AskState {
  * via the `definition` "AskStep".
  */
 export interface AskStep {
-  chat_id: ChatId5;
+  chat_id: ChatId7;
   message_id: MessageId2;
   step: Step;
   text: Text5;
@@ -1561,7 +1583,7 @@ export interface AskStep {
  * via the `definition` "AskLineNote".
  */
 export interface AskLineNote {
-  chat_id: ChatId6;
+  chat_id: ChatId8;
   message_id: MessageId3;
   line: AskLine;
   sources: Sources2;
@@ -1574,7 +1596,7 @@ export interface AskLineNote {
  * via the `definition` "AskStruck".
  */
 export interface AskStruck {
-  chat_id: ChatId7;
+  chat_id: ChatId9;
   message_id: MessageId4;
   n: N1;
   reason: Reason;
@@ -1586,7 +1608,7 @@ export interface AskStruck {
  * via the `definition` "AskCleared".
  */
 export interface AskCleared {
-  chat_id: ChatId8;
+  chat_id: ChatId10;
   message_id: MessageId5;
 }
 /**
@@ -1596,7 +1618,7 @@ export interface AskCleared {
  * via the `definition` "AskDone".
  */
 export interface AskDone {
-  chat_id: ChatId9;
+  chat_id: ChatId11;
   message_id: MessageId6;
   status: Status1;
   code: Code;
@@ -1856,7 +1878,7 @@ export interface DigNews {
  * via the `definition` "DigNewsItem".
  */
 export interface DigNewsItem {
-  title: Title5;
+  title: Title6;
   publisher: Publisher;
   published: Published;
   url: Url2;
@@ -2278,7 +2300,7 @@ export interface CompanyRow {
   rating: Rating3;
   official: Official1;
   sector: Sector2;
-  pinned: Pinned1;
+  pinned: Pinned3;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2454,7 +2476,7 @@ export interface Ring {
  */
 export interface ReportTable {
   key: Key8;
-  title: Title6;
+  title: Title7;
   rows: Rows5;
 }
 /**
@@ -2981,7 +3003,7 @@ export interface RunFailedNote {
  */
 export interface SectionStatus {
   key: Key10;
-  title: Title7;
+  title: Title8;
   written_at: WrittenAt;
   out_of_date: OutOfDate;
   why: Why1;
@@ -3314,4 +3336,4 @@ export interface WatchChanged {
   notify: Notify;
 }
 
-export const PROTOCOL_VERSION = 17
+export const PROTOCOL_VERSION = 18

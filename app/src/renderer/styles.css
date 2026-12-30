@@ -101,6 +101,18 @@
   --c-peer: var(--accent2);
   --c-spy: #EFB062;
   --bar: #5E8AB4;
+  /* The companies in Ask's charts, in the order an answer first names them (ask/reading.ts), and the
+     paper a filing's page is shown on. */
+  --c1: #3F8EDB;
+  --c2: #C98322;
+  --c3: #2FA36B;
+  --c4: #B565C9;
+  --c5: #D9606A;
+  --c6: #1F9FA8;
+  --paper: #E9EDF0;
+  --paper-ink: #171C21;
+  --paper-dim: #59626B;
+  --paper-line: rgb(23 28 33 / .12);
   /* The three soft lights behind the panes (blue top left, violet top right, teal at the bottom),
      as r g b, at --glow of their first strength. Liam's default is 40% (7 Nov 2026), which is the
      design kit's own strength. */
@@ -232,6 +244,12 @@ html { accent-color: var(--accent); }
 /* "Reports", with Search and the sort and filter button. */
 .hd4 { flex: none; display: flex; align-items: center; gap: 2px; padding: 12px 10px 4px 16px; font: var(--fs-xs) var(--ui); font-size: var(--fs-sm); font-weight: calc(600 + var(--wt)); color: var(--muted); }
 .hd4 > span { flex: 1; }
+/* Which list shows: Reports or Chats (shell/Chats.tsx). The one picked is in the text colour. */
+.pick4 { display: flex; gap: 12px; }
+.pick4 button { all: unset; cursor: pointer; color: var(--muted); font-weight: calc(400 + var(--wt)); border-radius: var(--r-xs); transition: color var(--dur-1); }
+.pick4 button:hover, .pick4 button[aria-pressed="true"] { color: var(--text); }
+.pick4 button[aria-pressed="true"] { font-weight: calc(600 + var(--wt)); }
+.pick4 button:focus-visible { outline: var(--focus); outline-offset: 2px; }
 .ib4 { all: unset; position: relative; width: 24px; height: 24px; border-radius: var(--r-sm); display: grid; place-items: center; color: var(--muted); cursor: pointer; transition: background var(--dur-1), color var(--dur-1); }
 .ib4:hover { background: rgb(var(--text-rgb) / .07); color: var(--text); }
 .ib4.on { color: var(--accent-fg); }
@@ -251,6 +269,11 @@ html { accent-color: var(--accent); }
 .ri4 { position: relative; }
 .ri4 .row4 { gap: 6px; padding-right: 32px; }
 .ri4 .row4 .off4 { width: 11px; height: 11px; color: var(--accent-fg); stroke-width: 2.4; margin-left: 1px; }
+/* A chat's row: its title, cut short with "…", and the field its name is typed in. */
+.ri4 .row4 .nm4 { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ri4 .row4 .nm4 + .px, .nav4 .row4 .px { flex: none; }
+.ri4 .name4, .ri4 .name4:hover { padding-right: 8px; cursor: text; background: var(--field-bg); box-shadow: inset 0 0 0 1px var(--chipline), 0 0 0 3px rgb(var(--accent-rgb) / .12); }
+.name4 input { all: unset; flex: 1; min-width: 0; }
 /* The report on show: a raised row, white in light mode and a touch lighter in dark. */
 .ri4 .row4.on { background: rgb(var(--ink) / .07); color: var(--text); font-weight: calc(400 + var(--wt)); box-shadow: inset 0 1px 0 var(--sheen); }
 :root[data-shade="light"] .ri4 .row4.on { background: var(--card); box-shadow: inset 0 0 0 1px var(--rim), 0 2px 8px rgb(var(--shade) / calc(.22 * var(--shade-k))); }

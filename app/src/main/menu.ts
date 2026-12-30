@@ -2,7 +2,7 @@
 
 import type { MenuItemConstructorOptions } from 'electron'
 
-export type MenuCommand = 'new' | 'lookup' | 'summary' | 'full' | 'chart' | 'prev' | 'next' | 'log' | 'watch' | 'sidebar' | 'find' | 'settings' | 'help' | 'feedback' | 'exportAll'
+export type MenuCommand = 'new' | 'lookup' | 'ask' | 'summary' | 'full' | 'chart' | 'prev' | 'next' | 'log' | 'watch' | 'sidebar' | 'find' | 'settings' | 'help' | 'feedback' | 'exportAll'
 
 export function menuTemplate(send: (c: MenuCommand) => void, isDev: boolean): MenuItemConstructorOptions[] {
   const item = (label: string, accelerator: string, command: MenuCommand): MenuItemConstructorOptions => ({
@@ -31,6 +31,7 @@ export function menuTemplate(send: (c: MenuCommand) => void, isDev: boolean): Me
       submenu: [
         item('New report', 'CmdOrCtrl+N', 'new'),
         item('Type a ticker', 'CmdOrCtrl+K', 'lookup'),
+        item('Ask', 'CmdOrCtrl+E', 'ask'),
         { type: 'separator' },
         item('Export All Data…', '', 'exportAll'),
         { type: 'separator' },

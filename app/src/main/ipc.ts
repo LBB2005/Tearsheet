@@ -98,7 +98,9 @@ export const CALLS: Record<string, string> = {
   getAsk: 'get_ask',
   listChats: 'list_chats',
   getChat: 'get_chat',
-  deleteChat: 'delete_chat'
+  deleteChat: 'delete_chat',
+  renameChat: 'rename_chat',
+  pinChat: 'pin_chat'
 }
 
 // The closed allowlist: only the names above, never inherited object properties.

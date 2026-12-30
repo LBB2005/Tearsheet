@@ -1,7 +1,7 @@
 // The sidebar (the Floating design kit, 15 Dec 2026): one flush pane of glass. From top to bottom:
 // the strip that drags the window, with the hide button at its right end; New report and Type a ticker;
-// "Reports", with Search and the sort and filter menu, and one row per company (the one being
-// written first, as "writing…"); Watchlist, Prediction log and Settings; what is being written, or
+// Ask; "Reports" beside "Chats" (Chats.tsx), and under the one picked its list: for Reports, Search and
+// the sort and filter menu, and one row per company (the one being written first, as "writing…"); Watchlist, Prediction log and Settings; what is being written, or
 // why writing stopped, only while there is something to say; and the profile row (Profile.tsx).
 //
 // A row is its ticker, a tick for an official prediction, the last close and a rating tag. Pinned
@@ -20,6 +20,7 @@ import type { CompanyRow, ReportSummary } from '../../shared/protocol'
 import { shortDate, type Page, type StatusLine } from '../nav'
 import { useStockMenu } from '../stock/StockMenu'
 import { readable } from '../watch/watch'
+import { AskRow, ChatList, ListSwitch, type SideChats, type SideList } from './Chats'
 import { Menu, type MenuEntry } from './Menu'
 import { ProfileRow, type ProfileRowProps } from './Profile'
 import { filtersOn, groupRows, loadPrefs, matches, moveText, RATINGS, savePrefs, sectorsOf, selectRange, SORT_NAMES, type ListPrefs, type SortKey } from './reportList'
@@ -110,6 +111,11 @@ export interface SidebarProps {
   onOpenHidden: (report: ReportSummary) => void
   onBringBack: (report: ReportSummary) => void
   onDeleteHidden: (report: ReportSummary) => void
+  // Which list shows, Reports or Chats, and the chats (Chats.tsx). Ask starts a new chat.
+  list: SideList
+  onList: (list: SideList) => void
+  chats: SideChats
+  onAsk: () => void
   // The companies in the order the list shows them, for ⌘[ and ⌘].
   onOrder?: (rows: CompanyRow[]) => void
 }
@@ -124,6 +130,7 @@ const hiddenKey = (id: string) => `h:${id}`
 
 export function Sidebar(props: SidebarProps) {
   const { page, companies, openReport, writing, status, hidden, onNew, onWriting, onLookUp, onCompany, onPage, onDelete, onRefresh, onPin, onOpenHidden, onBringBack, onDeleteHidden, watchCount } = props
+  const { list: which, onList, chats, onAsk } = props
   const row = (on: boolean) => (on ? 'row4 on' : 'row4')
   const newOn = page === 'home' && !writing?.on
 
@@ -429,6 +436,160 @@ export function Sidebar(props: SidebarProps) {
   const menuHidden = menu ? hiddenRows.find((r) => hiddenKey(r.report_id) === menu.key) : undefined
   const sortShown = menu?.key === 'sort'
 
+  const heading = (
+    <ListSwitch
+      list={which}
+      onList={(l) => {
+        clearSelection()
+        onList(l)
+      }}
+    />
+  )
+  const reports = (
+    <>
+      <div className="hd4">
+        {heading}
+        <button
+          className={searching || query ? 'ib4 on' : 'ib4'}
+          aria-label="Search your reports"
+          aria-pressed={searching}
+          title="Search your reports"
+          onClick={() => (searching ? closeSearch() : setSearching(true))}
+        >
+          {ICONS.search}
+        </button>
+        <button
+          className={filters > 0 || prefs.showHidden || prefs.sort !== 'newest' ? 'ib4 on' : 'ib4'}
+          aria-label={filters > 0 ? `Sort and filter (${filters === 1 ? 'a filter' : `${filters} filters`} on)` : 'Sort and filter'}
+          aria-haspopup="menu"
+          aria-expanded={sortShown}
+          title="Sort and filter"
+          onClick={(e) => menuBelow('sort', e.currentTarget)}
+        >
+          {ICONS.filter}
+          {filters > 0 && <i className="dot4" />}
+        </button>
+      </div>
+      {searching && (
+        <label className="find4">
+          {ICONS.search}
+          <input
+            ref={searchField}
+            value={query}
+            placeholder="Search your reports"
+            aria-label="Search your reports"
+            spellCheck={false}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setSelected([])
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                e.stopPropagation()
+                closeSearch()
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                focusRow(order.find((k) => k !== 'w'))
+              } else if (e.key === 'Enter' && visible[0]) {
+                e.preventDefault()
+                onCompany(visible[0])
+              }
+            }}
+            onBlur={() => {
+              if (!query) setSearching(false)
+            }}
+          />
+          {query && (
+            // Clears the words and keeps the search open, with the cursor in it (a press here
+            // never takes the cursor out of the field first).
+            <button
+              className="x4"
+              aria-label="Clear the search"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setQuery('')
+                searchField.current?.focus()
+              }}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          )}
+        </label>
+      )}
+      <div className="list4" ref={list} onKeyDown={onListKey}>
+        {writing && (
+          <div role="list" aria-labelledby="side-reports">
+            <div role="listitem">
+              <button
+                ref={keep('w')}
+                data-key="w"
+                tabIndex={tabKey === 'w' ? 0 : -1}
+                className={row(writing.on)}
+                aria-current={writing.on ? 'page' : undefined}
+                onClick={onWriting}
+                onFocus={() => setFocusKey('w')}
+                {...(isTicker(writing.ticker) ? stockMenu.bind({ ticker: writing.ticker }) : {})}
+              >
+                <b>{writing.ticker}</b>
+                <span className="px">{writing.waiting ? `writing… · ${writing.waiting} waiting` : 'writing…'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+        {!writing && companies.length === 0 && <div className="empty4">Your reports will show here.</div>}
+        {companies.length > 0 && visible.length === 0 && (
+          <div className="empty4">
+            {query.trim() && filters === 0 ? (
+              <>No reports match “{query.trim()}”.</>
+            ) : (
+              <>
+                {query.trim() ? <>No reports match “{query.trim()}” with these filters.</> : 'No reports match these filters.'}{' '}
+                <button className="link4" onClick={() => setPrefs({ ...prefs, hideRatings: [], officialOnly: false, sector: null })}>
+                  Clear filters
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {groups.map((g) => (
+          <div key={g.key} className="grp4">
+            {g.label && (
+              <div className="gl4" id={`side-g-${g.key}`}>
+                {g.label}
+              </div>
+            )}
+            <div role="list" aria-labelledby={g.label ? `side-g-${g.key}` : 'side-reports'}>
+              {g.rows.map(companyRow)}
+            </div>
+          </div>
+        ))}
+        {prefs.showHidden && (
+          <div className="grp4">
+            <div className="gl4" id="side-g-hidden">
+              Hidden
+            </div>
+            {hidden !== null && hiddenRows.length === 0 && <div className="empty4">{query.trim() ? 'No hidden reports match.' : 'No hidden reports.'}</div>}
+            <div role="list" aria-labelledby="side-g-hidden">
+              {hiddenRows.map(hiddenRow)}
+            </div>
+          </div>
+        )}
+      </div>
+      {selecting && (
+        <div className="selbar4" role="toolbar" aria-label="Selected reports">
+          <span>{selectedRows.length} selected</span>
+          <button className="danger" onClick={() => remove(selectedRows)}>
+            Delete
+          </button>
+          <button onClick={clearSelection}>Cancel</button>
+        </div>
+      )}
+    </>
+  )
+
   return (
     <aside className="side4" aria-label="Sidebar">
       {/* The strip beside the window buttons drags the window, as the toolbar does. */}
@@ -441,147 +602,9 @@ export function Sidebar(props: SidebarProps) {
           <button className="row4" onClick={onLookUp}>
             {ICONS.search}Type a ticker<kbd>⌘K</kbd>
           </button>
+          <AskRow on={page === 'ask' && (which === 'reports' || chats.openId === null)} answering={which === 'reports' && chats.answering !== null} onClick={onAsk} />
         </div>
-        <div className="hd4">
-          <span id="side-reports">Reports</span>
-          <button
-            className={searching || query ? 'ib4 on' : 'ib4'}
-            aria-label="Search your reports"
-            aria-pressed={searching}
-            title="Search your reports"
-            onClick={() => (searching ? closeSearch() : setSearching(true))}
-          >
-            {ICONS.search}
-          </button>
-          <button
-            className={filters > 0 || prefs.showHidden || prefs.sort !== 'newest' ? 'ib4 on' : 'ib4'}
-            aria-label={filters > 0 ? `Sort and filter (${filters === 1 ? 'a filter' : `${filters} filters`} on)` : 'Sort and filter'}
-            aria-haspopup="menu"
-            aria-expanded={sortShown}
-            title="Sort and filter"
-            onClick={(e) => menuBelow('sort', e.currentTarget)}
-          >
-            {ICONS.filter}
-            {filters > 0 && <i className="dot4" />}
-          </button>
-        </div>
-        {searching && (
-          <label className="find4">
-            {ICONS.search}
-            <input
-              ref={searchField}
-              value={query}
-              placeholder="Search your reports"
-              aria-label="Search your reports"
-              spellCheck={false}
-              onChange={(e) => {
-                setQuery(e.target.value)
-                setSelected([])
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  closeSearch()
-                } else if (e.key === 'ArrowDown') {
-                  e.preventDefault()
-                  focusRow(order.find((k) => k !== 'w'))
-                } else if (e.key === 'Enter' && visible[0]) {
-                  e.preventDefault()
-                  onCompany(visible[0])
-                }
-              }}
-              onBlur={() => {
-                if (!query) setSearching(false)
-              }}
-            />
-            {query && (
-              // Clears the words and keeps the search open, with the cursor in it (a press here
-              // never takes the cursor out of the field first).
-              <button
-                className="x4"
-                aria-label="Clear the search"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setQuery('')
-                  searchField.current?.focus()
-                }}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M6 6l12 12M18 6L6 18" />
-                </svg>
-              </button>
-            )}
-          </label>
-        )}
-        <div className="list4" ref={list} onKeyDown={onListKey}>
-          {writing && (
-            <div role="list" aria-labelledby="side-reports">
-              <div role="listitem">
-                <button
-                  ref={keep('w')}
-                  data-key="w"
-                  tabIndex={tabKey === 'w' ? 0 : -1}
-                  className={row(writing.on)}
-                  aria-current={writing.on ? 'page' : undefined}
-                  onClick={onWriting}
-                  onFocus={() => setFocusKey('w')}
-                  {...(isTicker(writing.ticker) ? stockMenu.bind({ ticker: writing.ticker }) : {})}
-                >
-                  <b>{writing.ticker}</b>
-                  <span className="px">{writing.waiting ? `writing… · ${writing.waiting} waiting` : 'writing…'}</span>
-                </button>
-              </div>
-            </div>
-          )}
-          {!writing && companies.length === 0 && <div className="empty4">Your reports will show here.</div>}
-          {companies.length > 0 && visible.length === 0 && (
-            <div className="empty4">
-              {query.trim() && filters === 0 ? (
-                <>No reports match “{query.trim()}”.</>
-              ) : (
-                <>
-                  {query.trim() ? <>No reports match “{query.trim()}” with these filters.</> : 'No reports match these filters.'}{' '}
-                  <button className="link4" onClick={() => setPrefs({ ...prefs, hideRatings: [], officialOnly: false, sector: null })}>
-                    Clear filters
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-          {groups.map((g) => (
-            <div key={g.key} className="grp4">
-              {g.label && (
-                <div className="gl4" id={`side-g-${g.key}`}>
-                  {g.label}
-                </div>
-              )}
-              <div role="list" aria-labelledby={g.label ? `side-g-${g.key}` : 'side-reports'}>
-                {g.rows.map(companyRow)}
-              </div>
-            </div>
-          ))}
-          {prefs.showHidden && (
-            <div className="grp4">
-              <div className="gl4" id="side-g-hidden">
-                Hidden
-              </div>
-              {hidden !== null && hiddenRows.length === 0 && <div className="empty4">{query.trim() ? 'No hidden reports match.' : 'No hidden reports.'}</div>}
-              <div role="list" aria-labelledby="side-g-hidden">
-                {hiddenRows.map(hiddenRow)}
-              </div>
-            </div>
-          )}
-        </div>
-        {selecting && (
-          <div className="selbar4" role="toolbar" aria-label="Selected reports">
-            <span>{selectedRows.length} selected</span>
-            <button className="danger" onClick={() => remove(selectedRows)}>
-              Delete
-            </button>
-            <button onClick={clearSelection}>Cancel</button>
-          </div>
-        )}
+        {which === 'chats' ? <ChatList heading={heading} {...chats} openId={page === 'ask' ? chats.openId : null} /> : reports}
         <div className="foot4">
           <button className={row(page === 'watch')} aria-current={page === 'watch' ? 'page' : undefined} onClick={() => onPage('watch')}>
             {ICONS.watch}Watchlist

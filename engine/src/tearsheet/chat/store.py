@@ -46,7 +46,7 @@ def begin(
         if chat_id is None:
             chat_id = f"chat-{uuid.uuid4().hex}"
             conn.execute(
-                "INSERT INTO chats VALUES (?, ?, ?, ?)",
+                "INSERT INTO chats (chat_id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
                 (chat_id, title_of(question), now, now),
             )
         elif not conn.execute("SELECT 1 FROM chats WHERE chat_id = ?", (chat_id,)).fetchone():
@@ -98,11 +98,13 @@ def sweep(conn: sqlite3.Connection) -> None:
 def list_chats(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Every chat, the last used first."""
     return [
-        dict(r)
+        {**dict(r), "pinned": bool(r["pinned"])}
         for r in conn.execute(
             "SELECT c.chat_id, c.title, c.created_at, c.updated_at,"
-            " (SELECT COUNT(*) FROM chat_messages m WHERE m.chat_id = c.chat_id) AS questions"
-            " FROM chats c ORDER BY c.updated_at DESC, c.rowid DESC"
+            " (SELECT COUNT(*) FROM chat_messages m WHERE m.chat_id = c.chat_id) AS questions,"
+            " p.chat_id IS NOT NULL AS pinned"
+            " FROM chats c LEFT JOIN pinned_chats p ON p.chat_id = c.chat_id"
+            " ORDER BY c.updated_at DESC, c.rowid DESC"
         )
     ]
 
@@ -135,8 +137,34 @@ def get_chat(conn: sqlite3.Connection, chat_id: str) -> dict[str, Any]:
     }
 
 
+def rename_chat(conn: sqlite3.Connection, chat_id: str, title: str) -> None:
+    """Give a chat a name of its own. Its place in the list stays: only a question moves it."""
+    title = title_of(title)
+    if not title:
+        raise ValueError("Type a name for this chat.")
+    with conn:
+        named = conn.execute("UPDATE chats SET title = ? WHERE chat_id = ?", (title, chat_id))
+    if named.rowcount == 0:
+        raise NoChat("This chat was deleted.")
+
+
+def pin_chat(conn: sqlite3.Connection, chat_id: str, pinned: bool) -> None:
+    with conn:
+        if not pinned:
+            conn.execute("DELETE FROM pinned_chats WHERE chat_id = ?", (chat_id,))
+            return
+        if not conn.execute("SELECT 1 FROM chats WHERE chat_id = ?", (chat_id,)).fetchone():
+            raise NoChat("This chat was deleted.")
+        conn.execute(
+            "INSERT INTO pinned_chats (chat_id, pinned_at) VALUES (?, ?)"
+            " ON CONFLICT (chat_id) DO NOTHING",
+            (chat_id, _now()),
+        )
+
+
 def delete_chat(conn: sqlite3.Connection, chat_id: str) -> None:
     with conn:
+        conn.execute("DELETE FROM pinned_chats WHERE chat_id = ?", (chat_id,))
         conn.execute("DELETE FROM chat_messages WHERE chat_id = ?", (chat_id,))
         conn.execute("DELETE FROM chats WHERE chat_id = ?", (chat_id,))
 

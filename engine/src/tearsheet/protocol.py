@@ -321,6 +321,16 @@ class ChatIdParams(Strict):
     chat_id: str
 
 
+class RenameChatParams(Strict):
+    chat_id: str
+    title: str = Field(max_length=500)
+
+
+class PinChatParams(Strict):
+    chat_id: str
+    pinned: bool
+
+
 METHODS: dict[str, type[Strict]] = {
     "run_report": RunReportParams,
     "cancel": RunIdParams,
@@ -398,6 +408,8 @@ METHODS: dict[str, type[Strict]] = {
     "list_chats": NoParams,
     "get_chat": ChatIdParams,
     "delete_chat": ChatIdParams,
+    "rename_chat": RenameChatParams,
+    "pin_chat": PinChatParams,
 }
 
 
@@ -2105,6 +2117,7 @@ class ChatRow(Strict):
     created_at: str
     updated_at: str
     questions: int
+    pinned: bool
 
 
 class AskStarted(Strict):

@@ -2558,6 +2558,18 @@ class Server:
 
         return store.get_chat(self.db.conn, p.chat_id)
 
+    async def m_rename_chat(self, p) -> dict[str, Any]:
+        from tearsheet.chat import store
+
+        store.rename_chat(self.db.conn, p.chat_id, p.title)
+        return {"ok": True}
+
+    async def m_pin_chat(self, p) -> dict[str, Any]:
+        from tearsheet.chat import store
+
+        store.pin_chat(self.db.conn, p.chat_id, p.pinned)
+        return {"ok": True}
+
     async def m_delete_chat(self, p) -> dict[str, Any]:
         """Delete a chat for good; an answer being written in it is stopped first."""
         from tearsheet.chat import store

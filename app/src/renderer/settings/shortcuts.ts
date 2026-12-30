@@ -14,6 +14,7 @@ export const SHORTCUTS: { title: string; rows: Shortcut[] }[] = [
     rows: [
       { does: 'New report', keys: ['⌘N'] },
       { does: 'Type a ticker', keys: ['⌘K'] },
+      { does: 'Ask, in a new chat', keys: ['⌘E'] },
       { does: 'Watchlist', keys: ['⌘J'] },
       { does: 'Prediction log', keys: ['⌘L'] },
       { does: 'Settings, and back again', keys: ['⌘,'] },

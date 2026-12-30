@@ -57,7 +57,20 @@ function ratingsReadable(c: Inputs, side: string): void {
   }
 }
 
+// Ask's company colours, checked against each other and the page for colour-blind readers, in dark
+// and in light. They are nobody's look: two companies must stay apart whatever the accent is.
+const COMPANY_COLOURS = {
+  dark: ['#3F8EDB', '#C98322', '#2FA36B', '#B565C9', '#D9606A', '#1F9FA8'],
+  light: ['#0065B8', '#B77610', '#007A44', '#8E3FA8', '#B92F33', '#00839C']
+}
+
 const RULES: Record<string, Rule> = {
+  ...Object.fromEntries(COMPANY_COLOURS.dark.map((_, i): [string, Rule] => [`--c${i + 1}`, { deps: [], make: (_c, s) => COMPANY_COLOURS[s][i] }])),
+  // A filing's page in Ask is dark ink on paper in every look, a little dimmer in dark mode.
+  '--paper': { deps: [], make: (_c, s) => (s === 'dark' ? '#E9EDF0' : '#FFFFFF') },
+  '--paper-ink': { deps: [], make: () => '#171C21' },
+  '--paper-dim': { deps: [], make: () => '#59626B' },
+  '--paper-line': { deps: [], make: () => 'rgb(23 28 33 / .12)' },
   '--shade': { deps: [], make: (_c, s) => (s === 'dark' ? '0 0 0' : '16 24 40') },
   '--shade-k': { deps: [], make: (_c, s) => (s === 'dark' ? '1' : '.35') },
   '--scrim': { deps: [], make: (_c, s) => (s === 'dark' ? '4 6 12' : '16 24 40') },

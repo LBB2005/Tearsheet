@@ -32,9 +32,11 @@ import { LookUp } from './overlays/LookUp'
 import { RefreshSheet } from './overlays/RefreshSheet'
 import { Toast, type Notice } from './overlays/Toast'
 import { downloadToast } from './report/downloads'
+import { Ask } from './pages/Ask'
 import { Home } from './pages/Home'
 import { Log } from './pages/Log'
 import { Watch } from './pages/Watch'
+import { useAsk } from './ask/useAsk'
 import { DigLead, TakeButton, type DigTop, type TakeTool } from './dig/DigBar'
 import { Dig } from './pages/Dig'
 import { Report, ReportSubtitle, ReportTools } from './pages/Report'
@@ -49,6 +51,7 @@ import { SafetyChip, SafetyPopover } from './setup/SafetyChip'
 import { applySafetyNote, SAFETY_CALLS, safetyFromRunning, safetyStarted, safetyView, type SafetyState } from './setup/state/safety'
 import { TOOL_TEXT } from './setup/words'
 import type { Refreshing } from './shell/refresh'
+import type { SideList } from './shell/Chats'
 import { ProfileSheet } from './shell/Profile'
 import { Sidebar, SidebarButton } from './shell/Sidebar'
 import { SidebarSizer } from './shell/SidebarSizer'
@@ -123,6 +126,8 @@ export function App() {
   const [digOf, setDigOf] = useState<{ cik: number; ticker: string } | null>(null)
   const [digTop, setDigTop] = useState<DigTop | null>(null)
   const [digTake, setDigTake] = useState<TakeTool | null>(null)
+  // The sidebar's list: Reports, or Ask's chats (shell/Chats.tsx).
+  const [sideList, setSideList] = useState<SideList>('reports')
   // The Settings topic shown. It stays put between visits, and the toolbar names it.
   const [settingsTopic, setSettingsTopic] = useState<Topic>('general')
   // The profile menu's "Keyboard shortcuts" lands on that part of About and help, once.
@@ -312,6 +317,9 @@ export function App() {
     startSafetyCheck
   })
   const { run, onNote } = report
+  // Ask's chats and the answer under way (pages/Ask.tsx), kept while other pages show.
+  const ask = useAsk({ notify, ready: booted })
+  const onAskNote = ask.onNote
   const reportPage = useReport({ reportId: openReport, wide, active: page === 'report', notify, refresh: companies, analysts: bootSettings?.analyst_source })
   // The sidebar's row for the report on show, which may be one of the company's older reports.
   const shownCik = reportPage.report?.cik ?? reportPage.listed?.cik ?? null
@@ -395,21 +403,25 @@ export function App() {
       } else if (note.method === 'tools_changed') {
         // The main process read the tools again and something changed (main/toolWatch.ts).
         if (Array.isArray(note.params.tools)) setTools(note.params.tools as ToolStatus[])
+      } else if (note.method.startsWith('ask_')) {
+        onAskNote(note)
       } else if (note.method === 'engine_restarted') {
         onNote(note)
+        onAskNote(note)
         setSafety((s) => applySafetyNote(s, note.method, note.params))
         notify('The engine stopped and was restarted', 'Your saved reports are safe.', 'stop')
       } else if (note.method === 'engine_fatal') {
         setFatal(String(note.params.message))
-        // The run and the safety check end with it (no engine_restarted comes).
+        // The run, the answer and the safety check end with it (no engine_restarted comes).
         onNote(note)
+        onAskNote(note)
         setSafety((s) => applySafetyNote(s, note.method, note.params))
       } else if (note.method === 'reread_done') {
         // A Re-read this filing link in the report (tearsheet://reread/…).
         notify(`Saved evidence for ${String(note.params.accession)} was cleared`, 'The next report re-reads the filing.')
       }
     })
-  }, [notify, onNote])
+  }, [notify, onNote, onAskNote])
 
   // Open Tearsheet, at the end of setup: the tool may be new, so look again, then grade and go
   // home with the sidebar.
@@ -437,6 +449,14 @@ export function App() {
     // On the home page, New report puts a stopped run away so a new one can start.
     if (target.current === 'home') report.putAway()
     go('home')
+  }
+
+  // Ask, from the sidebar or ⌘E: a new chat, with the chats in the sidebar's list.
+  const newChat = () => {
+    setSideOver(false)
+    ask.fresh()
+    setSideList('chats')
+    go('ask')
   }
 
   // ⌘K: on the home page, its own field takes the cursor; elsewhere (and on the run view, which
@@ -525,6 +545,7 @@ export function App() {
     if (target.current === 'setup') return
     if (command === 'new') newReport()
     else if (command === 'lookup') openLookUp()
+    else if (command === 'ask') newChat()
     else if (command === 'prev') step(-1)
     else if (command === 'next') step(1)
     else if (command === 'sidebar') toggleSidebar()
@@ -656,6 +677,8 @@ export function App() {
         ? { title: 'Prediction log', subtitle: logLine }
         : page === 'watch'
           ? { title: 'Watchlist', subtitle: watchLine }
+        : page === 'ask'
+          ? { title: ask.title ?? 'Ask' }
         : page === 'settings'
           ? { title: 'Settings', subtitle: topicName(settingsTopic) }
           : runView
@@ -802,6 +825,7 @@ export function App() {
         onTake={setDigTake}
       />
     )
+  else if (page === 'ask') content = <Ask ask={ask} onOpenReport={openReportPage} />
   else if (page === 'settings')
     content = (
       <Settings
@@ -933,6 +957,22 @@ export function App() {
             setSideOver(false)
             go(p)
           }}
+          list={sideList}
+          onList={setSideList}
+          chats={{
+            chats: ask.chats,
+            openId: ask.openId,
+            answering: ask.live ? (ask.live.chatId ?? 'new') : null,
+            onOpen: (id) => {
+              setSideOver(false)
+              ask.open(id)
+              go('ask')
+            },
+            onRename: ask.rename,
+            onPin: ask.pin,
+            onDelete: ask.remove
+          }}
+          onAsk={newChat}
           hidden={marks.hidden}
           onDelete={marks.remove}
           onRefresh={(rows) => {

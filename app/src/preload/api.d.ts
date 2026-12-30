@@ -61,6 +61,8 @@ export interface TearsheetApi {
   listChats(): Promise<CallResult<import('../shared/protocol').ChatList>>
   getChat(chatId: string): Promise<CallResult<import('../shared/protocol').Chat>>
   deleteChat(chatId: string): Promise<CallResult<import('../shared/protocol').Ok>>
+  renameChat(chatId: string, title: string): Promise<CallResult<import('../shared/protocol').Ok>>
+  pinChat(chatId: string, pinned: boolean): Promise<CallResult<import('../shared/protocol').Ok>>
   // The Watchlist's Write takes: a take on each company given, one after another (the take line).
   startTakeLine(ciks: number[]): Promise<CallResult<import('../shared/protocol').LinePlan>>
   getTakeLine(): Promise<CallResult<import('../shared/protocol').LineState>>
