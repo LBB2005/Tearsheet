@@ -13,6 +13,7 @@ from bisect import bisect_right
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from functools import cache
+from importlib import resources
 from math import log
 from typing import Any
 
@@ -40,7 +41,23 @@ def ms_to_eastern_date(ms: int) -> date:
     return datetime.fromtimestamp(ms / 1000, tz=UTC).astimezone(EASTERN).date()
 
 
+# The days nyse_closed_days.txt covers. The calendar package takes seconds to load (it brings
+# pandas), and the company list asks for sessions as the app opens; it is asked only outside them.
+CLOSED_DAYS_FROM, CLOSED_DAYS_TO = date(2007, 1, 3), date(2030, 12, 31)
+
+
+@cache
+def _closed_days() -> frozenset[date]:
+    """The weekdays the exchange is closed, from CLOSED_DAYS_FROM to CLOSED_DAYS_TO."""
+    text = (resources.files("tearsheet.data") / "nyse_closed_days.txt").read_text(encoding="utf-8")
+    return frozenset(
+        date.fromisoformat(line) for line in text.splitlines() if line and not line.startswith("#")
+    )
+
+
 def is_session(day: date) -> bool:
+    if CLOSED_DAYS_FROM <= day <= CLOSED_DAYS_TO:
+        return day.weekday() < 5 and day not in _closed_days()
     return bool(_nyse().is_session(day.isoformat()))
 
 
@@ -63,6 +80,9 @@ def last_completed_session(now: datetime) -> date:
 
 def sessions_between(start: date, end: date) -> list[date]:
     """NYSE sessions from `start` to `end`, both included."""
+    if CLOSED_DAYS_FROM <= start and end <= CLOSED_DAYS_TO:
+        days = (start + timedelta(days=n) for n in range((end - start).days + 1))
+        return [day for day in days if is_session(day)]
     return [ts.date() for ts in _nyse().sessions_in_range(start.isoformat(), end.isoformat())]
 
 
@@ -199,8 +219,15 @@ class PriceStore:
     def latest_close(
         self, cik: int, share_class: str = "", *, up_to: date | None = None
     ) -> tuple[date, float] | None:
-        found = self.closes(cik, share_class, up_to=up_to)
-        return found[-1] if found else None
+        """The last stored close, read alone: the lists ask it for hundreds of companies at once,
+        and each has years of closes."""
+        query = "SELECT date, close_unadjusted FROM prices_daily WHERE cik = ? AND share_class = ?"
+        args: list[Any] = [cik, share_class]
+        if up_to is not None:
+            query += " AND date <= ?"
+            args.append(up_to.isoformat())
+        row = self.conn.execute(query + " ORDER BY date DESC LIMIT 1", args).fetchone()
+        return (date.fromisoformat(row[0]), float(row[1])) if row else None
 
     def _actions(self, cik: int, share_class: str, kind: str) -> dict[date, float]:
         rows = self.conn.execute(

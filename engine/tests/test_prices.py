@@ -7,6 +7,7 @@ from math import log
 
 import pytest
 
+from tearsheet.data import prices as prices_module
 from tearsheet.data.prices import PriceStore, last_completed_session, ms_to_eastern_date
 
 CIK = 320193
@@ -216,3 +217,37 @@ def test_a_split_on_a_day_with_no_stored_close_still_counts(database):
         2 * (51.0 + 1.0) / 100 - 1
     )
     assert store.unexplained_moves(CIK, "") == []
+
+
+def test_the_bundled_closed_days_match_the_calendar_package():
+    """If this fails after exchange_calendars is updated, make nyse_closed_days.txt again from it."""
+    import exchange_calendars as xcals
+
+    start, end = prices_module.CLOSED_DAYS_FROM, prices_module.CLOSED_DAYS_TO
+    calendar = xcals.get_calendar("XNYS", start=start.isoformat(), end=end.isoformat())
+    assert prices_module.sessions_between(start, end) == [ts.date() for ts in calendar.sessions]
+
+
+def test_sessions_need_no_calendar_package_on_the_days_covered(monkeypatch):
+    def loaded():
+        raise AssertionError("the calendar package was loaded")
+
+    monkeypatch.setattr(prices_module, "_nyse", loaded)
+    assert not prices_module.is_session(date(2026, 12, 25))
+    assert not prices_module.is_session(date(2026, 12, 26))
+    assert prices_module.previous_session(date(2026, 12, 28)) == date(2026, 12, 24)
+    assert prices_module.sessions_between(date(2026, 12, 24), date(2026, 12, 28)) == [
+        date(2026, 12, 24),
+        date(2026, 12, 28),
+    ]
+    assert prices_module.sessions_between(date(2026, 12, 28), date(2026, 12, 24)) == []
+    with pytest.raises(AssertionError):
+        prices_module.is_session(prices_module.CLOSED_DAYS_FROM - timedelta(days=1))
+
+
+def test_the_latest_close_is_the_last_of_the_closes(database):
+    store = store_with(database, {"2026-11-02": 10.0, "2026-11-03": 11.0, "2026-11-05": 12.0})
+    assert store.latest_close(CIK) == store.closes(CIK)[-1] == (date(2026, 11, 5), 12.0)
+    assert store.latest_close(CIK, up_to=date(2026, 11, 4)) == (date(2026, 11, 3), 11.0)
+    assert store.latest_close(CIK, up_to=date(2026, 11, 1)) is None
+    assert store.latest_close(CIK, "B") is None

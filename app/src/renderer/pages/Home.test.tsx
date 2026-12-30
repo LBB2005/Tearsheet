@@ -182,6 +182,36 @@ describe('below the field', () => {
   })
 })
 
+describe('coming back to the page', () => {
+  const slow = () => new Promise<never>(() => {})
+
+  test('draws the lists and what has happened at once, from the last answers, and asks again', async () => {
+    const { user } = await renderApp()
+    expect(await screen.findByText('Since you were last here')).toBeInTheDocument()
+    await screen.findByRole('group', { name: 'Or start from' })
+    await user.click(screen.getByRole('button', { name: /^Settings/ }))
+    await waitFor(() => expect(win()).toHaveClass('on-settings'))
+    const asked = [bridge.lineGroups.mock.calls.length, bridge.listPredictions.mock.calls.length]
+    bridge.lineGroups.mockImplementation(slow)
+    bridge.listPredictions.mockImplementation(slow)
+    await user.click(screen.getByRole('button', { name: /^New report/ }))
+    expect(await screen.findByRole('group', { name: 'Or start from' })).toBeInTheDocument()
+    expect(await screen.findByText('Since you were last here')).toBeInTheDocument()
+    expect(bridge.lineGroups.mock.calls.length).toBeGreaterThan(asked[0])
+    expect(bridge.listPredictions.mock.calls.length).toBeGreaterThan(asked[1])
+  })
+
+  test('a new answer takes the old one’s place', async () => {
+    const { user } = await renderApp()
+    await screen.findByRole('group', { name: 'Or start from' })
+    await user.click(screen.getByRole('button', { name: /^Settings/ }))
+    await waitFor(() => expect(win()).toHaveClass('on-settings'))
+    bridge.lineGroups.mockResolvedValue(ok({ ...LINE_GROUPS, out_of_date: 477 }))
+    await user.click(screen.getByRole('button', { name: /^New report/ }))
+    expect(await screen.findByRole('button', { name: /Out of date.*477/ })).toBeInTheDocument()
+  })
+})
+
 describe('several companies with a report', () => {
   // Update entries as the engine plans them: whatever is out of date at their turn.
   const update = (ticker: string, over: Partial<LineItem> = {}) => lineItem(ticker, { kind: 'update', sections: null, statuses: [], calls: 4, calls_max: 4, official: false, ...over })

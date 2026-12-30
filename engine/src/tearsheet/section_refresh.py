@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -243,6 +244,20 @@ _VISIBLE_VERSIONS = (
 )
 
 
+def visible_versions(conn: sqlite3.Connection) -> dict[int, list[tuple[Any, ...]]]:
+    """Every company's versions as _VISIBLE_VERSIONS gives one's, by CIK, in one read: asked one
+    company at a time, each read goes through every run."""
+    out: dict[int, list[tuple[Any, ...]]] = {}
+    for *version, cik in conn.execute(
+        "SELECT r.report_id, r.created_at, r.narrative_complete, u.cik FROM reports r"
+        " JOIN runs u ON u.run_id = r.run_id"
+        " WHERE u.mode = 'full' AND r.report_id NOT IN (SELECT report_id FROM hidden_reports)"
+        " ORDER BY r.created_at DESC, r.report_id DESC"
+    ):
+        out.setdefault(cik, []).append(tuple(version))
+    return out
+
+
 def newest_version(conn: sqlite3.Connection, cik: int) -> str | None:
     """The company's newest version that isn't hidden: the report an update is an update of."""
     row = conn.execute(_VISIBLE_VERSIONS, (cik,)).fetchone()
@@ -344,19 +359,28 @@ def _version_source(
     return source, False
 
 
-def carry_sources(conn: sqlite3.Connection, cik: int, *, light: bool = False) -> CarrySources:
+def carry_sources(
+    conn: sqlite3.Connection,
+    cik: int,
+    *,
+    light: bool = False,
+    keys: Sequence[SectionKey] = REPORT_ORDER,
+    versions: Sequence[Sequence[Any]] | None = None,
+) -> CarrySources:
     """For each AI section, the newest version that isn't hidden and wrote it complete, with
     where its text was first written (News and trends may have been written complete with no
     sentence, having nothing to write from: _written_empty). A section that a confirmed error
     stops, or that no version wrote complete, is left out. `light` reads only what `check` needs with no filing
     list (where and when each section was written, and with which prompts), not its claims,
     filings, templates or rating, for counting what is out of date without asking SEC
-    (out_of_date_on_record): a light source is never carried."""
-    reports = conn.execute(_VISIBLE_VERSIONS, (cik,)).fetchall()
+    (out_of_date_on_record): a light source is never carried. `keys`: only these sections; what
+    is found for one doesn't depend on the others. `versions`: the company's from
+    visible_versions, when they are read already."""
+    reports = conn.execute(_VISIBLE_VERSIONS, (cik,)).fetchall() if versions is None else versions
     found: dict[SectionKey, CarrySource] = {}
     stopped: set[SectionKey] = set()
     for report_id, created_at, complete in reports:
-        wanted = [k for k in REPORT_ORDER if k not in found and k not in stopped]
+        wanted = [k for k in keys if k not in found and k not in stopped]
         if not wanted:
             break
         errored = _errored_sections(conn, report_id)
@@ -461,14 +485,16 @@ def check(
     *,
     now: datetime,
     prompts: dict[str, str],
+    keys: Sequence[SectionKey] = REPORT_ORDER,
 ) -> dict[SectionKey, Status]:
     """Which carried sections are out of date, and why. `current` is today's chosen document
     for each filing role ("10-K", "10-Q", "earnings 8-K", "peer <cik>"); `prompts` the current
     version of every prompt. A News or trends source written with nothing to write it from
-    (_written_empty) is dated as any other; while it is current, its why says so."""
+    (_written_empty) is dated as any other; while it is current, its why says so. `keys`: only
+    these sections."""
     now = _aware(now)
     result: dict[SectionKey, Status] = {}
-    for key in REPORT_ORDER:
+    for key in keys:
         source = sources.get(key)
         if source is None:
             why = (
@@ -540,16 +566,28 @@ def current_prompts() -> dict[str, str]:
 
 
 def out_of_date_on_record(
-    conn: sqlite3.Connection, cik: int, *, now: datetime, prompts: dict[str, str]
+    conn: sqlite3.Connection,
+    cik: int,
+    *,
+    now: datetime,
+    prompts: dict[str, str],
+    versions: Sequence[Sequence[Any]] | None = None,
 ) -> bool:
     """Whether any of the company's sections is out of date by its stored reports alone, with
     no filing list (the line's "Out of date" count, server.m_line_groups): past its age (News
     NEWS_DAYS, Industry trends TRENDS_DAYS), written with an older prompt, written complete in
     no version, or stopped by a confirmed error. `check` is given no current filing, so no
     filing role can fire (a role with no document today is never new): a newer filing needs
-    SEC's list, which the plan's check asks for."""
-    statuses = check(carry_sources(conn, cik, light=True), {}, now=now, prompts=prompts)
-    return any(s.out_of_date for s in statuses.values())
+    SEC's list, which the plan's check asks for. News is looked at first and alone: it goes out
+    of date soonest, and one section is enough, so most companies need no more.
+    `versions`: as carry_sources."""
+    rest = tuple(k for k in REPORT_ORDER if k is not SectionKey.NEWS)
+    for keys in ((SectionKey.NEWS,), rest):
+        sources = carry_sources(conn, cik, light=True, keys=keys, versions=versions)
+        statuses = check(sources, {}, now=now, prompts=prompts, keys=keys)
+        if any(s.out_of_date for s in statuses.values()):
+            return True
+    return False
 
 
 # --- The numbers check -------------------------------------------------------------------------

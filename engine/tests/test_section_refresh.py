@@ -52,6 +52,7 @@ from tearsheet.section_refresh import (
     numbers_moved,
     open_flags,
     out_of_date_on_record,
+    visible_versions,
 )
 from tearsheet.sources import Doc
 from tests.fakes.ai import FakeConnector, answer
@@ -460,6 +461,45 @@ def test_a_section_cut_in_the_latest_version_is_carried_from_an_earlier_one(data
     src = carry_sources(conn, CIK)
     assert SectionKey.WATCH not in src
     assert SectionKey.BUSINESS in src
+
+
+def test_the_quick_count_agrees_with_the_whole_check(database):
+    """out_of_date_on_record looks at News first and stops there if it can, and the line's lists
+    read every company's versions at once: neither changes the answer."""
+    conn = database.conn
+    seed_report(conn, created_at=DAY1, filings=["K1"], sections=FULL, prompts=V1, name="a")
+    seed_report(
+        conn,
+        created_at=DAY2,
+        filings=["K1"],
+        sections=dict(FULL, trends=[]),
+        prompts=V1,
+        name="b",
+    )
+    answers = set()
+
+    def agree(now, prompts):
+        versions = visible_versions(conn).get(CIK, [])
+        whole = check(carry_sources(conn, CIK, light=True), {}, now=now, prompts=prompts)
+        expected = any(s.out_of_date for s in whole.values())
+        assert out_of_date_on_record(conn, CIK, now=now, prompts=prompts) is expected
+        assert (
+            out_of_date_on_record(conn, CIK, now=now, prompts=prompts, versions=versions)
+            is expected
+        )
+        answers.add(expected)
+
+    soon = DAY2 + timedelta(days=1)
+    agree(soon, V1)  # up to date
+    agree(DAY2 + timedelta(days=NEWS_DAYS + 1), V1)  # News alone
+    for name in V1:  # an older prompt, in the sections that use it
+        agree(soon, dict(V1, **{name: "newer"}))
+    conn.execute("UPDATE sections SET json = '{\"sentences\": []}' WHERE key = 'watch'")
+    agree(soon, V1)  # a section no version wrote, with News up to date
+    conn.execute("INSERT INTO hidden_reports (report_id, hidden_at) VALUES ('rep-b', 'now')")
+    assert [v[0] for v in visible_versions(conn)[CIK]] == ["rep-a"]
+    agree(soon, V1)
+    assert answers == {True, False}
 
 
 # News and trends written with nothing to write them from: a run with no press release and

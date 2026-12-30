@@ -11,15 +11,21 @@ import type { CompanyRow, GroupCompany, LineGroups } from '../../shared/protocol
 import { shortDate } from '../nav'
 import { GlobeDrawing, type Spot } from './globeDraw'
 import type { Scene } from './globeScene'
+import { kept } from './kept'
 
 // The quick adds and their companies: asked for as the page opens, and again when `again` changes
-// (a report was written or deleted). null waits: the page doesn't know its reports yet.
+// (a report was written or deleted). null waits: the page doesn't know its reports yet. Until the
+// answer is in, the last one stands (kept.ts).
 export function useLineGroups(again: string | null = ''): LineGroups | null {
-  const [groups, setGroups] = useState<LineGroups | null>(null)
+  const [groups, setGroups] = useState<LineGroups | null>(() => kept().groups ?? null)
   useEffect(() => {
     if (again === null) return
     let live = true
-    void window.tearsheet.lineGroups().then((r) => live && r.ok && r.result && setGroups(r.result))
+    void window.tearsheet.lineGroups().then((r) => {
+      if (!r.ok || !r.result) return
+      kept().groups = r.result
+      if (live) setGroups(r.result)
+    })
     return () => {
       live = false
     }

@@ -19,6 +19,7 @@ import { useFix } from '../home/fix'
 import { Globe, useLineGroups } from '../home/Globe'
 import type { Scene } from '../home/globeScene'
 import { STAGES } from '../home/run'
+import { kept } from '../home/kept'
 import { sinceLines, type SinceLine } from '../home/since'
 import { useStockMenu } from '../stock/StockMenu'
 import { FRED_NOTICE, FRED_TERMS } from '../settings/About'
@@ -64,7 +65,7 @@ export interface HomeProps {
 }
 
 export function Home({ companies, tool, fieldRef, buttonOn, refresh, line, busy, onStart, onStartLine, notice, onOpen, onKeys, onRecheck }: HomeProps) {
-  const [predictions, setPredictions] = useState<PredictionSummary[] | null>(null)
+  const [predictions, setPredictions] = useState<PredictionSummary[] | null>(() => kept().predictions ?? null)
   const [settings, setSettings] = useState<SettingsResult | null>(null)
   const [filled, setFilled] = useState(false)
   const onFilled = useCallback((on: boolean) => setFilled(on), [])
@@ -72,15 +73,26 @@ export function Home({ companies, tool, fieldRef, buttonOn, refresh, line, busy,
   const [scene, setScene] = useState<Scene>({ kind: 'rest' })
   const [lead, setLead] = useState<HTMLElement | null>(null)
   const add: GlobeLink['add'] = useRef(null)
-  // Counted again after a report is written or deleted.
-  const groups = useLineGroups(companies && companies.map((c) => c.report_id).join())
 
   // The since lines need the predictions and the keys; asked for each time the page opens, and
-  // again after grading.
+  // again after grading. The engine answers in the order asked, so the settings, its quickest
+  // answer, go first. They aren't kept between visits (home/kept.ts): a key added in Settings
+  // would be called missing for a moment.
   useEffect(() => {
     let live = true
-    void window.tearsheet.listPredictions().then((r) => live && setPredictions(r.ok && r.result ? r.result : []))
     void window.tearsheet.getSettings().then((r) => live && r.ok && r.result && setSettings(r.result))
+    return () => {
+      live = false
+    }
+  }, [refresh])
+  // Counted again after a report is written or deleted.
+  const groups = useLineGroups(companies && companies.map((c) => c.report_id).join())
+  useEffect(() => {
+    let live = true
+    void window.tearsheet.listPredictions().then((r) => {
+      if (r.ok && r.result) kept().predictions = r.result
+      if (live) setPredictions(r.ok && r.result ? r.result : [])
+    })
     return () => {
       live = false
     }

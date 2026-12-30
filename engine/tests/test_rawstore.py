@@ -98,3 +98,23 @@ def test_cap_warning_near_the_cap(rawstore):
     size = rawstore.folder_size()
     assert rawstore.cap_warning(cap_bytes=size * 100) is None
     assert "raw_cap_gb" in rawstore.cap_warning(cap_bytes=size)
+
+
+def test_the_folder_size_follows_files_added_and_removed(rawstore):
+    def counted() -> int:
+        return sum(p.stat().st_size for p in rawstore.raw_dir.rglob("*.gz"))
+
+    assert rawstore.folder_size() == 0
+    hashes = [
+        rawstore.put(bytes([n]) * 500, f"{URL}{n}", "sec", "text/plain", "run-1") for n in range(40)
+    ]
+    assert rawstore.folder_size() == counted() > 0
+    again = rawstore.folder_size()
+    assert again == counted()
+    # A file in a folder already counted, one still being written, and one removed.
+    folder = rawstore.path_for(hashes[0]).parent
+    (folder / "added.gz").write_bytes(b"x" * 77)
+    (folder / ".tmp-1").write_bytes(b"x" * 1000)
+    assert rawstore.folder_size() == counted() == again + 77
+    rawstore.path_for(hashes[1]).unlink()
+    assert rawstore.folder_size() == counted() < again + 77
