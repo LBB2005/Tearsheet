@@ -87,6 +87,8 @@ class Stock:
     buy_below: float | None = None
     sell_above: float | None = None
     parts: dict[str, int] = field(default_factory=dict)
+    # A part differs from the report's: an older method gave that one.
+    parts_moved: bool = False
     # Prices, in today's shares.
     price: float | None = None
     price_day: date | None = None
@@ -200,6 +202,7 @@ def _measures(look: Lookups, out: Stock) -> None:
     ):
         found[row["name"]] = row
     margin, earned = found.get("operating_margin"), found.get("earnings_yield")
+    again = look.restated.measures(earned["run_id"], out.cik) if earned is not None else None
     if margin is not None:
         out.margin, out.measured = margin["value"], margin["started_at"][:10]
     if earned is None:
@@ -209,6 +212,8 @@ def _measures(look: Lookups, out: Stock) -> None:
         inputs = json.loads(earned["inputs_json"])
     except ValueError:
         return
+    if again is not None:
+        inputs = again["earnings_yield"][1]
     eps = inputs.get("diluted_eps") if isinstance(inputs, dict) else None
     if isinstance(eps, int | float) and out.price_day is not None:
         # In the shares of the day the run was priced at; a split since then divides it.
@@ -229,6 +234,9 @@ def _report(look: Lookups, out: Stock) -> None:
     stored = look._stored(t.shown.report_id) if t.shown.report_id else {}
     numbers = parse_code_lines(stored)
     out.parts = {f["name"]: f["percentile"] for f in numbers["factors"] or [] if f["name"] in PARTS}
+    if out.parts and t.shown.run_id:
+        now = look.restated.parts(t.shown.run_id, out.parts)
+        out.parts, out.parts_moved = now, now != out.parts
     risks = _risk_lines(stored)
     out.flags = [(m.group(1), m.group(2)) for p in risks if (m := _FLAG.match(p))]
     changed = next((m for p in risks if (m := _CHANGED.match(p))), None)

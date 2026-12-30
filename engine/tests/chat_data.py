@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, date, datetime, timedelta
 
+from tearsheet import METHOD_CODE_VERSION
 from tearsheet.chat import filings
 from tearsheet.chat.history import FACTS_URL
 from tearsheet.chat.index import SearchIndex
@@ -12,7 +13,7 @@ from tearsheet.chat.lookups import Lookups
 from tearsheet.chat.names import Names
 from tearsheet.chat.pack import Pack
 from tests.test_companies import add_close
-from tests.test_watchlist import report
+from tests.test_watchlist import report as old_report
 
 AAPL, NVDA, JPM, XOM, OLD_XOM = 320193, 1045810, 19617, 2115436, 34088
 # 8pm in New York on Monday 9 Nov 2026.
@@ -23,6 +24,13 @@ SENTENCES = {
     "risks": ["Supply of memory chips is short and costs are rising."],
     "results": ["Revenue rose 21% on strong phone sales."],
 }
+
+
+def report(conn, *args, run_id: str = "run-a", method: int = METHOD_CODE_VERSION, **kwargs) -> None:
+    """A stored report by today's method, unless `method` says an older one."""
+    old_report(conn, *args, run_id=run_id, **kwargs)
+    with conn:
+        conn.execute("UPDATE runs SET method_code_version = ? WHERE run_id = ?", (method, run_id))
 
 
 def sections_json(sentences: dict[str, list[str]] | None = None, *, rating="Hold") -> dict:

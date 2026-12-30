@@ -12,6 +12,7 @@ import pytest
 
 from tearsheet import config
 from tearsheet.ai.client import AIUnavailable, AIUsageLimit
+from tearsheet.chat import restated
 from tearsheet.chat.index import SearchIndex
 from tearsheet.protocol import METHODS, AskAnswer, AskLineNote, AskState, Chat, ChatList
 from tearsheet.sources import Doc
@@ -343,6 +344,32 @@ def test_the_index_is_brought_up_to_date_at_start(h):
     index = SearchIndex(h.server.paths.db)
     assert index.ready() and index.search(["export licences"])
     index.close()
+
+
+def test_older_measures_are_worked_out_again_at_start(h, monkeypatch):
+    done = []
+
+    def fill(db, raw, stop):
+        done.append((db, raw, stop, restated.filled.is_set()))
+
+    monkeypatch.setattr(restated, "fill_apart", fill)
+    h.server.ask_index_enabled = True
+    h.server._start_ask_index()
+    h.server.ask_figures_thread.join(20)
+    # A question about the whole index waits while it runs, and never after.
+    assert done == [(h.server.paths.db, h.server.paths.raw, h.server.ask_index_stop, False)]
+    assert restated.filled.is_set()
+
+
+def test_questions_do_not_wait_for_ever_when_the_older_measures_fail(h, monkeypatch):
+    def fill(*_):
+        raise OSError("no process could be started")
+
+    monkeypatch.setattr(restated, "fill_apart", fill)
+    h.server.ask_index_enabled = True
+    h.server._start_ask_index()
+    h.server.ask_figures_thread.join(20)
+    assert restated.filled.is_set()
 
 
 def test_in_depth_downloads_new_filings_and_finds_them(h):

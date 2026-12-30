@@ -13,6 +13,9 @@ from tearsheet.chat.stocks import PARTS, Stock, plain, signed
 from tearsheet.render import format_value
 
 SCORE_NOTE = "Score is out of a hundred, against similar companies."
+MOVED_NOTE = (
+    "Parts are worked out again with Tearsheet's newer rules, so they can differ from the report."
+)
 # Companies in one table, and the most one chart can show without its lines running together.
 MOST_ROWS = 10
 MOST_LINES = 5
@@ -194,6 +197,8 @@ def table(
         for s in stocks
     ]
     notes = [SCORE_NOTE] if "score" in columns else []
+    if parts and any(s.parts_moved for s in stocks):
+        notes.append(MOVED_NOTE)
     notes.append(closing(stocks))
     return look.pack.add_block(
         "table",
@@ -279,7 +284,8 @@ def score_parts(look: Lookups, stocks: Sequence[Stock], items: Sequence[Item]) -
                 for s, _ in drawn
             ],
             "tickers": [s.ticker for s, _ in drawn],
-            "note": "Each part is out of a hundred, against similar companies. Higher is better.",
+            "note": "Each part is out of a hundred, against similar companies. Higher is better."
+            + (f" {MOVED_NOTE}" if any(s.parts_moved for s, _ in drawn) else ""),
         },
         [i for _, i in drawn],
     )
@@ -310,6 +316,7 @@ def screen(
     look: Lookups, ciks: Sequence[int], among: str, *, side: str, parts: Sequence[str], count: int
 ) -> Screen:
     out = Screen(among, side, list(parts), covered=len(ciks))
+    look.restated.wait_for_many(len(ciks))
     stocks = [look.standing(c) for c in ciks]
     rated = [s for s in stocks if s.rating is not None and s.score is not None]
     out.rated = len(rated)

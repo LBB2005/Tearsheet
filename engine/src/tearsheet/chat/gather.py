@@ -175,6 +175,7 @@ def gather(
     """`asked` holds the questions before it in the chat, which aren't suggested again."""
     conn = read_only(db_path)
     index: SearchIndex | None = None
+    look: Lookups | None = None
     try:
         names, pack = Names(conn), Pack()
         look = Lookups(conn, raw_dir, names, pack, now=now)
@@ -206,6 +207,8 @@ def gather(
     finally:
         if index is not None:
             index.close()
+        if look is not None:
+            look.close()
         conn.close()
 
 

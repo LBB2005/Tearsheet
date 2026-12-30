@@ -19,6 +19,7 @@ from tearsheet.chat import history
 from tearsheet.chat.index import Hit, SearchIndex
 from tearsheet.chat.names import Names
 from tearsheet.chat.pack import Block, Figure, Item, Pack
+from tearsheet.chat.restated import Restated
 from tearsheet.chat.stocks import NEAR_DAYS, Stock, read, short, signed, trading_days
 from tearsheet.data.prices import PriceStore, split_factor_after
 from tearsheet.dig.target import NoReport, Target, target
@@ -157,11 +158,23 @@ class Lookups:
         self.conn, self.raw_dir, self.names, self.pack = conn, raw_dir, names, pack
         self.now, self.index = now, index
         self.prices_store = PriceStore(conn)
+        self._restated: Restated | None = None
         self._targets: dict[int, Target | None] = {}
         self._stocks: dict[int, Stock] = {}
         self._sentences: dict[str, dict[str, list[dict[str, Any]]]] = {}
 
     # --- helpers --------------------------------------------------------------------------------
+
+    @property
+    def restated(self) -> Restated:
+        """Measures an older method saved, by today's method."""
+        if self._restated is None:
+            self._restated = Restated(self.conn, self.raw_dir, self.names.predecessors)
+        return self._restated
+
+    def close(self) -> None:
+        if self._restated is not None:
+            self._restated.close()
 
     def _in_play(self, cik: int) -> str:
         name = self.names.name(cik)
@@ -441,14 +454,16 @@ class Lookups:
     def _changed_words(self, cik: int, old: sqlite3.Row, new: sqlite3.Row) -> None:
         """The sentences only the newer report has, and those only the older one had."""
 
-        def sentences(report_id: str) -> dict[str, str]:
+        def sentences(row: sqlite3.Row) -> dict[str, str]:
+            wrong = self.restated.outdated(row["run_id"], cik, QUOTED)
             return {
                 str(s.get("text")): str(section.get("title"))
-                for section in self._stored(report_id).get("sections") or []
+                for section in self._stored(row["report_id"]).get("sections") or []
                 for s in section.get("sentences") or []
+                if not wrong & set(_FILLED.findall(str(s.get("text"))))
             }
 
-        before, after = sentences(old["report_id"]), sentences(new["report_id"])
+        before, after = sentences(old), sentences(new)
         for which, mine, other, row in (
             ("only in the newer report", after, before, new),
             ("only in the older report", before, after, old),
@@ -469,18 +484,28 @@ class Lookups:
     def _measures(
         self, names: Sequence[str], ciks: Sequence[int]
     ) -> dict[int, dict[str, tuple[float | None, str]]]:
-        """Every company's newest saved value of each measure, with the day it was worked out."""
+        """Every company's newest saved value of each measure, with the day it was worked out. One
+        an older method saved is worked out again by today's."""
+        self.restated.wait_for_many(len(ciks))
         marks = ", ".join("?" for _ in names)
         whose = ", ".join(str(int(c)) for c in ciks)
         out: dict[int, dict[str, tuple[float | None, str]]] = {}
+        runs: dict[int, dict[str, str]] = {}
         for r in self.conn.execute(
-            "SELECT m.cik, m.name, m.value, u.started_at FROM metrics m"
+            "SELECT m.cik, m.name, m.value, m.run_id, u.started_at FROM metrics m"
             f" JOIN runs u ON u.run_id = m.run_id WHERE m.name IN ({marks})"
             f" AND m.cik IN ({whose})"
             " ORDER BY u.started_at, m.rowid",
             tuple(names),
         ):
             out.setdefault(r["cik"], {})[r["name"]] = (r["value"], r["started_at"][:10])
+            runs.setdefault(r["cik"], {})[r["name"]] = r["run_id"]
+        for cik, by_name in runs.items():
+            for run_id in set(by_name.values()):
+                again = self.restated.measures(run_id, cik) or {}
+                for name, (value, _) in again.items():
+                    if by_name.get(name) == run_id:
+                        out[cik][name] = (value, out[cik][name][1])
         return out
 
     def _level(self, cik: int, name: str) -> tuple[float | None, str] | None:
@@ -505,7 +530,7 @@ class Lookups:
     def _inputs(self, cik: int, name: str) -> list[Figure] | None:
         """What a measure was worked out from, as its run saved it."""
         row = self.conn.execute(
-            "SELECT m.inputs_json FROM metrics m JOIN runs u ON u.run_id = m.run_id"
+            "SELECT m.inputs_json, m.run_id FROM metrics m JOIN runs u ON u.run_id = m.run_id"
             " WHERE m.cik = ? AND m.name = ? ORDER BY u.started_at DESC, m.rowid DESC LIMIT 1",
             (cik, name),
         ).fetchone()
@@ -513,6 +538,9 @@ class Lookups:
             found = json.loads(row[0]) if row else {}
         except ValueError:
             return None
+        again = self.restated.measures(row["run_id"], cik) if row else None
+        if again is not None and name in again:
+            found = again[name][1]
         figures = [
             Figure("net cash (more cash than debt)", "amount", -value)
             if key == "net_debt" and value < 0

@@ -424,6 +424,7 @@ class Server:
         self.ask_index_enabled = data_factory is None
         self.ask_index_stop = threading.Event()
         self.ask_index_thread: threading.Thread | None = None
+        self.ask_figures_thread: threading.Thread | None = None
         self.safety_connector_factory = safety_connector_factory or self._live_connector
         self.safety_job: asyncio.Task | None = None
         # The check under way: the stop cancel_safety_check sets (read before each probe), and
@@ -2476,12 +2477,19 @@ class Server:
         """Link every stored filing to its company and bring the search index up to date. The
         first time takes about a minute; after that a question adds what is new by itself. A
         thread the engine never waits for: cut short, it carries on at the next start."""
+        from tearsheet.chat import restated
+
         if not self.ask_index_enabled or self.ask_index_thread is not None:
             return
         self.ask_index_thread = threading.Thread(
             target=self._fill_ask_index, name="ask-index", daemon=True
         )
         self.ask_index_thread.start()
+        self.ask_figures_thread = threading.Thread(
+            target=self._fill_ask_figures, name="ask-figures", daemon=True
+        )
+        restated.filled.clear()
+        self.ask_figures_thread.start()
 
     def _fill_ask_index(self) -> None:
         from tearsheet.chat import filings
@@ -2504,6 +2512,21 @@ class Server:
                 index.close()
         except Exception:  # noqa: BLE001 - the next start tries again; a search says it's not ready
             log.exception("the search index couldn't be brought up to date")
+
+    def _fill_ask_figures(self) -> None:
+        """Work out again what older methods saved, so a question about the whole index needn't
+        wait for it. A question works out for itself what is missing."""
+        from tearsheet.chat import restated
+
+        try:
+            if self.ask_index_thread is not None:
+                self.ask_index_thread.join()  # one at a time: the search index is needed first
+            if not self.ask_index_stop.is_set():
+                restated.fill_apart(self.paths.db, self.paths.raw, self.ask_index_stop)
+        except Exception:  # noqa: BLE001 - the next start tries again
+            log.exception("the older measures couldn't be worked out again")
+        finally:
+            restated.filled.set()
 
     def _ask_blocked(self) -> str | None:
         if self._safety_running():

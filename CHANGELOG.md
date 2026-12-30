@@ -12,6 +12,9 @@ All notable changes to Tearsheet are listed here. The format follows
   the filings, each figure with its source. Fast answers from what is saved on your Mac. In depth
   also checks SEC for new filings and checks the answer a second time. It is general research, not
   personal advice.
+- Ask works out the debt, earnings per share and score parts of older reports again with the newest
+  rules, from the filings each report read, and says so where they differ. The reports themselves
+  never change.
 - Chats beside Reports in the sidebar: every chat is kept, and can be searched, renamed, pinned to
   the top, and deleted with Undo.
 - [How Tearsheet's results will be judged](docs/how-we-will-judge-it.md): what will count as a pass
