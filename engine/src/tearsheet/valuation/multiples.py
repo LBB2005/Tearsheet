@@ -5,14 +5,20 @@ are dropped first, then the top and bottom 10% of the rest (rounded down). The h
 of the rest × the company's earnings per share is the P/E value. EV/EBIT follows the same
 steps, and its result × the company's EBIT, minus the DCF's bridge items, ÷ shares is the
 EV/EBIT value. Each is valid with at least 5 peers left and the company's own figure above
-zero. The method value is the mean of the valid ones.
+zero. The method value is the mean of the valid ones. EV/EBIT needs the debt: it is left out for a
+company, and for a peer, whose debt is missing from its filings' data.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from tearsheet.valuation.common import MethodValue, ValuationInputs
+from tearsheet.valuation.common import (
+    DEBT_MISSING,
+    MethodValue,
+    ValuationInputs,
+    debt_is_missing,
+)
 
 METHOD = "multiples"
 
@@ -71,7 +77,11 @@ def multiples(
     trim, minimum = float(rules["trim_share"]), int(rules["min_peers"])
     others = [p for p in peers if p.cik != company.cik]
     pe, pe_n, pe_multiple = _pe(company, others, trim, minimum)
-    ev, ev_n, ev_multiple = (None, 0, None) if pe_only else _ev_ebit(company, others, trim, minimum)
+    known = [p for p in others if not debt_is_missing(p, settings)]
+    ev, ev_n, ev_multiple = (None, 0, None) if pe_only else _ev_ebit(company, known, trim, minimum)
+    missing = not pe_only and debt_is_missing(company, settings)
+    if missing:
+        ev = None
     valid = [v for v in (pe, ev) if v is not None]
     details = {
         "pe_value": pe,
@@ -81,11 +91,15 @@ def multiples(
         "pe_multiple": pe_multiple,
         "ev_ebit_multiple": ev_multiple,
     }
+    if missing:
+        details["debt_missing"] = True
     if not valid:
         return MethodValue(
             "pe" if pe_only else METHOD,
             None,
-            f"fewer than {minimum} peers with positive earnings, or the company's own earnings are zero or below",
+            DEBT_MISSING
+            if missing and company.ebit and company.ebit > 0
+            else f"fewer than {minimum} peers with positive earnings, or the company's own earnings are zero or below",
             details,
         )
     return MethodValue("pe" if pe_only else METHOD, sum(valid) / len(valid), None, details)

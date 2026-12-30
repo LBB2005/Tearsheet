@@ -81,10 +81,33 @@ def test_capital_discipline_balance_sheet_and_earnings_quality():
 def test_the_edge_rules():
     m = compute_metrics(replace(BASE, depreciation_amortization=-250.0))  # EBITDA of zero
     assert m["net_debt_to_ebitda"].value == math.inf  # ranks worst (lower is better)
-    m = compute_metrics(replace(BASE, interest_expense=None))
+    m = compute_metrics(replace(BASE, interest_expense=None, total_debt=None))
     assert m["interest_coverage"].value == math.inf  # no interest expense ranks best
     m = compute_metrics(replace(BASE, net_income=-5.0))
     assert m["operating_cash_flow_to_net_income"].value is None
+
+
+def test_no_interest_found_ranks_best_only_without_debt():
+    none = replace(BASE, interest_expense=None)
+    assert compute_metrics(none)["interest_coverage"].value is None
+    for debt in (None, 0.0):
+        m = compute_metrics(replace(none, total_debt=debt, total_debt_year_ago=None))
+        assert m["interest_coverage"].value == math.inf
+
+
+def test_debt_that_is_not_known_leaves_out_what_needs_it():
+    m = compute_metrics(replace(BASE, total_debt=None), debt_missing=True)
+    for name in ("return_on_invested_capital", "ebit_to_ev", "sales_to_ev", "net_debt_to_ebitda"):
+        assert m[name].value is None and "debt" in m[name].note, name
+        assert m[name].inputs["debt_missing"] is True
+    assert m["ebit_to_ev"].inputs["enterprise_value"] is None
+    assert m["net_debt_to_ebitda"].inputs["net_debt"] is None
+    assert m["net_debt_to_ebitda"].inputs["ebitda"] is not None
+    assert m["interest_coverage"].value is not None
+    assert m["operating_margin"].value is not None
+    # Banks and insurers leave them out for their own reason.
+    bank = compute_metrics(BASE, financial_class="bank", debt_missing=True)
+    assert "banks" in bank["ebit_to_ev"].note
 
 
 def test_missing_inputs_give_no_value():

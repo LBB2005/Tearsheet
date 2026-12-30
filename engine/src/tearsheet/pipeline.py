@@ -85,6 +85,7 @@ from tearsheet.valuation.common import (
     MethodValue,
     ValuationInputs,
     cost_of_equity,
+    debt_is_missing,
     median,
     percentile_value,
 )
@@ -1679,7 +1680,11 @@ class Run:
                 market_value=market_value,
                 momentum=momentum(self.store, cik, self._closes_to(cik)),
             )
-            m.metrics = compute_metrics(inputs, financial_class=m.financial_class)
+            m.metrics = compute_metrics(
+                inputs,
+                financial_class=m.financial_class,
+                debt_missing=debt_is_missing(inputs, self.method.valuation),
+            )
             m.volatility = volatility(self.store.log_returns(cik, up_to=self._closes_to(cik)))
             m.total_return_12m = twelve_month_return(self.store, cik, self._closes_to(cik))
             m.dividend_yield = dividend_yield(self.store, cik, price_day, price)
@@ -1772,8 +1777,13 @@ class Run:
             free_cash_flow=fcf,
             free_cash_flow_3y_average=sum(recent) / len(recent) if recent else None,
             dividend_yield=m.dividend_yield,
-            invested_capital=c.invested_capital(),
+            invested_capital=None
+            if debt_is_missing(c, self.method.valuation)
+            else c.invested_capital(),
             common_equity=c.common_equity,
+            average_common_equity=m.metrics["return_on_equity"].inputs.get("average_common_equity")
+            if "return_on_equity" in m.metrics
+            else None,
             return_on_equity=m.metrics["return_on_equity"].value
             if "return_on_equity" in m.metrics
             else None,

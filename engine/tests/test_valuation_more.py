@@ -7,7 +7,8 @@ from dataclasses import replace
 import pytest
 
 from tearsheet.methodology import load
-from tearsheet.valuation.common import GroupStats
+from tearsheet.valuation.combine import combine
+from tearsheet.valuation.common import GroupStats, MethodValue
 from tearsheet.valuation.financials import methods_for, price_to_ffo
 from tearsheet.valuation.multiples import harmonic_trimmed, multiples
 from tearsheet.valuation.residual_income import residual_income
@@ -41,6 +42,72 @@ def test_residual_income_is_not_meaningful_without_book_value():
         settings=SETTINGS,
     )
     assert not result.valid and "book value" in result.reason
+
+
+@pytest.mark.parametrize(
+    "book, return_on_equity",
+    [
+        (500.0, 26.0),  # average book value near zero: compounding it for ten years explodes
+        (6500.0, -8.6),  # average book value below zero: a real profit reads as a huge loss
+        (300.0, 1.01),  # earns back more than its whole book value in a year
+    ],
+)
+def test_residual_income_is_not_meaningful_when_book_value_no_longer_measures_the_business(
+    book, return_on_equity
+):
+    result = residual_income(
+        replace(BANK, common_equity=book, return_on_equity=return_on_equity, payout=0.0),
+        GroupStats(median_return_on_equity=0.3),
+        cost_of_equity=0.135,
+        settings=SETTINGS,
+    )
+    assert not result.valid
+    assert "return on equity" in result.reason
+
+
+def test_residual_income_counts_up_to_and_at_the_return_on_equity_line():
+    stats = GroupStats(median_return_on_equity=0.3)
+    for roe in (0.95, 1.0):
+        result = residual_income(
+            replace(BANK, return_on_equity=roe), stats, cost_of_equity=0.135, settings=SETTINGS
+        )
+        assert result.value == pytest.approx(ri_by_hand(600.0, roe, 0.3, 0.4, 0.135, 10.0))
+
+
+def test_residual_income_is_not_meaningful_on_average_book_value_below_zero():
+    # A small profit on an average just below zero can read as a modest loss, inside the line.
+    result = residual_income(
+        replace(BANK, average_common_equity=-50.0, return_on_equity=-0.4),
+        GroupStats(median_return_on_equity=0.3),
+        cost_of_equity=0.135,
+        settings=SETTINGS,
+    )
+    assert not result.valid and "average book value" in result.reason
+
+
+def test_rules_stored_before_the_line_keep_the_value_they_gave():
+    before = {**SETTINGS, "residual_income": {"years": 10}}
+    result = residual_income(
+        replace(BANK, average_common_equity=300.0, return_on_equity=2.0),
+        GroupStats(median_return_on_equity=0.3),
+        cost_of_equity=0.135,
+        settings=before,
+    )
+    assert result.value == pytest.approx(ri_by_hand(600.0, 2.0, 0.3, 0.4, 0.135, 10.0))
+
+
+def test_a_left_out_residual_income_value_never_reaches_the_estimate():
+    left_out = residual_income(
+        replace(BANK, return_on_equity=26.0),
+        GroupStats(median_return_on_equity=0.3),
+        cost_of_equity=0.135,
+        settings=SETTINGS,
+    )
+    others = [MethodValue("dcf", 100.0, None), MethodValue("multiples", 110.0, None)]
+    combined = combine([others[0], left_out, others[1]], SETTINGS, terminal_share=None)
+    assert combined.value == 105.0
+    assert "method_spread" not in combined.triggers
+    assert "2,600%" in left_out.reason and "100% limit" in left_out.reason
 
 
 def test_payout_is_kept_between_0_and_1():

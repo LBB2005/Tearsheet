@@ -5,7 +5,7 @@ balance items are the latest reported value; "average" is the mean of the latest
 the value 12 months earlier. Each metric keeps its inputs, so the report can show its working.
 
 Shared terms: EBIT is operating income; EBITDA is EBIT plus depreciation and amortization;
-total debt is short- and long-term debt, not counting leases; cash includes short-term
+total debt is short- and long-term debt and finance leases, not operating leases; cash includes short-term
 investments; enterprise value is market value of all share classes + total debt + lease
 liabilities + minority interest + preferred stock − cash; invested capital is total equity +
 total debt + lease liabilities − cash.
@@ -156,7 +156,20 @@ def _mean(a: float | None, b: float | None) -> float | None:
     return None if a is None or b is None else (a + b) / 2
 
 
-def compute_metrics(c: CompanyInputs, *, financial_class: str = "") -> dict[str, Metric]:
+# Metrics that count debt, left out for a company whose debt is not known.
+NEEDS_DEBT = (
+    "return_on_invested_capital",
+    "ebit_to_ev",
+    "sales_to_ev",
+    "net_debt_to_ebitda",
+)
+
+
+def compute_metrics(
+    c: CompanyInputs, *, financial_class: str = "", debt_missing: bool = False
+) -> dict[str, Metric]:
+    """The metrics for one company. `debt_missing`: it has debt that was not found in its
+    filings' data (valuation.common.debt_is_missing)."""
     ev = c.enterprise_value
     tax = tax_rate(c.income_tax, c.pretax_income)
     ic_avg = _mean(c.invested_capital(), c.invested_capital(year_ago=True))
@@ -247,7 +260,9 @@ def compute_metrics(c: CompanyInputs, *, financial_class: str = "") -> dict[str,
     else:
         nd_ebitda = net_debt / ebitda
     out["net_debt_to_ebitda"] = m("net_debt_to_ebitda", nd_ebitda, net_debt=net_debt, ebitda=ebitda)
-    if c.ebit is None:
+    # With debt there is interest, whether or not a figure was found for it.
+    interest_unknown = not c.interest_expense and bool(c.total_debt)
+    if c.ebit is None or interest_unknown:
         coverage = None
     elif not c.interest_expense:
         coverage = math.inf  # no interest expense ranks best
@@ -256,6 +271,8 @@ def compute_metrics(c: CompanyInputs, *, financial_class: str = "") -> dict[str,
     out["interest_coverage"] = m(
         "interest_coverage", coverage, ebit=c.ebit, interest_expense=c.interest_expense
     )
+    if interest_unknown:
+        out["interest_coverage"].inputs["interest_unknown"] = True
     out["accruals_to_assets"] = m(
         "accruals_to_assets",
         _ratio(
@@ -280,6 +297,11 @@ def compute_metrics(c: CompanyInputs, *, financial_class: str = "") -> dict[str,
         net_income=c.net_income,
     )
 
+    if debt_missing:
+        for name in NEEDS_DEBT:
+            unknown = ("enterprise_value", "net_debt", "average_invested_capital")
+            inputs = {k: None if k in unknown else v for k, v in out[name].inputs.items()}
+            out[name] = Metric(name, None, inputs | {"debt_missing": True}, "debt was not found")
     if financial_class in ("bank", "insurer"):
         for name in LEFT_OUT_FOR_FINANCIALS:
             out[name] = Metric(name, None, out[name].inputs, "left out for banks and insurers")

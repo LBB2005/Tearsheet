@@ -24,6 +24,15 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
+from tearsheet.debt import (
+    ALL_LONG_TERM,
+    DEBT_TAGS,
+    LEASE_TAGS,
+    LONG_TERM,
+    debt_lines,
+    finance_leases,
+)
+
 # Standard items and their tags, in order of preference. FLOW items are durations summed to
 # trailing 12 months; AVERAGE items are durations read for the latest period (weighted share
 # counts, per-share figures); BALANCE items are instants.
@@ -61,6 +70,10 @@ FLOW: dict[str, tuple[str, ...]] = {
         "InterestExpenseDebt",
         "InterestAndDebtExpense",
     ),
+    # Interest for a company that files no interest expense: the cash paid, and interest expense
+    # less interest income (below zero when it is a cost).
+    "interest_paid": ("InterestPaidNet", "InterestPaid"),
+    "net_interest": ("InterestIncomeExpenseNet", "InterestIncomeExpenseNonoperatingNet"),
     "depreciation_amortization": (
         "DepreciationDepletionAndAmortization",
         "DepreciationAmortizationAndAccretionNet",
@@ -128,15 +141,6 @@ BALANCE: dict[str, tuple[str, ...]] = {
         "MarketableSecuritiesCurrent",
         "AvailableForSaleSecuritiesDebtSecuritiesCurrent",
     ),
-    "debt_current": ("DebtCurrent",),
-    "long_term_debt_current": ("LongTermDebtCurrent",),
-    "commercial_paper": ("CommercialPaper",),
-    "short_term_borrowings": ("ShortTermBorrowings",),
-    "long_term_debt_noncurrent": (
-        "LongTermDebtNoncurrent",
-        "LongTermDebtAndCapitalLeaseObligations",
-    ),
-    "long_term_debt_total": ("LongTermDebt",),
     "lease_liability_total": ("OperatingLeaseLiability",),
     "lease_liability_current": ("OperatingLeaseLiabilityCurrent",),
     "lease_liability_noncurrent": ("OperatingLeaseLiabilityNoncurrent",),
@@ -146,6 +150,10 @@ DEI_BALANCE: dict[str, tuple[str, ...]] = {
     "shares_outstanding": ("EntityCommonStockSharesOutstanding",),
 }
 SHARE_ITEMS = {"diluted_shares", "shares_outstanding"}
+# A share count filed again is taken as split when it changed by a whole number, this closely.
+SPLIT_MATCH = 0.02
+MAX_SPLIT = 50
+UNITS_CHECKED = timedelta(days=800)
 PER_SHARE_ITEMS = {"diluted_eps"}
 
 # Share counts filed in the wrong scale: McDonald's 2025-26 reports give 711.1 diluted shares
@@ -170,6 +178,9 @@ YEAR_TOLERANCE = timedelta(days=45)
 # A tag whose newest value is this much older than the newest value of any tag for the
 # item is stale (a tag the company stopped using).
 STALE_TAG = timedelta(days=400)
+# Balance sheet lines dated this close together are from one balance sheet (a 52-week year's
+# last day and the month's).
+SAME_DATE = timedelta(days=10)
 
 
 def _days(start: date, end: date) -> int:
@@ -232,6 +243,30 @@ def _parse_rows(rows: list[dict[str, Any]], as_of: date) -> list[_Fact]:
     return sorted(best.values(), key=lambda f: (f.end, f.start or f.end))
 
 
+def _refiled(rows: list[dict[str, Any]], as_of: date) -> list[tuple[date, date, float]]:
+    """(filed, filed again, new ÷ old) for each period a later report states again."""
+    periods: dict[tuple[str, str], list[tuple[date, float]]] = {}
+    for row in rows:
+        filed = date.fromisoformat(row["filed"])
+        if filed <= as_of and row.get("start") and row.get("val") and not _is_proxy(row):
+            periods.setdefault((row["start"], row["end"]), []).append((filed, float(row["val"])))
+    out = []
+    for filings in periods.values():
+        filings.sort()
+        for (first, old), (again, new) in zip(filings, filings[1:], strict=False):
+            if first < again:
+                out.append((first, again, new / old))
+    return out
+
+
+def _split_ratio(ratio: float) -> float | None:
+    """1 for a share count that didn't change, or the whole-number split or reverse split it
+    shows; None for a change of any other size."""
+    whole = round(ratio if ratio >= 1 else 1 / ratio)
+    clean = float(whole) if ratio >= 1 else 1 / whole
+    return clean if whole <= MAX_SPLIT and abs(ratio / clean - 1) <= SPLIT_MATCH else None
+
+
 def newest_period(company_facts: dict[str, Any], *, as_of: date) -> date | None:
     """The end of the newest period in a company-facts file (by total assets or revenue),
     counting only facts filed by the run date."""
@@ -269,8 +304,9 @@ class Financials:
         self.name = company_facts.get("entityName", "")
         # Plain-language notes on any filed value the code put right (a share count's scale).
         self.corrections: list[str] = []
-        self._split_factor = split_factor or (lambda after, up_to: 1.0)
+        self._recorded_splits = split_factor or (lambda after, up_to: 1.0)
         self._tags: dict[str, dict[str, list[_Fact]]] = {}
+        refiled: list[tuple[date, date, float]] = []
         for ns in ("us-gaap", "dei"):
             for tag, entry in (company_facts.get("facts", {}).get(ns) or {}).items():
                 units = entry.get("units") or {}
@@ -278,6 +314,9 @@ class Financials:
                 if rows is None and units:
                     rows = next(iter(units.values()))
                 self._tags[tag] = {"facts": _parse_rows(rows or [], as_of)}
+                if tag in AVERAGE["diluted_shares"] + BASIC_SHARES_TAGS:
+                    refiled += _refiled(rows or [], as_of)
+        self._unit_changes = self._unrecorded(refiled)
 
     # --- choosing a tag ---------------------------------------------------------------------
 
@@ -440,9 +479,43 @@ class Financials:
                 else f"{pretax.tag} + 0 interest"
             )
             return Value("operating_income", pretax.value + add, tag, pretax.end, pretax.filed)
+        if item == "interest_expense":
+            return self._interest_expense(ending_by)
         if item in FLOW:
             return self._ttm_item(item, ending_by, adjust)
         raise KeyError(item)
+
+    def _interest_expense(self, ending_by: date | None) -> Value | None:
+        """Interest expense as filed. About 60 S&P 500 companies file none under its own name,
+        only the interest they paid or a net figure (Charter, T-Mobile). Interest expense is at
+        least the net figure and close to what was paid, so the larger of the two is used."""
+        filed = self._ttm_item("interest_expense", ending_by)
+        if filed and filed.value > 0:
+            return filed
+        paid = self._ttm_item("interest_paid", ending_by)
+        net = self._ttm_item("net_interest", ending_by)
+        others = [v for v in (paid, net and net.scaled(-1.0)) if v and v.value > 0]
+        if others:
+            newest = max(v.end for v in others)
+            best = max((v for v in others if v.end == newest), key=lambda v: v.value)
+            note = (
+                "The filings' data gives no interest expense, so "
+                + ("the interest paid" if best is paid else "net interest expense")
+                + " over the past 12 months was used."
+            )
+            if ending_by is None and note not in self.corrections:
+                self.corrections.append(note)
+            return Value(
+                "interest_expense",
+                best.value,
+                best.tag,
+                best.end,
+                best.filed,
+                best.start,
+                best.accn,
+            )
+        # Filed as a negative number by a company that writes its costs that way.
+        return filed.scaled(-1.0) if filed and filed.value < 0 else filed
 
     def ttm_tags(self, tags: tuple[str, ...], *, item: str = "custom") -> Value | None:
         """Trailing 12 months for a tag list given at run time (the FFO tags in valuation.yaml)."""
@@ -544,41 +617,7 @@ class Financials:
     def _composite(self, item: str, near: date | None) -> Value | None:
         get = lambda name: self._instant(name, BALANCE[name], near)  # noqa: E731
         if item == "total_debt":
-            noncurrent = get("long_term_debt_noncurrent")
-            parts = []
-            if noncurrent:
-                parts.append(noncurrent)
-                current = get("debt_current")
-                if current:
-                    parts.append(current)
-                else:
-                    parts += [
-                        v
-                        for v in (
-                            get("long_term_debt_current"),
-                            get("commercial_paper"),
-                            get("short_term_borrowings"),
-                        )
-                        if v
-                    ]
-            else:
-                total = get("long_term_debt_total")
-                parts += [
-                    v for v in (total, get("commercial_paper"), get("short_term_borrowings")) if v
-                ]
-                if not total:
-                    current = get("debt_current")
-                    if current:
-                        parts = [current]
-            if not parts:
-                return None
-            return Value(
-                item,
-                sum(p.value for p in parts),
-                " + ".join(p.tag for p in parts),
-                max(p.end for p in parts),
-                max(p.filed for p in parts),
-            )
+            return self._total_debt(near)
         if item == "lease_liabilities":
             total = get("lease_liability_total")
             if total:
@@ -607,6 +646,96 @@ class Financials:
                 max(p.filed for p in parts),
             )
         raise KeyError(item)
+
+    def _total_debt(self, near: date | None) -> Value | None:
+        """Total debt at the newest balance sheet, or at the one closest to `near`: the debt
+        lines and the finance leases not already inside them (debt.py)."""
+        debt = self._debt_lines(near)
+        if debt is None and near is not None and self._debt_lines(None):
+            return None  # that day's debt wasn't found: its leases alone would be too little
+        day = debt.end if debt else near or self._company_latest()
+        if day is None:
+            return debt
+        # Many companies file their leases only once a year: the last figures by that day.
+        leases = self._last_filed(LEASE_TAGS, day)
+        both = self._last_filed(LONG_TERM, day, every=True)
+        used = debt.tag.split(" + ") if debt else []
+        add = finance_leases(
+            {t: f.value for t, f in leases.items()},
+            used,
+            both and {t: f.value for t, f in both.items()},
+        )
+        if add is None:
+            return debt
+        newest = max(leases.values(), key=lambda f: f.filed)
+        if debt is None:
+            return Value("total_debt", add[1], add[0], newest.end, newest.filed)
+        return Value(
+            "total_debt",
+            debt.value + add[1],
+            f"{debt.tag} + {add[0]}",
+            debt.end,
+            max(debt.filed, newest.filed),
+        )
+
+    def _last_filed(
+        self, tags: tuple[str, ...], day: date, *, every: bool = False
+    ) -> dict[str, _Fact]:
+        """These tags' values at the last date by `day`, no more than STALE_TAG before it, that
+        has any of them (`every`: all of them)."""
+        by_day: dict[date, dict[str, _Fact]] = {}
+        for tag in tags:
+            for f in self._facts(tag):
+                if f.start is None and day - STALE_TAG <= f.end <= day + SAME_DATE:
+                    by_day.setdefault(f.end, {})[tag] = f
+        days = [d for d, found in by_day.items() if not every or len(found) == len(tags)]
+        return by_day[max(days)] if days else {}
+
+    def _debt_lines(self, near: date | None) -> Value | None:
+        """The debt lines, all from one date: the newest, or the one closest to `near`. When the
+        newest filing gives no long-term debt, the newest earlier date that does is used whole."""
+        filed = {t: [f for f in self._facts(t) if f.start is None] for t in DEBT_TAGS}
+        days = {f.end for facts in filed.values() for f in facts}
+        if near is not None:
+            order = sorted(
+                (d for d in days if abs((d - near).days) <= YEAR_TOLERANCE.days),
+                key=lambda d: abs((d - near).days),
+            )
+        else:
+            newest = self._company_latest() or max(days, default=None)
+            if newest is None:
+                return None
+            order = sorted((d for d in days if newest - d <= STALE_TAG), reverse=True)
+        first: list[tuple[str, _Fact]] | None = None
+        for day in order:
+            at: dict[str, _Fact] = {}
+            for tag, facts in filed.items():
+                close = [f for f in facts if abs((f.end - day).days) <= SAME_DATE.days]
+                if close:
+                    at[tag] = min(close, key=lambda f: abs((f.end - day).days))
+            lines, whole = debt_lines({t: f.value for t, f in at.items()})
+            found = [(t, at[t]) for t, _ in lines]
+            if whole:
+                if first is not None:
+                    today, then = (sum(f.value for _, f in x) for x in (first, found))
+                    long_term = [f.value for t, f in found if t in ALL_LONG_TERM]
+                    if then < today or (long_term and not sum(long_term)):
+                        break  # today's current part is all of it
+                first = found
+                break
+            if first is None and found:
+                first = found
+                if not sum(f.value for _, f in found):
+                    break  # repaid
+        if not first:
+            return None
+        return Value(
+            "total_debt",
+            sum(f.value for _, f in first),
+            " + ".join(t for t, _ in first),
+            max(f.end for _, f in first),
+            max(f.filed for _, f in first),
+        )
 
     COMPOSITES = ("total_debt", "lease_liabilities", "cash")
 
@@ -695,6 +824,55 @@ class Financials:
         return (now.value + before.value) / 2
 
     # --- split adjustment -------------------------------------------------------------------
+
+    def _unrecorded(self, refiled: list[tuple[date, date, float]]) -> dict[date, float]:
+        """Where the filings' own share counts disagree with the recorded splits: the day of the
+        first filing in the new units, and what the recorded splits must be multiplied by for
+        anything filed before it. The price data can miss a split, or record a spin-off as one
+        (its ratio fits the price, but nobody's shares changed)."""
+        recent = [r for r in refiled if r[1] >= self.as_of - UNITS_CHECKED]
+        pairs = [(a, b, change) for a, b, ratio in recent if (change := _split_ratio(ratio))]
+        filings = sorted({day for a, b, _ in pairs for day in (a, b)})
+        found: dict[date, float] = {}
+        unplaced: list[float] = []
+
+        def same(x: float, y: float) -> bool:
+            return abs(x / y - 1) <= SPLIT_MATCH
+
+        while True:
+            left = []  # what the splits known so far don't explain
+            for a, b, change in pairs:
+                known = self._recorded_splits(a, b)
+                for day, factor in found.items():
+                    known *= factor if a < day <= b else 1.0
+                left.append((a, b, change / known))
+            unexplained = [
+                x for x in left if not same(x[2], 1) and not any(same(x[2], u) for u in unplaced)
+            ]
+            if not unexplained:
+                return found
+            missing = min(unexplained, key=lambda x: (x[1], x[0]))[2]
+            shows = [x for x in unexplained if same(x[2], missing)]
+            # The change falls inside every pair that shows it and no pair that shows none.
+            first, last = max(a for a, _, _ in shows), min(b for _, b, _ in shows)
+            days = [
+                d
+                for d in filings
+                if first < d <= last and not any(a < d <= b for a, b, x in left if same(x, 1))
+            ]
+            if days and days[-1] not in found:
+                found[days[-1]] = missing
+            else:
+                unplaced.append(missing)
+
+    def _split_factor(self, filed: date, up_to: date) -> float:
+        """New shares per old share between a filing and a day: the recorded splits, put right
+        where the filings' share counts show otherwise."""
+        factor = self._recorded_splits(filed, up_to)
+        for first_in_new_units, missing in self._unit_changes.items():
+            if filed < first_in_new_units:
+                factor *= missing
+        return factor
 
     def shares(self, item: str, *, price_date: date, year_ago: bool = False) -> Value | None:
         """A share count or per-share value in the shares of `price_date`, the day the price beside

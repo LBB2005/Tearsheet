@@ -82,7 +82,8 @@ def restore_infinite(
     if value is not None or (financial and name in LEFT_OUT_FOR_FINANCIALS):
         return value
     if name == "interest_coverage":
-        if inputs.get("ebit") is not None and not inputs.get("interest_expense"):
+        unknown = inputs.get("interest_unknown")  # there is debt, so there is interest
+        if inputs.get("ebit") is not None and not inputs.get("interest_expense") and not unknown:
             return math.inf
     elif name == "net_debt_to_ebitda":
         ebitda = inputs.get("ebitda")

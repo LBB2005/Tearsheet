@@ -3,7 +3,8 @@
 Free cash flow to the whole firm after stock-based pay (already a cost inside EBIT). Revenue
 grows at the 3-year rate, capped at the peer group's 90th percentile and floored at −10%, held
 for years 1-5 and faded in a straight line to the terminal rate by year 10. The margin moves in
-a straight line from today's (EBIT plus operating lease cost) to the peer median by year 5.
+a straight line from today's (EBIT plus operating lease cost) to the peer median by year 5, but
+at most doubles or halves on the way: a distributor on a 2% margin does not become a drug maker.
 Reinvestment is the revenue increase ÷ the peer median sales-to-capital ratio. Terminal growth
 is the lower of 2.5% and the 10-year yield, and the discount rate must exceed it by 3 points.
 """
@@ -13,11 +14,13 @@ from __future__ import annotations
 from typing import Any
 
 from tearsheet.valuation.common import (
+    DEBT_MISSING,
     GroupStats,
     MethodValue,
     ValuationInputs,
     cost_of_debt,
     cost_of_equity,
+    debt_is_missing,
 )
 
 METHOD = "dcf"
@@ -60,10 +63,17 @@ def dcf(
         return MethodValue(METHOD, None, "no revenue or operating income")
     if c.shares <= 0:
         return MethodValue(METHOD, None, "no share count")
+    if debt_is_missing(c, settings):
+        return MethodValue(METHOD, None, DEBT_MISSING)
     sales_to_capital = stats.median_sales_to_capital or c.sales_to_capital
     if not sales_to_capital or sales_to_capital <= 0:
         return MethodValue(METHOD, None, "no sales-to-capital ratio for reinvestment")
     target_margin = stats.median_margin if stats.median_margin is not None else margin0
+    # A run made before method version 7 has no limit in its stored rules. It keeps its numbers
+    # when it is resumed or replayed. A margin of zero or below has nothing to double.
+    limit = s.get("max_margin_change")
+    if limit is not None and margin0 > 0:
+        target_margin = min(max(target_margin, margin0 / float(limit)), margin0 * float(limit))
 
     growth = c.revenue_growth_3y if c.revenue_growth_3y is not None else 0.0
     growth = max(growth, float(s["growth_floor"]))

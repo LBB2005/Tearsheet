@@ -23,6 +23,7 @@ from tearsheet.export import style
 from tearsheet.export.data import LABEL, ExportData, Figure, day_text
 from tearsheet.export.data import METHOD_LABELS as LABELS
 from tearsheet.render import METRIC_KINDS
+from tearsheet.valuation.common import DEBT_MISSING
 from tearsheet.wording import PRICES_LINE
 
 BLUE = "#0000FF"
@@ -1037,6 +1038,12 @@ def _assumption_rows(method: str, rules: dict[str, Any]) -> list[tuple[str, str,
         below = f"{gap * 100:.0f} points" if isinstance(gap, int | float) else "a margin"
         terminal_cap = dcf.get("terminal_growth_cap")
         lower = f"{terminal_cap:.1%}" if isinstance(terminal_cap, int | float) else "the cap"
+        change = dcf.get("max_margin_change")
+        held = (
+            f"; at most {change:g} times today's margin, and at least 1/{change:g} of it"
+            if isinstance(change, int | float)
+            else ""
+        )
         return [
             (
                 "growth",
@@ -1057,7 +1064,7 @@ def _assumption_rows(method: str, rules: dict[str, Any]) -> list[tuple[str, str,
                 "target_margin",
                 f"Operating margin by year {dcf.get('margin_years', 5)}",
                 "pct",
-                "The peer median, reached in a straight line",
+                f"The peer median, reached in a straight line{held}",
             ),
             (
                 "sales_to_capital",
@@ -1230,6 +1237,10 @@ def _assumptions(b: _Book, ws, r: int) -> int:
             ws.write(r, 4, f"Not used: {reason}" if reason else "Not used", b.f["muted"])
             r += 1
             continue
+        if m.get("value") is None and m.get("reason"):
+            ws.write(r, 4, f"Not used: {m['reason']}", b.f["muted"])
+        elif details.get("debt_missing"):
+            ws.write(r, 4, f"P/E only. EV/EBIT is not used: {DEBT_MISSING}", b.f["muted"])
         r += 1
         rows(details, _assumption_rows(code, rules))
     ws.write(r, 1, "12-month range", b.f["bold"])
