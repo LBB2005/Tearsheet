@@ -207,7 +207,8 @@ _PLURAL = re.compile(
 # "Apple's 2025 sales": a year as a word before what it is the year of.
 _YEAR_OF = re.compile(
     r"^\s+(?:sales|revenues?|results?|profits?|net|operating|fiscal|annual|report|filing|10-K|margins?"
-    r"|earnings|income|costs?|cash|capital|spending|figures?|guidance|forecast|plan)\b"
+    r"|earnings|income|costs?|cash|capital|spending|figures?|guidance|forecast|plan|gains?|gross"
+    r"|growth|losses|loss|rise|increase|decline|drop|jump|demand|performance)\b"
 )
 _QUARTER = re.compile(
     r"\bQ([1-4])\b|\b([1-4])Q\d*\b|\b(first|second|third|fourth)[\s-]quarter\b", re.I
@@ -453,7 +454,7 @@ _BEFORE_DATE = re.compile(
     re.I,
 )
 _A_YEAR = re.compile(
-    r"(?:(?:fiscal|calendar)\s+)?(?:year\s+)?((?:19|20)\d\d)(?:\s*(?:to|and|-|–)\s*((?:19|20)\d\d))?",
+    r"(?:(?:fiscal|calendar|early|mid|late|spring|summer|autumn|fall|winter)[\s-]+)?(?:year\s+)?((?:19|20)\d\d)(?:\s*(?:to|and|-|–)\s*((?:19|20)\d\d))?",
     re.I,
 )
 _MILLIONS = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+)(?:\.\d+)?\smillion\b")
@@ -516,6 +517,10 @@ _NEXT_THOUGHT = re.compile(
     r"[,;:()]|\s[–—-]\s|\b(?:but|though|although|while|which|even|as\s+well|despite|however)\b",
     re.I,
 )
+
+
+# Words for which part of its accounts a figure sits in, which every company has.
+_WHERE = {"outs", "insi", "item", "ever", "oper", "runn", "part", "side", "main", "ordi"}
 
 
 def _roots(text: str) -> set[str]:
@@ -856,7 +861,7 @@ class LineChecks:
             parts = [p for p in _NEXT_THOUGHT.split(cause) if _roots(p)]
             if not parts:
                 continue
-            said = _roots(parts[-1] if plain.startswith(cause) else parts[0])
+            said = _roots(parts[-1] if plain.startswith(cause) else parts[0]) - _WHERE
             if len(said & there) * 2 < len(said):
                 return ["a reason its source doesn't give"]
         return []
@@ -1288,7 +1293,9 @@ class LineChecks:
             there += f"{simple_text(self.question)} "
         for word in self._capitals(self._unnamed(text)):
             plain = simple_text(re.sub(r"['’]s$", "", word))
-            if plain and f" {plain} " not in there:
+            # "PCs" and "PC-related", when the source has "PC".
+            forms = {plain, simple_text(re.sub(r"(?<=[A-Z])s$|(?<=[A-Z])-[a-z]+$", "", word))}
+            if plain and not any(f" {f} " in there for f in forms):
                 return [f"a name that isn't in its source: {word}"]
         return []
 

@@ -96,6 +96,7 @@ def opened(line: Line, question: str, stocks: Sequence[Stock], *, own: bool = Fa
             if who
             else "Nobody can know which stock will do best, and Tearsheet makes no guess."
         )
+        more = "" if who else "What it can show is which score highest on its rules today."
     elif _YES_OR_NO.search(question) and len(stocks) == 1 and stocks[0].rating:
         s, side = stocks[0], asked_side(question)
         a = f"a {s.rating}"

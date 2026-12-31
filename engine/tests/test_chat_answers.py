@@ -9,6 +9,7 @@ import re
 import pytest
 
 from tearsheet import watchlist
+from tearsheet.chat.ask import Question
 from tearsheet.chat.checks import Told
 from tearsheet.chat.pack import Figure, Line
 from tearsheet.chat.plan import PlanDraft, resolve
@@ -263,6 +264,24 @@ def test_a_new_figure_in_familiar_words_is_not_a_repeat():
     assert told.again(same)
 
 
+@sync
+async def test_a_line_put_right_after_the_second_check_may_keep_its_figure(two, database):
+    first_try = point("Nvidia", "Sales rose, and Nvidia's score is {{fig:S1.3}}.", "S1")
+    fixed = {**first_try, "text": "Nvidia's sales rose this year, and its score is {{fig:S1.3}}."}
+    marks = answer({"findings": [{"line": 5, "mark": "unsupported", "explanation": "No."}]})
+    ask = two(
+        lines(first_try),
+        marks,
+        lines({"n": 5, **fixed}),
+        answer({"findings": []}),
+        question=Question("Should I buy Nvidia?", mode="depth"),
+        budget=6,
+    )
+    await ask.run()
+    ai = [x for x in ask.lines if x.ai]
+    assert ai and ai[0].text.startswith("Nvidia's sales rose this year")
+
+
 # --- a line that reads right --------------------------------------------------------------------
 
 
@@ -313,6 +332,27 @@ def test_a_money_row_of_a_dollar_table_has_its_dollar_sign(checks):
     found = [v.value for k, v in checks.pack.values.items() if k.startswith(f"fig:{source.id}.")]
     assert {"$35,756 million", "$32,517 million", "$6,970 million"} <= set(found)
     assert not [v for v in found if "14,948" in v and "$" in v]
+
+
+def test_a_name_may_be_a_plural_or_part_of_a_longer_word(checks):
+    checks.pack.add_text(
+        "passage",
+        "Apple, 10-K",
+        "The PC slowdown may continue, Apple says, through mid 2027.",
+        ciks=[AAPL],
+    )
+    id_ = checks.pack.items[-1].id
+    assert checks.check(line("Apple expects a slowdown in PCs.", id_)).line
+    assert checks.check(line("Apple expects its PC-related sales to slow.", id_)).line
+    assert checks.check(line("Apple expects a slowdown in TVs.", id_)).line is None
+    good = {
+        "t": "point",
+        "label": "Mid-2027",
+        "text": "Apple expects it to continue.",
+        "sources": [id_],
+    }
+    assert checks.check(good).line
+    assert checks.check({**good, "label": "Late 2024"}).line is None
 
 
 def test_the_other_two_is_a_count_code_can_check(checks):

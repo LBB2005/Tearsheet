@@ -640,6 +640,11 @@ class Ask:
             struck = await self._check(facts)
             if struck:
                 before = {n: x.text for n, x in struck.items()}
+                # What was struck out hasn't been said, so its place may use the same figures.
+                self._told = Told(self.question.text)
+                for line in self.lines:
+                    if not line.struck:
+                        self._told.add(line)
                 await self._put_right(
                     {
                         n: (
