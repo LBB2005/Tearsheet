@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
 import { block, line, source } from '../test/ask'
-import { cellTone, colourOf, figure, labelText, lineChart, partsOf, rangeScale, richParts, say, sourceName, spread } from './reading'
+import { cellTone, colourOf, dateText, figure, labelText, lineChart, partsOf, rangeScale, richParts, say, sourceName, spread } from './reading'
 
 const lines = (unit: 'price' | 'percent', ...series: [string, [string, number][]][]) =>
   block({ kind: 'line', unit, series: series.map(([ticker, points]) => ({ name: ticker, ticker, points })) as never })
@@ -106,4 +106,15 @@ test('three prices under a range never touch or leave it', () => {
   expect(m - (a + 60)).toBeGreaterThanOrEqual(8)
   expect(z - (m + 60)).toBeGreaterThanOrEqual(8)
   expect(z + 60).toBeLessThanOrEqual(300)
+})
+
+describe('dates', () => {
+  // The app's other pages leave this year out; an answer can be about any year, so it never does.
+  test('every date in an answer has its year, this year’s too', () => {
+    const year = new Date().getFullYear()
+    expect(say(`Filed 3 Nov ${year}, for the year ended 26 Sep ${year - 1}.`)).toBe(`Filed Nov 3, ${year}, for the year ended Sep 26, ${year - 1}.`)
+    expect(sourceName(source({ kind: 'report', date: `${year}-11-05` }))).toBe(`Report, Nov 5, ${year}`)
+    expect(dateText(`${year}-01-02`)).toBe(`Jan 2, ${year}`)
+    expect(dateText('soon')).toBe('soon')
+  })
 })

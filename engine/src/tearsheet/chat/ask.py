@@ -16,9 +16,17 @@ from pydantic import Field
 
 from tearsheet.ai.client import AIBudgetExhausted, AIClient, AISchemaError, Source
 from tearsheet.ai.schemas import Strict
+from tearsheet.chat import again, talk
 from tearsheet.chat import plan as planning
-from tearsheet.chat import talk
-from tearsheet.chat.checks import _SENTENCE, LineChecks, LineReader
+from tearsheet.chat.checks import (
+    _SENTENCE,
+    NOT_FOUND,
+    LineChecks,
+    LineReader,
+    Once,
+    Told,
+    figures_in,
+)
 from tearsheet.chat.download import MOST, Downloaded
 from tearsheet.chat.gather import Gathered, House, gather, read_only, scope_of
 from tearsheet.chat.house import SMALL_LINE, WHY
@@ -34,6 +42,8 @@ log = logging.getLogger(__name__)
 
 NOTHING_HERE = "Nothing saved here answers this."
 NO_WORDS = "No explanation of this passed the checks. Asking it another way may help."
+# An In depth answer whose second check couldn't run, said in the answer itself.
+NOT_CHECKED = "The second check couldn’t run, so this answer was not checked a second time."
 NEEDS_AI = "Explaining this needs the AI, and it couldn’t be reached this time."
 PLAIN = "A written answer couldn’t be made this time, so here is what Tearsheet has saved."
 WHY_IT = "Why"
@@ -114,6 +124,7 @@ class Ask:
         # Made when first needed.
         self._make_ai, self._make_checker = ai, checker
         self.clients: list[AIClient] = []
+        self._checker: AIClient | None = None  # who does the second check
         self.db_path, self.raw_dir, self.index_path = db_path, raw_dir, index_path
         self.lists, self.now, self.events = lists, now, events or Events()
         # Line n is lines[n - 1] while the answer is made; a "gap" keeps the place of one that is
@@ -129,6 +140,7 @@ class Ask:
         # Why the AI couldn't do its part. The answer is finished without it and this said.
         self.trouble: Exception | None = None
         self._checks: LineChecks | None = None
+        self._told = Told()
         self._settled = False
         self._slots: dict[int, int] = {}  # the line that waits for each company's reasons
 
@@ -145,6 +157,8 @@ class Ask:
         if self.trouble is None and not nothing and (found.house is None or self._slots):
             try:
                 await self._write()
+                if self.plan.kind in ("data", "advice"):
+                    await self._look_again()
                 if self.question.mode == "depth" and self.plan.kind not in ("general", "chat"):
                     await self._second_check()
             except asyncio.CancelledError:
@@ -231,6 +245,7 @@ class Ask:
         if self._settled or (found is None and self.plan.kind != "chat"):
             return
         self._settled = True
+        sides: dict[int, Line] = {}
         if found is None:
             self.lines = [x for x in self.lines if x.kind == "say"] or [self._reply()]
             return
@@ -238,12 +253,15 @@ class Ask:
             for cik, n in self._slots.items():
                 if self.lines[n - 1].kind == "gap" or self.lines[n - 1].struck:
                     self._put(n, found.house.why[cik])
+                elif other := found.house.other_side(cik, self.lines[n - 1].text):
+                    sides[id(self.lines[n - 1])] = other
         self.left_out += [x.struck for x in self.lines if x.struck]
-        lines = [x for x in self.lines if x.kind != "gap" and not x.struck]
+        lines = _one_missing([x for x in self.lines if x.kind != "gap" and not x.struck])
         if found.house is None:
             lines = self._rounded_off(lines, found)
         elif found.house.stocks:
             lines.append(Line("note", SMALL_LINE, style="small"))
+        lines = [y for x in lines for y in ((x, sides[id(x)]) if id(x) in sides else (x,))]
         # A heading with nothing under it.
         self.lines = [
             x
@@ -252,6 +270,11 @@ class Ask:
         ]
         if self.check != "none" and not self._facts():
             self.check = "none"
+        if self.check in ("failed", "pending"):
+            small = next((n for n, x in enumerate(self.lines) if x.style == "small"), None)
+            self.lines.insert(
+                len(self.lines) if small is None else small, Line("note", NOT_CHECKED)
+            )
 
     def _reply(self) -> Line:
         """Code's own words when ordinary chat got none from the AI."""
@@ -271,7 +294,16 @@ class Ask:
                 said += [] if said else here
                 return [*said, Line("note", PLAIN), *found.plain, _small()]
             return said or here or [Line("missing", NOTHING_HERE)]
-        lines.insert(0, lines.pop(first))
+        if lines[first].style != "lead" and (words := self._asked_words(found)) is not None:
+            # The AI's own first line didn't hold, and a later one isn't the answer, unless it
+            # gives the very figures.
+            facts = [n for n, x in enumerate(lines) if x.kind == "fact"]
+            same = next(
+                (n for n in facts if figures_in(words.text) & figures_in(lines[n].text)), None
+            )
+            lines.insert(0, words if same is None else lines.pop(same))
+        else:
+            lines.insert(0, lines.pop(first))
         lines[0].style, lines[0].label = "lead", None
         lines[0].text = lead_words(lines[0].text)
         if not any(x.kind == "show" for x in lines):
@@ -283,6 +315,23 @@ class Ask:
                 lines.insert(1, Line("show", block.title, list(block.source_ids), block.id))
         return [*lines, _small()]
 
+    def _asked_words(self, found: Gathered) -> Line | None:
+        """The figures the question asked for, in code's own sentence."""
+        # The chart the AI put first shows what it took the question to be about.
+        shown = [x.block for x in self.lines if x.kind == "show" and not x.struck]
+        block = min(
+            (
+                b
+                for b in self.pack.blocks
+                if b.id in found.asked and b.kind != "passage" and b.words
+            ),
+            key=lambda b: shown.index(b.id) if b.id in shown else len(shown),
+            default=None,
+        )
+        if block is None:
+            return None
+        return Line("fact", block.words, list(block.source_ids), style="lead")
+
     # --- 1. what to look up -------------------------------------------------------------------
 
     async def _plan(self) -> Plan:
@@ -293,7 +342,7 @@ class Ask:
         if small_talk(q.text) and not names.mentioned(q.text):
             return Plan(kind="chat")  # nothing to work out, so it is answered in one call
         in_play = q.earlier[-1][1] if q.earlier else []
-        if planning.asks_for_advice(q.text):
+        if planning.asks_for_advice(q.text) or planning.rating_asked_for(q.text, names):
             # Code writes the answer's frame, so no call is needed to know what to look up.
             named = planning.resolve(
                 PlanDraft(kind="advice"), q.text, names, in_play=in_play, shown=q.shown
@@ -321,7 +370,9 @@ class Ask:
             if not isinstance(exc, AISchemaError | AIBudgetExhausted):
                 self.trouble = exc
             return planning.fallback(q.text, names, in_play=in_play, shown=q.shown)
-        return planning.resolve(draft, q.text, names, in_play=in_play, shown=q.shown)
+        plan = planning.resolve(draft, q.text, names, in_play=in_play, shown=q.shown)
+        planning.add_balances(plan, q.text, now=True)
+        return plan
 
     def _names(self) -> Names:
         conn = read_only(self.db_path)
@@ -389,6 +440,8 @@ class Ask:
         if self._slots:
             who = "\n".join(f"- {s.name}" for s in self._stocks())
             parts.append(f"{load_prompt('chat_why').text}\n\nThe companies:\n{who}")
+            if done := [x.text.replace("**", "") for x in self.lines if x.kind == "fact"]:
+                parts.append("The lines already written:\n" + "\n".join(f"- {t}" for t in done))
             if len(self._slots) <= FEW and (q.mode == "depth" or _RISKS.search(q.text)):
                 parts.append(FULLER)
         elif self.plan.kind == "general":
@@ -444,10 +497,19 @@ class Ask:
         self._checks = LineChecks(self.pack, names, self.lists, self.now.year, self.question.text)
         if self.question.mode == "depth" and self.plan.kind not in ("general", "chat"):
             self.check = "pending"
+        self._told = Told(self.question.text)
+        for line in self.lines:  # what code has written round the places kept
+            self._told.add(line)
         failed: dict[int, tuple[Any, list[str]]] = {}
+        once = Once()
 
         def on_object(raw: Any) -> None:
+            if not self._slots and once.said(raw):
+                log.info("a line of an answer had been told already")
+                return
             line, reasons = self._read(raw)
+            if line is None and _quietly(raw, reasons):
+                return
             n = self._place(raw, line)
             if n is None:
                 self.left_out.append("a point nobody asked for")
@@ -468,8 +530,8 @@ class Ask:
         if failed:
             await self._put_right(failed)
 
-    def _read(self, raw: Any) -> tuple[Line | None, list[str]]:
-        """One object the writer sent, checked."""
+    def _read(self, raw: Any, *, last: bool = False) -> tuple[Line | None, list[str]]:
+        """One object the writer sent, checked. `last`: it has been sent back once already."""
         assert self._checks is not None
         if self.plan.kind == "general" and isinstance(raw, dict) and raw.get("t") != "general":
             if raw.get("t") in ("show", "head"):
@@ -479,7 +541,10 @@ class Ask:
             raw = {"t": "general", "text": raw.get("text")}
         checked = self._checks.say(raw) if self.plan.kind == "chat" else self._checks.check(raw)
         line = checked.line
+        if line is not None and (again := self._told.again(line, last=last)):
+            return None, again
         if line is not None:
+            self._told.add(line)
             line.ai = True
             if line.style == "lead":
                 line.text = lead_words(line.text)
@@ -560,7 +625,7 @@ class Ask:
             n = raw.get("n") if isinstance(raw, dict) else None
             if n not in failed or n in done or raw.get("t") == "drop":
                 return
-            line, reasons = self._read(raw)
+            line, reasons = self._read(raw, last=True)
             if line is None or line.kind in ("show", "head"):
                 self.left_out.append(reasons[0] if reasons else "not a sentence")
                 return
@@ -582,6 +647,81 @@ class Ask:
         )
         self.left_out += [why[0] for n, (_, why) in failed.items() if n not in done]
 
+    # --- the second look ------------------------------------------------------------------------
+
+    async def _look_again(self) -> None:
+        """Before the reader is told something isn't there: search for that very thing once more
+        (again.py), and have the line written again from what turns up."""
+        gaps = {n: x for n, x in enumerate(self.lines, 1) if again.says_not_there(x)}
+        if not gaps:
+            return
+        from tearsheet.ai.client import AIAuthError, AIToolUseAttempt
+
+        try:
+            self.events.step("look", "Looking again for what wasn’t there")
+            new = await asyncio.to_thread(
+                again.look_again,
+                self.db_path,
+                self.raw_dir,
+                self.pack,
+                self.question.text,
+                self.plan.ciks,
+                list(gaps.values()),
+                now=self.now,
+                index_path=self.index_path,
+            )
+            if new:
+                await self._write_again(gaps, {i.id for i in new})
+        except (asyncio.CancelledError, AIToolUseAttempt, AIAuthError):
+            raise
+        except Exception as exc:  # noqa: BLE001 - the answer stands as it was written
+            log.warning("the second look failed: %s", exc)
+
+    async def _write_again(self, gaps: dict[int, Line], fresh: set[str]) -> None:
+        import json
+
+        rows = "\n".join(
+            json.dumps(
+                {"n": n, "t": x.style or "text", "label": x.label, "text": x.text},
+                ensure_ascii=False,
+            )
+            for n, x in gaps.items()
+        )
+        # What a line said before doesn't count against what it says now.
+        self._told = Told(self.question.text)
+        for n, line in enumerate(self.lines, 1):
+            if n not in gaps and line.kind != "gap":
+                self._told.add(line)
+        done: set[int] = set()
+
+        def on_object(raw: Any) -> None:
+            n = raw.get("n") if isinstance(raw, dict) else None
+            if n not in gaps or n in done or raw.get("t") in ("keep", "drop"):
+                return
+            line, _ = self._read(raw, last=True)
+            # Only a line that rests on something newly found takes the old one's place.
+            if line is None or line.kind != "fact" or not fresh & set(line.sources):
+                return
+            done.add(n)
+            old = self.lines[n - 1]
+            if old.kind == "fact":
+                line.style = old.style
+            line.label = old.label or line.label
+            self._put(n, line)
+
+        await self._call(
+            self._instructions(
+                "You have answered this already, and these lines of yours say something isn't"
+                " there. Code has looked again, and what it found is among the sources. Where they"
+                ' answer a line, write it again with the same "n", in the same shape: say what'
+                ' they give and cite them. Where they don\'t, write {"n": its number, "t":'
+                ' "keep"}. Write nothing else.\n'
+                f"{rows}"
+            ),
+            self._sources(fresh | {s for x in gaps.values() for s in x.sources}),
+            on_object,
+        )
+
     # --- 4. the second check (In depth) ---------------------------------------------------------
 
     async def _second_check(self) -> None:
@@ -592,6 +732,11 @@ class Ask:
             struck = await self._check(facts)
             if struck:
                 before = {n: x.text for n, x in struck.items()}
+                # What was struck out hasn't been said, so its place may use the same figures.
+                self._told = Told(self.question.text)
+                for line in self.lines:
+                    if not line.struck:
+                        self._told.add(line)
                 await self._put_right(
                     {
                         n: (
@@ -612,12 +757,13 @@ class Ask:
             self.check = "failed"
 
     async def _check(self, facts: list[tuple[int, Line]]) -> dict[int, Line]:
-        """Strike out what the second reader marks."""
-        if len(self.clients) < 2:
+        """Strike out what the second reader marks: the other AI tool, or the one that wrote the
+        answer when there is no other or it can't."""
+        if self._checker is None:
             other = self._make_checker(self.ai)
             if other is not None:
                 self.clients.append(other)
-        client = self.clients[-1]
+            self._checker = other or self.ai
         self.events.step("check", "Checking against the filings")
         prompt = load_prompt("chat_check")
         numbered = "\n".join(
@@ -626,15 +772,28 @@ class Ask:
             for n, x in facts
         )
         cited = {s for _, x in facts for s in x.sources}
-        found = await client.structured(
-            task="chat_check",
-            instructions=f"{prompt.text}\n\nThe lines to check:\n{numbered}",
-            sources=[
-                Source(i.id, f"{i.title}\n{i.text}") for i in self.pack.items if i.id in cited
-            ],
-            schema=ChatCheck,
-            prompt_version=prompt.version,
-        )
+
+        async def read_by(client: AIClient) -> ChatCheck:
+            return await client.structured(
+                task="chat_check",
+                instructions=f"{prompt.text}\n\nThe lines to check:\n{numbered}",
+                sources=[
+                    Source(i.id, f"{i.title}\n{i.text}") for i in self.pack.items if i.id in cited
+                ],
+                schema=ChatCheck,
+                prompt_version=prompt.version,
+            )
+
+        try:
+            found = await read_by(self._checker)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - signed out, a model it may not use, no answer
+            if self._checker is self.ai:
+                raise
+            log.warning("the other tool couldn't do the second check: %s", exc)
+            self._checker = self.ai
+            found = await read_by(self._checker)
         by_number, struck = dict(facts), {}
         for finding in found.findings:
             line = by_number.pop(finding.line, None)
@@ -677,6 +836,21 @@ class Ask:
 
 def _small() -> Line:
     return Line("note", SMALL_LINE, style="small")
+
+
+def _quietly(raw: Any, reasons: list[str]) -> bool:
+    """A line about what is missing that says nothing new goes without a second try."""
+    return isinstance(raw, dict) and raw.get("t") == "missing" and "missing" in reasons[0]
+
+
+def _one_missing(lines: list[Line]) -> list[Line]:
+    """What the AI found missing, all in one line where the first of them stood."""
+    found = [x for x in lines if x.kind == "missing" and x.ai and x.text.startswith(NOT_FOUND)]
+    if len(found) < 2:
+        return lines
+    about = "; ".join(x.text[len(NOT_FOUND) :].rstrip(".") for x in found)
+    found[0].text = f"{NOT_FOUND}{about}."
+    return [x for x in lines if x is found[0] or not any(x is y for y in found[1:])]
 
 
 def lead_words(text: str) -> str:

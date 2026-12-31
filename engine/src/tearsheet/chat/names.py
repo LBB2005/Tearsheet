@@ -6,6 +6,7 @@ from __future__ import annotations
 import difflib
 import re
 import sqlite3
+from collections.abc import Sequence
 
 from tearsheet.companies import _aliases, display_name, normalise_ticker
 from tearsheet.data import membership
@@ -46,6 +47,18 @@ _SHORT = {
     "ups": "UPS",
     "wells": "WFC",
     "bofa": "BAC",
+    "pepsi": "PEP",
+    "raytheon": "RTX",
+    "conoco": "COP",
+    "tj maxx": "TJX",
+    "heinz": "KHC",
+    "marlboro": "MO",
+    "philip morris": "PM",
+    "taco bell": "YUM",
+    "general electric": "GE",
+    "estee lauder": "EL",
+    "dr pepper": "KDP",
+    "aetna": "CVS",
 }
 
 # First words of a company's name that are ordinary words, or shared with much else, so the word
@@ -125,6 +138,10 @@ class Names:
         self._tickers: dict[int, str] = {}
         self._by_ticker: dict[str, int] = {}
         self._by_simple: dict[str, set[int]] = {}
+        # SEC's code for each company's line of business.
+        self._trades: dict[int, int] = dict(
+            tuple(r) for r in conn.execute("SELECT cik, sic FROM companies WHERE sic IS NOT NULL")
+        )
         old = {c for olds in self.predecessors.values() for c in olds}
         for company in self.holdings.companies():
             self._add(company.cik, company.name, company.tickers)
@@ -212,6 +229,29 @@ class Names:
             for cik in ciks
         }
         return next(iter(starts)) if len(wanted) >= 3 and len(starts) == 1 else None
+
+    def could_be(self, text: str) -> list[str]:
+        """The companies a word or two could stand for, when it is more than one: "United"."""
+        ciks = self._starting(text)
+        return sorted(self.name(c) for c in ciks) if len(ciks) > 1 else []
+
+    def _starting(self, text: str) -> set[int]:
+        wanted = simple(text)
+        if len(wanted) < 3:
+            return set()
+        return {
+            cik
+            for known, found in self._by_simple.items()
+            if known == wanted or known.startswith(wanted + " ")
+            for cik in found
+        }
+
+    def beside(self, text: str, others: Sequence[int]) -> int | None:
+        """The one company a short name means next to companies of its own line of business:
+        "United" beside Delta and Southwest is the airline."""
+        trades = {self._trades[c] for c in others if c in self._trades}
+        same = {c for c in self._starting(text) if self._trades.get(c) in trades}
+        return next(iter(same)) if len(same) == 1 else None
 
     def close(self, text: str) -> str | None:
         """The company a misspelt name was probably meant for: "Microsft", "Biotechne"."""

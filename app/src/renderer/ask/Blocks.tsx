@@ -5,8 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import type { AskBlock } from '../../shared/protocol'
-import { shortDate } from '../nav'
-import { cellTone, figure, lineChart, pointsOf, rangeScale, say, spread, usd } from './reading'
+import { cellTone, dateText, figure, lineChart, pointsOf, rangeScale, say, spread, usd } from './reading'
 
 type Colour = (who: string) => string | null
 
@@ -248,14 +247,14 @@ function Line({ b, colour }: { b: AskBlock; colour: Colour }) {
           </g>
         ))}
         <text x={c.left} y={c.height - 6}>
-          {shortDate(c.first)}
+          {dateText(c.first)}
         </text>
         <text x={c.right} y={c.height - 6} textAnchor="end">
-          {shortDate(c.last)}
+          {dateText(c.last)}
         </text>
         {c.marks.map((m, i) => (
           <line key={i} x1={m.x} x2={m.x} y1={c.top} y2={c.bottom} className="when">
-            <title>{`${m.label}, ${shortDate(m.date)}`}</title>
+            <title>{`${m.label}, ${dateText(m.date)}`}</title>
           </line>
         ))}
         {c.lines.map((l) => (
@@ -274,7 +273,7 @@ function Line({ b, colour }: { b: AskBlock; colour: Colour }) {
       </svg>
       {day && (
         <div ref={tip} className="atip">
-          <b>{shortDate(day)}</b>
+          <b>{dateText(day)}</b>
           {values.map(({ s, v }) => (
             <div key={s.ticker || s.name}>
               <i style={{ background: paint(s.ticker || s.name) }} />

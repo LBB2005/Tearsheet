@@ -123,7 +123,7 @@ def since_report(
     if then is None:
         return None
     factor = prices.split_factor(cik, after=then[0], up_to=latest[0])
-    return round(latest[1] * factor / then[1] - 1, 4)
+    return round(latest[1] * factor / then[1] - 1, 6)
 
 
 def _ticker_of(row: sqlite3.Row, holdings: membership.Holdings) -> str:

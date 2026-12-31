@@ -126,7 +126,7 @@ def test_selling_is_answered_as_selling(frame, database):
 def test_how_much_is_never_said(frame, database):
     add_company(database.conn, AAPL, "AAPL")
     got = frame("How much should I put in Apple?", AAPL)
-    assert lead(got).endswith("Tearsheet never says how much to put in.")
+    assert lead(got).startswith("**Tearsheet can't say how much to put in Apple.**")
 
 
 def test_the_middle_of_the_range_at_the_price(frame, database):

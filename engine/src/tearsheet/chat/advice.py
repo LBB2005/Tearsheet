@@ -31,7 +31,7 @@ _ASKS = tuple(
         r"\b(?:is|are)\b.{0,60}\bworth\s+(?:it|the\s+(?:price|money|risk))\b",
         r"\bworth\s+(?:buying|owning|holding|selling|adding|a\s+(?:look|punt|bet))\b",
         r"\b(?:time|moment|price|point|late|early|soon)\s+to\s+"
-        r"(?:buy|sell|invest|get|dump|own|jump|exit|load)\b",
+        r"(?:buy|sell|invest|get|dump|own|jump|exit|load|cash\s+(?:in|out)|bail)\b",
         r"\b(?:is|was)\s+(?:now|this|today)\s+(?:the|a)\s+(?:\w+\s+)?(?:time|moment)\s*(?:\?|to\b|for\b|$)",
         rf"\b{_GOOD}\s+(?:(?!(?:for|of|in|at|to|performing|performers?|performance|news|earnings|results|quarters?|growth|margins?|sales|reports?|numbers|hit|affect|move|moved)\b)\w+[\s-]+){{0,3}}?(?:investments?|buys?|bets?|picks?|stocks?|shares)\b"
         r"(?!\s+buybacks?\b|\s+(?:for|to|by|of)\s+(?:its|their|the|customers|apple)\b)",
@@ -139,7 +139,21 @@ _HOW_IT_STANDS = re.compile(
 )
 
 
+# "Should I be worried about its debt?" asks about the debt, not whether to own the stock.
+_WORRY = re.compile(
+    r"\b(?:worr(?:y|ied|ying)|scared|concerned|nervous)\s+(?:about|by|over)\s+"
+    r"(?:how\b|(?:its|their|the|this|that|all\s+(?:the|that|this))\s+(?!stock|shares?|price|company|future)\w"
+    r"|[\w.&]+(?:\s+[\w.&]+)?['’]s?\s+(?!stock|shares?|price|future)\w)",
+    re.I,
+)
+
+
+def worried_about_one_thing(question: str) -> bool:
+    return _WORRY.search(question) is not None
+
+
 def asks_for_advice(question: str) -> bool:
+    question = _WORRY.sub(" ", question)
     if _HOW_IT_STANDS.search(question):
         return False
     # "The best stocks" alone asks for a pick; on a list, by a measure or over a time it doesn't.
@@ -183,6 +197,11 @@ _NO_NAME = re.compile(
 )
 
 
+def nameless(text: str) -> bool:
+    """Whether words are a kind of thing to buy ("growth stocks", "neither"), not a name."""
+    return _NO_NAME.search(text) is not None
+
+
 def traded(question: str) -> list[str]:
     """What a question asks about buying or selling, when it gives it a name: "bitcoin" in "Should
     I buy bitcoin?", and nothing in "What should I buy?"."""
@@ -204,7 +223,10 @@ _AVOIDING = re.compile(
 _SELLING = re.compile(
     r"\b(?:sell|dump|offload|get\s+(?:rid|out)|exit|trim|bail|cash\s+(?:in|out))\b", re.I
 )
-_BUYING = re.compile(r"\b(?:buy|buys|buying|invest\w*|purchase|own|pick|add|get\s+in)\b", re.I)
+_BUYING = re.compile(
+    r"\b(?:(?:buy|buys|buying)(?!\s*-?\s*backs?\b)|invest\w*|purchase|(?<!its\s)(?<!their\s)own|pick|add|get\s+in)\b",
+    re.I,
+)
 
 
 def asked_side(question: str) -> str:

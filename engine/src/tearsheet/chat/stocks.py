@@ -48,6 +48,13 @@ def short(name: str) -> str:
     return name
 
 
+def whose(name: str) -> str:
+    """A name with its 's: "Visa's", "Starbucks'", and "Lowe's" as it is."""
+    if name.endswith(("'s", "’s")):
+        return name
+    return f"{name}'" if name.endswith("s") else f"{name}'s"
+
+
 def signed(value: float | None) -> str:
     """A change with its sign: "+4.1%", "−4.1%"."""
     if value is None:
@@ -101,6 +108,9 @@ class Stock:
     margin: float | None = None
     eps: float | None = None
     measured: str | None = None
+    # Set when the profit per share is the last full year's, from the words of its yearly filing.
+    eps_year: date | None = None
+    eps_filed: date | None = None
 
     @property
     def has_range(self) -> bool:
@@ -169,6 +179,8 @@ def read(look: Lookups, cik: int, *, whole: bool = True) -> Stock:
     _prices(look, out)
     if whole:
         _measures(look, out)
+        if out.eps is None and out.price_day is not None and (each := look.per_share(cik)):
+            out.eps, out.eps_year, out.eps_filed = each.value, each.year, each.filed
     _report(look, out)
     return out
 

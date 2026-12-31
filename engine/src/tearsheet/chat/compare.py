@@ -8,11 +8,16 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from tearsheet.chat.lookups import Lookups, day
-from tearsheet.chat.pack import Block, Figure, Item
-from tearsheet.chat.stocks import PARTS, Stock, plain, signed
+from tearsheet.chat.pack import Block, Figure, Item, Line, joined
+from tearsheet.chat.stocks import PARTS, Stock, plain, signed, whose
 from tearsheet.render import format_value
 
 SCORE_NOTE = "Score is out of a hundred, against similar companies."
+DEBT_NOTE = (
+    "The low debt score is against similar companies too, so a high one doesn't mean no debt. Net"
+    " debt to EBITDA is the debt itself, less cash, against yearly earnings before interest, tax and"
+    " write-downs."
+)
 MOVED_NOTE = (
     "Parts are worked out again with Tearsheet's newer rules, so they can differ from the report."
 )
@@ -110,6 +115,14 @@ def source(look: Lookups, stock: Stock) -> Item:
             Figure("Price against its yearly profit per share (P/E)", "text",
                    f"{stock.pe_number()} times")
         )  # fmt: skip
+        if stock.eps_year and stock.eps_filed:
+            lines.append(
+                (
+                    f"That profit per share is for the year ended {day(stock.eps_year)}, from the"
+                    f" yearly filing of {day(stock.eps_filed)}",
+                    [Figure("diluted earnings per share", "price", stock.eps)],
+                )
+            )
     if stock.has_range:
         assert stock.to_middle is not None
         way = "below" if stock.to_middle < 0 else "above"
@@ -171,6 +184,67 @@ def _middle(stock: Stock) -> str:
     return "left out" if stock.range_fault else signed(stock.to_middle)
 
 
+def dividends(look: Lookups, stocks: Sequence[Stock]) -> tuple[Block, Line] | None:
+    """What each company pays its shareholders, and what that is worth at today's price."""
+    rows, items, yields = [], [], []
+    for s in stocks:
+        paid = look.dividend(s)
+        if paid is None:
+            rows.append([s.name] + ["not available"] * 4)
+            continue
+        figures = [
+            Figure("dividend for each share", "price", paid.each),
+            Figure("that dividend against today's price", "percent", paid.rate),
+            Figure("dividends paid in all", "amount", paid.total),
+            Figure("share of the year's profit paid out as dividends", "percent", paid.of_profit),
+        ]
+        rows.append(
+            [s.name, *(f.written() if f.value is not None else "not available" for f in figures)]
+        )
+        items.append(
+            look.pack.add_figures(
+                f"{look.label(s.cik)}: dividend",
+                [
+                    (f"The year ended {day(paid.year)}, as filed with SEC", figures),
+                    "A past dividend is no promise of the next one.",
+                ],
+                ciks=[s.cik],
+                date=paid.year.isoformat(),
+            )
+        )
+        if paid.rate is not None:
+            yields.append((paid.rate, s.name))
+    if not items:
+        return None
+    block = look.pack.add_block(
+        "table",
+        "Dividends",
+        {
+            "columns": ["Stock", "Per share", "Yearly yield", "Paid in all", "Share of profit"],
+            "rows": rows,
+            "tickers": [s.ticker for s in stocks],
+            "note": "Each company's last full fiscal year, as filed with SEC. Yield is that year's"
+            " dividend against today's price. A past dividend is no promise of the next one.",
+        },
+        items,
+    )
+    text = "**The last full year's dividends are below.**"
+    if len(yields) == len(stocks) == 1:
+        text = f"**{whose(yields[0][1])} dividend comes to {plain(yields[0][0])} a year at today's price.**"
+    elif len(yields) == len(stocks):
+        (most, first), *others = sorted(yields, key=lambda y: -y[0])
+        rest = joined([f"{plain(rate)} at {name}" for rate, name in others])
+        text = (
+            f"**{first} pays the bigger dividend for its price: {plain(most)} a year, against {rest}.**"
+            if len(others) == 1 and plain(most) != plain(others[0][0])
+            else f"**{first} pays the most for its price: {plain(most)} a year, against {rest}.**"
+            if plain(most) != plain(others[0][0])
+            else f"**The dividends are about level for the price: {plain(most)} a year at {first}, and"
+            f" {rest}.**"
+        )
+    return block, Line("fact", text, [i.id for i in items])
+
+
 COLUMNS = {
     "rating": ("Rating", rating_words),
     "score": ("Score", score_words),
@@ -197,8 +271,17 @@ def table(
         for s in stocks
     ]
     notes = [SCORE_NOTE] if "score" in columns else []
+    if "balance sheet" in parts:
+        # The part is against similar companies, so the debt itself stands beside it.
+        owed, found = look.debt_load(stocks)
+        items = [*items, *found]
+        heads.append("Net debt to EBITDA")
+        rows = [[*row, cell] for row, cell in zip(rows, owed, strict=True)]
+        notes.append(DEBT_NOTE)
     if parts and any(s.parts_moved for s in stocks):
         notes.append(MOVED_NOTE)
+    if "pe" in columns and (yearly := [s.name for s in stocks if s.pe and s.eps_year]):
+        notes.append(f"P/E on the last full year's profit for {joined(yearly)}.")
     notes.append(closing(stocks))
     return look.pack.add_block(
         "table",
@@ -301,6 +384,10 @@ class Screen:
     among: str  # "Information Technology companies in the S&P 500"
     side: str  # Buy, Sell, or "" when it is by score parts
     parts: list[str] = field(default_factory=list)
+    only: str = ""  # the one rating kept to, when it is by score parts
+    of_only: int = 0  # how many have that rating, with those parts or without
+    # How many of them owe next to nothing, when that was asked for.
+    owes_little: int | None = None
     covered: int = 0
     rated: int = 0
     chosen: int = 0  # how many are rated that way
@@ -312,9 +399,32 @@ class Screen:
     down: list[Stock] = field(default_factory=list)
 
 
+# Net debt over a year's EBITDA at or under this is "hardly any debt".
+LITTLE_DEBT = 1.0
+
+
+def _owes_little(look: Lookups, ciks: Sequence[int]) -> dict[int, bool]:
+    name = "net_debt_to_ebitda"
+    found = look._measures([name], ciks) if ciks else {}
+    return {
+        cik: (value := by_name.get(name, (None, ""))[0]) is not None and value <= LITTLE_DEBT
+        for cik, by_name in found.items()
+    }
+
+
 def screen(
-    look: Lookups, ciks: Sequence[int], among: str, *, side: str, parts: Sequence[str], count: int
+    look: Lookups,
+    ciks: Sequence[int],
+    among: str,
+    *,
+    side: str,
+    parts: Sequence[str],
+    count: int,
+    only: str = "",
+    hardly_any_debt: bool = False,
 ) -> Screen:
+    """`only` keeps a list put in order by score parts to the companies with that rating, and
+    `hardly_any_debt` one to those whose debt itself is small."""
     out = Screen(among, side, list(parts), covered=len(ciks))
     look.restated.wait_for_many(len(ciks))
     stocks = [look.standing(c) for c in ciks]
@@ -326,6 +436,17 @@ def screen(
     def by_score(s: Stock) -> tuple[Any, ...]:
         return (s.score if low else -(s.score or 0), s.name)
 
+    if out.parts and only:
+        of_only = [s for s in rated if s.rating == only]
+        if of_only:
+            out.only, out.of_only, rated = only, len(of_only), of_only
+        else:  # nothing has that rating, which is the answer
+            out.parts, out.side = [], only
+            low = only == "Sell"
+    if out.parts and hardly_any_debt:
+        little = _owes_little(look, [s.cik for s in rated])
+        rated = [s for s in rated if little.get(s.cik)]
+        out.owes_little = len(rated)
     if out.parts:
         whole = [s for s in rated if all(p in s.parts for p in out.parts)]
         whole.sort(key=lambda s: (-sum(s.parts[p] for p in out.parts), *by_score(s)))
