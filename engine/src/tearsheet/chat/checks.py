@@ -194,7 +194,7 @@ _SPAN = re.compile(
 _YEAR = re.compile(r"(?<![\w.,$])((?:19|20)\d\d)(?![\w%]|[.,]\d)")
 _YEAR_BEFORE = re.compile(
     r"\b(?:in|by|through|until|till|since|from|to|for|before|after|during|between|and|or|than|with"
-    r"|fiscal|calendar|year|early|mid|late|of|the|(?:first|second|third|fourth)\s+quarter"
+    r"|fiscal|calendar|year|early|mid|late|spring|summer|autumn|fall|winter|of|the|(?:first|second|third|fourth)\s+quarter"
     r"|(?:19|20)\d\d\s+(?:and|to|or)|January|February|March|April|May|June|July|August|September"
     r"|October|November|December)[\s-]+$",
     re.I,
@@ -495,6 +495,10 @@ _LACKS = re.compile(
 )
 
 
+def figures_in(text: str) -> set[str]:
+    return set(_SAID.findall(re.sub(_DATE, " ", text)))
+
+
 def _stems(text: str) -> set[str]:
     words = re.findall(r"[a-z]{4,}", PLACEHOLDER.sub(" ", text).casefold())
     return {w[:5] for w in words if w not in _COMMON}
@@ -512,7 +516,7 @@ class Told:
     def add(self, line: Line) -> None:
         if line.kind not in ("fact", "note"):
             return
-        self._figures |= set(_SAID.findall(re.sub(_DATE, " ", line.text)))
+        self._figures |= figures_in(line.text)
         for sentence in _SENTENCE.split(line.text.replace("**", "")):
             if len(words := _stems(sentence)) >= 4:
                 self._sentences.append(words)
@@ -525,13 +529,16 @@ class Told:
             return self._missing_again(line)
         if line.kind != "fact":
             return []
-        figures = set(_SAID.findall(re.sub(_DATE, " ", line.text)))
+        figures = figures_in(line.text)
         twice = figures & self._figures
-        parts = [w for s in _SENTENCE.split(line.text) if (w := _stems(s))]
+        parts = [(w, s) for s in _SENTENCE.split(line.text) if (w := _stems(s))]
         same = [
             w
-            for w in parts
-            if len(w) >= 4 and any(len(w & e) >= _SAME * len(w) for e in self._sentences)
+            for w, s in parts
+            if len(w) >= 4
+            # The same words round a new figure say something new.
+            and not figures_in(s) - self._figures
+            and any(len(w & e) >= _SAME * len(w) for e in self._sentences)
         ]
         if last and (figures - twice or (len(same) < len(parts) and not twice)):
             return []
@@ -653,12 +660,18 @@ class LineChecks:
             if not re.search(rf"\b{month[:3]}(?:\.|t\b|{month[3:]})?(?!\w)", there):
                 reasons.append(f"a month its source doesn't name: {month}")
 
+        named_there = " ".join(i.text for i in cited)
+
         def year(match: re.Match[str]) -> str:
             before, after = plain[: match.start()], plain[match.end() :]
             named = re.search(rf"(?<![\w.,$]){match.group(1)}(?![\w%]|[.,]\d)", there)
             counted = _COUNTING.search(before) and _PLURAL.match(after)
             if _TO_A_YEAR.search(before):
                 counted = True
+            # "Its 2025 Restructuring Plan", when the source has that very name.
+            title = re.match(r"\s+[A-Z][\w-]+(?:\s+[A-Z][\w-]+)*", after)
+            if title and f"{match.group(1)}{title.group(0)}" in named_there:
+                return "then"
             if (
                 named
                 and not counted
@@ -688,6 +701,8 @@ class LineChecks:
                 plain,
                 flags=re.I,
             )
+        if 3 <= len(about) <= len(_COUNTS):  # "ahead of the other two", when there are three
+            plain = re.sub(rf"\bother\s+{_COUNTS[len(about) - 2]}\b", "others", plain, flags=re.I)
         plain, more = self._numbered_names(plain, cited)
         return plain, reasons + more
 

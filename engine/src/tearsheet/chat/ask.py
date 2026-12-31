@@ -18,7 +18,7 @@ from tearsheet.ai.client import AIBudgetExhausted, AIClient, AISchemaError, Sour
 from tearsheet.ai.schemas import Strict
 from tearsheet.chat import plan as planning
 from tearsheet.chat import talk
-from tearsheet.chat.checks import _SENTENCE, NOT_FOUND, LineChecks, LineReader, Told
+from tearsheet.chat.checks import _SENTENCE, NOT_FOUND, LineChecks, LineReader, Told, figures_in
 from tearsheet.chat.download import MOST, Downloaded
 from tearsheet.chat.gather import Gathered, House, gather, read_only, scope_of
 from tearsheet.chat.house import SMALL_LINE, WHY
@@ -284,7 +284,16 @@ class Ask:
                 said += [] if said else here
                 return [*said, Line("note", PLAIN), *found.plain, _small()]
             return said or here or [Line("missing", NOTHING_HERE)]
-        lines.insert(0, lines.pop(first))
+        if lines[first].style != "lead" and (words := self._asked_words(found)) is not None:
+            # The AI's own first line didn't hold, and a later one isn't the answer, unless it
+            # gives the very figures.
+            facts = [n for n, x in enumerate(lines) if x.kind == "fact"]
+            same = next(
+                (n for n in facts if figures_in(words.text) & figures_in(lines[n].text)), None
+            )
+            lines.insert(0, words if same is None else lines.pop(same))
+        else:
+            lines.insert(0, lines.pop(first))
         lines[0].style, lines[0].label = "lead", None
         lines[0].text = lead_words(lines[0].text)
         if not any(x.kind == "show" for x in lines):
@@ -295,6 +304,20 @@ class Ask:
             if block is not None:
                 lines.insert(1, Line("show", block.title, list(block.source_ids), block.id))
         return [*lines, _small()]
+
+    def _asked_words(self, found: Gathered) -> Line | None:
+        """The figures the question asked for, in code's own sentence."""
+        block = next(
+            (
+                b
+                for b in self.pack.blocks
+                if b.id in found.asked and b.kind != "passage" and b.words
+            ),
+            None,
+        )
+        if block is None:
+            return None
+        return Line("fact", block.words, list(block.source_ids), style="lead")
 
     # --- 1. what to look up -------------------------------------------------------------------
 

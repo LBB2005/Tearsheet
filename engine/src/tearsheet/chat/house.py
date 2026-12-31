@@ -108,6 +108,8 @@ def opened(line: Line, question: str, stocks: Sequence[Stock], *, own: bool = Fa
             )
         if first:  # it holds the rating, so the lead's own first sentence would say it twice
             line.text = re.sub(r"^\*\*.*?\*\*\s*", "", line.text)
+    if own:  # "None, on Tearsheet's rules today." would read as an answer to it
+        line.text = re.sub(r"^\*\*None\b.*?\*\*\s*", "", line.text)
     if first:
         line.text = " ".join(x for x in (f"**{first}**", more, line.text.replace("**", "")) if x)
     return line

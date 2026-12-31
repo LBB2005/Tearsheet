@@ -9,7 +9,8 @@ import re
 import pytest
 
 from tearsheet import watchlist
-from tearsheet.chat.pack import Figure
+from tearsheet.chat.checks import Told
+from tearsheet.chat.pack import Figure, Line
 from tearsheet.chat.plan import PlanDraft, resolve
 from tests.chat_data import (
     AAPL,
@@ -108,6 +109,13 @@ def test_selling_everything_is_not_answered_with_a_list_of_strangers(
     assert first(lead(got)) == "Tearsheet can't say whether to sell everything you own."
     assert "your savings, your plans and when you need the money" in lead(got)
     assert "your watchlist" in lead(got) and "Nvidia" not in lead(got)
+    assert "None, on Tearsheet" not in words(got)
+
+
+def test_selling_everything_when_nothing_is_a_sell(frame, database):
+    add_company(database.conn, AAPL, "AAPL", rating="Hold", score=50)
+    got = lead(frame("Should I sell everything?", own=True, side="Sell"))
+    assert "None, on" not in got and "none is a Sell" in got
 
 
 def test_selling_everything_with_nothing_on_the_watchlist(frame, database):
@@ -246,6 +254,15 @@ def test_a_place_the_question_named_can_be_said_to_be_missing_and_nothing_more(c
     assert checks.check(line("The sources don't say how many work in Boise.", "S2")).line is None
 
 
+def test_a_new_figure_in_familiar_words_is_not_a_repeat():
+    told = Told("Why has Apple been losing money?")
+    told.add(Line("fact", "Apple's operating loss included a goodwill write-down of $3.9 billion."))
+    new = Line("fact", "Apple's operating loss included a goodwill write-down of $2.8 billion.")
+    assert told.again(new) == []
+    same = Line("fact", "Apple's operating loss included a goodwill write-down.")
+    assert told.again(same)
+
+
 # --- a line that reads right --------------------------------------------------------------------
 
 
@@ -296,6 +313,54 @@ def test_a_money_row_of_a_dollar_table_has_its_dollar_sign(checks):
     found = [v.value for k, v in checks.pack.values.items() if k.startswith(f"fig:{source.id}.")]
     assert {"$35,756 million", "$32,517 million", "$6,970 million"} <= set(found)
     assert not [v for v in found if "14,948" in v and "$" in v]
+
+
+def test_the_other_two_is_a_count_code_can_check(checks):
+    for cik in (JPM, NVDA):
+        checks.pack.add_figures(
+            f"Company {cik}", [("Profit", [Figure("p", "amount", 1e9)])], ciks=[cik]
+        )
+    named = {c for i in checks.pack.items for c in checks._about(i)}
+    words = {3: "two", 2: "one", 4: "three"}[len(named)]
+    assert checks.check(line(f"Apple's margin was ahead of the other {words}.", "S1")).line
+    assert checks.check(line("Apple's margin was ahead of the other nine.", "S1")).line is None
+
+
+def test_a_year_in_a_name_or_after_a_season_is_a_year_the_source_gives(checks):
+    checks.pack.add_text(
+        "passage",
+        "Apple 10-K",
+        "Apple took charges under the 2025 Restructuring Plan.",
+        ciks=[AAPL],
+    )
+    plan = checks.pack.items[-1].id
+    assert checks.check(line("Apple booked charges under its 2025 Restructuring Plan.", plan)).line
+    assert checks.check(line("Apple booked charges in spring 2025.", plan)).line
+    assert (
+        checks.check(line("Apple booked charges under its 2024 Restructuring Plan.", plan)).line
+        is None
+    )
+    assert checks.check(line("Apple booked charges in spring 2024.", plan)).line is None
+
+
+@sync
+async def test_without_its_first_line_an_answer_opens_with_the_figures_asked_for(make):
+    plan = answer({"kind": "data", "companies": ["Apple", "Nvidia"], "lookups": ["metrics"],
+                   "measures": ["operating_margin"]})  # fmt: skip
+    ask = make(
+        "Which has the higher operating margin, Apple or Nvidia?",
+        [
+            plan,
+            lines(
+                {"t": "lead", "text": "Nvidia is 9% ahead.", "sources": ["S1"]},
+                {"t": "text", "text": "Apple says memory chips are short.", "sources": ["S1"]},
+            ),
+            lines({"n": 99}),
+        ],
+    )
+    await ask.run()
+    first_line = next(x for x in ask.lines if x.kind == "fact")
+    assert first_line.style == "lead" and "perating margin" in first_line.text
 
 
 # --- reasons ------------------------------------------------------------------------------------

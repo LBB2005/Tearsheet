@@ -889,7 +889,7 @@ class Lookups:
                 else ""
             )
             self.pack.searched.append(
-                f"Looked for {self.names.name(cik)}'s reasons in the"
+                f"Looked for {short(self.names.name(cik))}'s reasons in the"
                 f" {' and the '.join(x for x in (told_in, newer) if x)}. No older one is saved."
             )
 
