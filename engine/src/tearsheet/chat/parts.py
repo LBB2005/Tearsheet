@@ -29,9 +29,9 @@ _TOKEN = re.compile(
 )
 _NUMBER = re.compile(r"^(?P<open>\()?(?P<sign>[+\-−–])?(?P<num>\d[\d,]*(?:\.\d+)?)(?P<close>\))?$")
 _HEADING = re.compile(
-    r"^(?:.*[:│─]|(?:(?:change|variance|increase|decrease|\(decrease\)|inc|dec|favorable|unfavorable|\(unfavorable\)"
+    r"^(?:.*[:│─]|(?:(?:/|bps|change|variance|increase|decrease|\(decrease\)|inc|dec|favorable|unfavorable|\(unfavorable\)"
     r"|dollars|millions|thousands|billions|in|%|vs\.?|versus|and|ended|months?|years?|quarters?|three|six|nine|fiscal|percent(?:age)?"
-    r"|of|total|amount|\(?(?:dollars\s+)?in\s+(?:millions|thousands|billions)[^)]*\)?|(?:net\s+)?(?:revenues?|sales)|operating\s+(?:income|profit)"
+    r"|of|total|amount|\(?(?:dollars\s+)?in\s+(?:millions|thousands|billions)[^)]*\)?|(?:net\s+)?(?:revenues?|sales)(?!\s+and\b)|operating\s+(?:income|profit)"
     r"|january|february|march|april|may|june|july|august|september|october|november|december)\b[\s,]*)+)\s*",
     re.I,
 )
@@ -39,6 +39,17 @@ _A_TOTAL = re.compile(r"\b(?:total|consolidated|net|revenues?|sales|income|profi
 _REST = re.compile(
     r"eliminat|intersegment|inter-segment|reconcil|hedging|corporate|unallocated", re.I
 )
+_CORPORATE = re.compile(r"\bcorporate\b", re.I)  # a cost centre when small, a business when not
+# Rows that say how the figures are put together, not where the money comes from.
+_NOT_A_PART = re.compile(
+    r"(?:as\s+)?(?:reported|adjusted|gross)|(?:reportable|operating)?\s*segments?(?:\s+gross)?",
+    re.I,
+)
+# Lines of an income statement or a balance sheet that aren't what was sold.
+_NOT_SOLD = re.compile(r"^costs?\b|\bpayables?\b|\bliabilit", re.I)
+_WHEN_SOLD = re.compile(r"\b(?:point\s+in\s+time|over\s+time)\b", re.I)
+# A name cut here would lose half of itself: "United States and Canada".
+_JOINS = frozenset("and & or of the for in from to by with other".split())
 
 
 @dataclass(frozen=True)
@@ -103,6 +114,8 @@ def cells(text: str) -> list[tuple[str, list[float | None]]]:
         if token == "$":
             continue
         number, value = _value(token)
+        if token == "NA" and not seen:  # a business called that: North America (Kimberly-Clark)
+            number = False
         # "Services (1) 123,301": a footnote's mark, before the first number.
         note = re.fullmatch(r"\(\d\)", token) and not seen and words
         if (
@@ -165,6 +178,7 @@ def _named(label: str, prose: str = "") -> str | None:
             " ".join(words[n:])
             for n in range(len(words) if prose else 0)
             if words[n][:1].isupper()
+            and (not n or words[n - 1].casefold() not in _JOINS and words[n - 1][-1] not in ",/-")
             and _bare(" ".join(words[n:])) in prose
             and _closed(" ".join(words[n:]))  # not "Hong Kong)" of "China (including Hong Kong)"
         ),
@@ -180,12 +194,15 @@ def _named(label: str, prose: str = "") -> str | None:
     name = name.strip(" ,:;•*†│─-")
     name = re.sub(r"\s*\((?:\d|[a-z])\)\s*", " ", name).strip()
     name = re.sub(r"\s*[.…]{3,}.*$", "", name)
+    # "Segment revenues Management fees": a heading with no figures of its own runs into the row.
+    name = re.sub(r"^.*\b(?i:revenues?|sales|total)\s+(?=[A-Z])", "", name)
     bare = re.sub(
         r"^total\s+|\s+(?:total|segments?|(?:net\s+)?(?:revenues?|sales))$", "", name, flags=re.I
     ).strip()
-    if bare.casefold() in ("", "total", "sales", "revenue", "revenues", "consolidated"):
+    if bare.casefold() in ("", "total", "subtotal", "sales", "revenue", "revenues", "consolidated"):
         return None  # a total among the parts: this table is of something else
-    name = name if bare.casefold() == "net" else bare
+    if not re.search(r"(?:^net|\b(?:and|operating|of|from))$", bare, re.I):
+        name = bare
     if re.match(r"[a-z]+(?:\s|$)", name):
         name = name[:1].upper() + name[1:]
     if (
@@ -199,6 +216,13 @@ def _named(label: str, prose: str = "") -> str | None:
     ):
         return None  # cells or a heading still in it
     return name
+
+
+def _unmarked(name: str, prose: str) -> str:
+    """A name without a footnote's letter stuck to its end: "Other miningd"."""
+    last = name.split()[-1]
+    stuck = len(last) > 4 and "a" <= last[-1] <= "h" and f" {last} " not in prose
+    return name[:-1] if stuck and f" {last[:-1]} " in prose else name
 
 
 def _closed(text: str) -> bool:
@@ -215,7 +239,13 @@ def _filed_wholes(fin: Any, item: str) -> list[tuple[date, date, float, str]]:
     out = []
     for by in ("quarter", "year"):
         read = history.quarters if by == "quarter" else history.years
-        out += [(p.start, p.end, p.value, by) for p in read(fin, item)[-9:] if p.value > 0]
+        kept = {p.end: p.value for p in read(fin, "net_income")} if item == "revenue" else {}
+        out += [
+            (p.start, p.end, p.value, by)
+            for p in read(fin, item)[-9:]
+            # Some banks' line of revenue holds only their fees: its parts aren't all they make.
+            if p.value > 0 and history.of_sales(kept.get(p.end, 0.0), p.value)
+        ]
     return out
 
 
@@ -268,14 +298,19 @@ def read(
         known = {n: hit for n, v in enumerate(totals) if (hit := _match(v, wholes))}
         if not known or width < 2:
             continue
-        if len(known) == 1 and not _A_TOTAL.search(label):
-            continue
+        if len(known) == 1 and not (_A_TOTAL.search(label) and _SOLD.search(text)):
+            continue  # one figure that is the same can be of something else
         scale = next(iter(known.values()))[1]
         found = _above(table, at, list(known))
         if found is None:
             continue
         names = [_named(label, prose if not n else "") for n, (label, _) in enumerate(found)]
-        if None in names or len(set(names)) < len(names):
+        if any((n or "").endswith(f" {names[0]}") for n in names[1:]):
+            names[0] = _named(found[0][0])  # "Care", of "Baby and Child Care" beside "Family Care"
+        if None in names or len(set(names)) < len(names) or not _of_one_kind(names):
+            continue
+        names = [_unmarked(n or "", prose) for n in names]
+        if _shifted(names, prose):
             continue
         columns = dict(known)
         ahead: set[int] = set()
@@ -310,10 +345,40 @@ def read(
                 value, change = values[n] * scale, None
                 if before is not None and values[before] > 0 and values[n] > 0:
                     change = values[n] / values[before] - 1
+                if not value:
+                    continue
+                share = value / whole[2]
                 rest = value <= 0 or _REST.search(name or "")
-                parts.append(Part(name or "", value, None if rest else value / whole[2], change))
-            out.append((whole, tuple(parts), n in ahead))
+                if share >= 0.1 and _CORPORATE.search(name or ""):
+                    rest = False
+                parts.append(Part(name or "", value, None if rest else share, change))
+            if sum(p.share is not None for p in parts) > 1:
+                out.append((whole, tuple(parts), n in ahead))
     return out
+
+
+_SOLD = re.compile(r"\b(?:revenues?|sales|premiums|income|profit)\b", re.I)
+
+
+def _of_one_kind(names: Sequence[str | None]) -> bool:
+    """Whether these are parts of a business, and no name has another's run into it."""
+    said = [n or "" for n in names]
+    if any(_NOT_A_PART.fullmatch(n) or _WHEN_SOLD.search(n) or _NOT_SOLD.search(n) for n in said):
+        return False
+    return not any(
+        a != b and len(a.split()) > 2 and b.endswith(f" {a}") for a in said for b in said
+    )
+
+
+def _shifted(names: Sequence[str], prose: str) -> bool:
+    """Whether a name printed on two lines runs into the next one: "Capital" and "Access Platforms
+    Financial" of Nasdaq's Capital Access Platforms and Financial Technology."""
+    for a, b in zip(names, names[1:], strict=False):
+        words = b.split()
+        joined = (_bare(f"{a} {' '.join(words[:n])}") for n in range(1, len(words)))
+        if any(prose.count(j) > 2 * prose.count(_bare(b)) for j in joined):
+            return True
+    return False
 
 
 _THE_SALES = re.compile(r"^(?P<name>.*?)\s*\b(?:net\s+)?(?:revenues?|sales)$", re.I)
@@ -332,6 +397,7 @@ def _by_heading(
         name = _named(said["name"], prose) if said and said["name"] else None
         if (
             name
+            and not _NOT_SOLD.search(name)
             and 2 <= len(values) <= MOST_COLUMNS
             and (not found or len(values) == len(found[0][1]))
         ):
@@ -372,7 +438,7 @@ def _above(
         label, values = table[n]
         if len(values) != len(totals):
             return None
-        if n > 1 and re.match(r"total\b", label, re.I) and _above(table, n, columns):
+        if n > 1 and re.match(r"(?:sub-?)?total\b", label, re.I) and _above(table, n, columns):
             continue  # a total of some of the parts: they are counted one by one
         found.insert(0, (label, values))
         if len(found) > 1 and all(_adds_up(found, totals, n) for n in columns):
@@ -451,6 +517,16 @@ def placed(split: Split, question: str) -> int:
     return int(bool(BY_PLACE.search(question)) and sum(map(bool, own)) * 2 >= len(own))
 
 
+def by_place(split: Split) -> bool:
+    """Whether a way of taking a whole apart is by country or region."""
+    return sum(bool(_places(p.name)) for p in split.parts) * 2 >= len(split.parts)
+
+
+def by_business(ways: Sequence[Split]) -> bool:
+    """Whether a year is taken apart by business or product, with names that say something."""
+    return any(w.by == "year" and telling(w, "")[1] > 0 and not by_place(w) for w in ways)
+
+
 def about_places(question: str) -> bool:
     return bool(PLACE.search(question) or BY_PLACE.search(question))
 
@@ -494,6 +570,8 @@ def splits(
             for text in _tables(texts):
                 for whole, parts, ahead in read(text, wholes, filed=day, prose=prose):
                     start, end, total, by = whole
+                    if end >= date.fromisoformat(filed):
+                        continue  # the same figure by chance: the filing is older than the period
                     out.append(
                         Split(
                             item, by, start, end, total, parts, form, filed, accession, url, ahead

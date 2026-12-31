@@ -9,7 +9,7 @@ import math
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -385,12 +385,51 @@ def taxed(fin: Financials, by: str) -> dict[date, tuple[float, float]]:
 def owed(fin: Financials, held: list[Period]) -> dict[date, tuple[float, float]]:
     """Total debt split into borrowings and finance leases, for the days whose leases are filed on
     a line of their own."""
+    leases = _leases(fin)
     out = {}
     for p in held:
         lines = fin._debt_lines(p.end)
-        if lines is not None and lines.end == p.end and p.value - lines.value > 0:
-            out[p.end] = (lines.value, p.value - lines.value)
+        if lines is None or lines.end != p.end or p.value - lines.value <= 0:
+            continue
+        # The part due within a year is often inside the debt line (Delta), so what is left of the
+        # total can be less than all the leases: those are filed too, at least once a year.
+        near = [d for d in leases if timedelta(0) <= p.end - d <= timedelta(days=380)]
+        leased = max(p.value - lines.value, leases[max(near)] if near else 0.0)
+        if leased < p.value:
+            out[p.end] = (p.value - leased, leased)
     return out
+
+
+_ALONE = "CashAndCashEquivalentsAtCarryingValue"
+_WITH_HELD = "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
+
+
+def _cash_on(fin: Financials, tag: str) -> dict[date, float]:
+    return {f.end: f.value for f in fin._facts(tag) if not f.start}
+
+
+def held_too(fin: Financials) -> bool:
+    """Whether this company's cash is counted with cash it may not spend: when that is all there
+    is for its newest balance sheet, or for most. One answer for its years and its quarters."""
+    alone, with_held = _cash_on(fin, _ALONE), _cash_on(fin, _WITH_HELD)
+    days = {
+        p.end
+        for read in (years, quarters)
+        for p in (read(fin, "revenue") or read(fin, "net_income"))[-MOST_BALANCES:]
+    }
+    known = [d for d in days if d in alone or d in with_held]
+    only = [d for d in known if d not in alone]
+    return bool(only) and (max(known) in only or len(only) * 2 > len(known))
+
+
+def _leases(fin: Financials) -> dict[date, float]:
+    """All the finance leases on each day they are filed for: the whole, or its two parts."""
+    whole = {f.end: f.value for f in fin._facts("FinanceLeaseLiability") if not f.start}
+    now, later = (
+        {f.end: f.value for f in fin._facts(f"FinanceLeaseLiability{when}") if not f.start}
+        for when in ("Current", "Noncurrent")
+    )
+    return {**{d: now[d] + later[d] for d in now.keys() & later.keys()}, **whole}
 
 
 def of_sales(profit: float, revenue: float | None) -> bool:
@@ -476,7 +515,23 @@ def balances(fin: Financials, item: str, by: str) -> list[Period]:
         value = fin.latest(item, near=end)
         if value is not None and abs((value.end - end).days) <= WEEKS_OFF:
             found[value.end] = Period(value.end, value.end, value.value, value.filed, value.accn)
+    if item in ("cash", "cash_only"):
+        found = _one_kind_of_cash(fin, found)
     return [found[end] for end in sorted(found)]
+
+
+def _one_kind_of_cash(fin: Financials, found: dict[date, Period]) -> dict[date, Period]:
+    """The same days with cash counted one way on all of them. Some balance sheets are filed only
+    with restricted cash in the figure (Lennar's quarters), and a change between the two kinds
+    would be a change that never happened."""
+    alone, with_held = _cash_on(fin, _ALONE), _cash_on(fin, _WITH_HELD)
+    if not held_too(fin):
+        return {d: p for d, p in found.items() if d in alone or d not in with_held}
+    return {
+        d: replace(p, value=p.value + with_held[d] - alone.get(d, with_held[d]))
+        for d, p in found.items()
+        if d in with_held
+    }
 
 
 def periods(fin: Financials, item: str, by: str) -> list[Period]:

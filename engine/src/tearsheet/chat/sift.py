@@ -201,6 +201,13 @@ def read(question: str) -> Sift:
     of sets none."""
     years, rest = span(question)
     out = Sift()
+    # "Under 20 times earnings" is a P/E, not a size of profit.
+    rest = re.sub(
+        r"(\d)\s*(?:x|times)\s+(?:(?:its|their|yearly|annual)\s+)?(?:earnings|profits?)\b",
+        r"\1 times P/E",
+        rest,
+        flags=re.I,
+    )
     for words, meant in _IN_FIGURES:
         rest = re.sub(words, meant, rest, flags=re.I)
     taken: set[tuple[str, bool]] = set()

@@ -1598,7 +1598,9 @@ class Lookups:
         for item in ("revenue", "operating_income") if profit else ("revenue",):
             ways = parts.splits(self.conn, numbers, fin, item=item)
             place = parts.about_places(question)
-            if not ways or place and not any(parts.placed(w, question) for w in ways):
+            if not (
+                any(parts.placed(w, question) for w in ways) if place else parts.by_business(ways)
+            ):
                 held = self.accounts(cik)
                 ways = parts.splits(self.conn, numbers, fin, item=item, more=held)
             if place:  # a split by product would answer another question
@@ -1607,7 +1609,11 @@ class Lookups:
             for when in ("quarter", "year") if by == "quarter" else ("year", "quarter"):
                 mine = sorted(
                     (w for w in ways if w.by == when),
-                    key=lambda w: tuple(-x for x in parts.telling(w, question)),
+                    key=lambda w: (
+                        -parts.telling(w, question)[0],
+                        not place and parts.by_place(w),
+                        -parts.telling(w, question)[1],
+                    ),
                 )
                 mine = [w for w in mine if parts.telling(w, question)[1] or len(mine) == 1]
                 named = bool(mine) and parts.telling(mine[0], question)[0] > 0
@@ -1627,7 +1633,10 @@ class Lookups:
                 f"From the press release of {day(split.filed)}; SEC's own figures don't reach"
                 " that period yet."
             )
-        whole = all(p.value > 0 or parts._REST.search(p.name) for p in split.parts)
+        # A loss among the parts makes shares misleading, unless it is next to nothing.
+        whole = all(
+            p.value > -0.01 * split.total or parts._REST.search(p.name) for p in split.parts
+        )
         for part in split.parts:
             figures = [Figure("amount", "amount", part.value)]
             if part.share is not None and whole:
@@ -1768,6 +1777,12 @@ class Lookups:
                 if held
                 else f"{label} by {by}, as filed with SEC. Newest last. {means}".strip()
             ]
+            if item in ("cash", "cash_only") and history.held_too(fin):
+                lines.append(
+                    "For some of these dates SEC's figures give this company's cash only together with"
+                    " restricted cash, which is set aside and can't be spent freely, so any it has is"
+                    " in all of these."
+                )
             newer = self._newer_release(cik, periods[-1], by)
             if newer:
                 lines.append(newer)
