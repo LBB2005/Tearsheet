@@ -247,6 +247,25 @@ def _overall(
     return f"From {when} {day(first.end)} to {day(now.end)}", figures
 
 
+def _added_up(
+    name: str, item: str, periods: Sequence[history.Period], by: str
+) -> tuple[Any, str] | None:
+    """The years' debt paid back in one sum, which is what is asked: with it, a line for the
+    source and the sentence that says it. Only over years that follow on from each other."""
+    if item != "debt_repaid" or by != "year" or len(periods) < 2:
+        return None
+    if any(not 350 <= (b.end - a.end).days <= 380 for a, b in pairwise(periods)):
+        return None
+    total, last = sum(p.value for p in periods), day(periods[-1].end)
+    count = sift.SPANS.get(len(periods), str(len(periods)))
+    label = f"Added up, the {count} years to {last}"
+    return (
+        (label, [Figure("debt repaid in all", "amount", total)]),
+        f"**{name} paid back {format_value('amount', total)} of long-term debt in the {count} years"
+        f" to {last}.**",
+    )
+
+
 def _from_to(
     name: str,
     item: str,
@@ -273,6 +292,10 @@ def _ranked(name: str, value: float) -> str:
     """A measure's value as it is written: "44.7%", "$65.2 billion", "21×"."""
     if name == "pe":
         return f"{value:,.1f}×" if value < 9.95 else f"{value:,.0f}×"
+    if name in sift.FIGURES and sift.FIGURES[name][1] == "years":
+        count = f"{abs(value):.0f} year{'' if abs(value) == 1 else 's'}"
+        other = "a loss for" if name.startswith("gain") else "down for"
+        return count if value >= 0 else f"{other} {count}"
     if name in sift.FIGURES:
         return format_value(sift.FIGURES[name][1], value)
     return format_value(measure_kind(name), value)
@@ -340,6 +363,9 @@ _CONDITIONS = {
 def _condition(test: sift.Test) -> str:
     """A condition in words: "grew their sales by more than 10%", "have a P/E under 20×"."""
     base, years = sift.split_name(test.name)
+    if base in sift.RUNS:
+        did = sift.RUNS[base][2 if test.over else 3]
+        return f"{did} in every one of the last {sift.SPANS[years]} years"
     if years > 1:
         return f"{_condition(replace(test, name=base))} over the last {sift.SPANS[years]} years"
     if test.line == 0.0 and (said := _CONDITIONS.get((test.name, test.over))):
@@ -535,6 +561,8 @@ CAUSES: dict[str, tuple[str, ...]] = {
     "capital_spending": ("capital expenditures", "property and equipment additions"),
     "total_debt": ("issuance of debt", "issued senior notes", "repayments of debt", "term debt",
                    "commercial paper", "borrowings increased", "maturities of debt"),
+    "debt_repaid": ("repayments of debt", "repaid senior notes", "redeemed notes", "prepaid debt",
+                    "principal repayments", "reduce debt"),
     "cash": ("cash marketable securities", "cash decreased", "cash increased",
              "repurchases of common stock", "capital expenditures"),
     "cash_only": ("cash equivalents decreased", "cash equivalents increased"),
@@ -567,6 +595,7 @@ _ITSELF = {
     "operating_income": rf"\boperating\s+(?:income|loss|profit)\b{_WAY}",
     "net_income": rf"\bnet\s+(?:income|loss|earnings)\b{_WAY}|\bimpairment|\brestructuring",
     "total_debt": r"\b(?:issued|repaid|borrowed|issuances?|repayments?|matur\w+)\b.{0,60}\b(?:debt|notes)\b",
+    "debt_repaid": r"\b(?:repa(?:id|yments?)|redeem\w+|prepa(?:id|yments?)|paid\s+down)\b.{0,60}\b(?:debt|notes|loans?)\b",
     "cash": r"\bcash\b(?:\W+\w+){0,6}?\W+(?:increas|decreas|totaled|used)|\brepurchased\b",
 }
 INPUT_WORDS = {"net_debt": "net debt (debt and all leases, less cash)"}
@@ -581,12 +610,16 @@ _DRIVERS: dict[str, str] = {
     "gross": rf"\b(?:gross\s+(?:margin|profit)|costs?\s+of\s+(?:sales|revenues?|goods|products))\b{_ON}\b{_MOVED}",
     "margin": rf"\boperating\s+margin\b{_ON}\b{_MOVED}|\b{_MOVED}\w*\s+(?:\w+\s+){{0,3}}?operating\s+margin",
     "operating": rf"\boperating\s+(?:income|loss|profit|earnings)\b{_ON}\b{_MOVED}",
+    "goods": rf"\bcosts?\s+of\s+(?:sales|revenues?|goods|products)\b{_ON}\b{_MOVED}",
     "charges": rf"\b(?:impairments?|restructuring)\b{_ON}\$\s?\d|\$\s?\d[\d.,]*\s+(?:million|billion){_ON}\b(?:impairments?|restructuring)\b",
     "costs": rf"\b(?:operating|administrative|overhead)\s+expenses?\b{_ON}\b{_MOVED}",
     "net": rf"\bnet\s+(?:income|loss|earnings)\b(?!\s+(?:per|for)\b){_ON}\b{_MOVED}|\b{_MOVED}\w*\s+(?:in\s+)?net\s+(?:income|loss|earnings)\b",
     "loans": rf"\bprovision\s+for\s+(?:credit|loan)\s+losses\b{_ON}\b{_MOVED}",
     "tax": rf"\b(?:effective\s+(?:income\s+)?tax\s+rate|income\s+tax(?:es)?(?:\s+expense)?)\b{_ON}\b{_MOVED}",
 }  # fmt: skip
+# Quoted beside the margin only when it gives the size of each cause ("$700 million in higher
+# commodity costs"): the margin's own sentence often names the causes and no more.
+_SIZED_ONLY = frozenset({"goods"})
 # These are only worth quoting for the whole company, and not from what moved its cash.
 _WHOLE_ONLY = frozenset({"net", "margin", "operating"})
 _ASIDE = re.compile(
@@ -595,23 +628,26 @@ _ASIDE = re.compile(
     re.I,
 )
 _LED_BY = {
-    "net_income": ("net", "sales", "gross", "charges", "tax"),
-    "net_margin": ("net", "sales", "gross", "charges", "tax"),
-    "diluted_eps": ("net", "sales", "gross", "charges", "tax"),
-    "operating_income": ("operating", "sales", "gross", "charges", "costs"),
-    "operating_margin": ("margin", "operating", "sales", "gross", "charges", "costs"),
-    "gross_profit": ("gross", "sales"),
-    "gross_margin": ("gross",),
+    "net_income": ("net", "sales", "gross", "goods", "charges", "tax"),
+    "net_margin": ("net", "sales", "gross", "goods", "charges", "tax"),
+    "diluted_eps": ("net", "sales", "gross", "goods", "charges", "tax"),
+    "operating_income": ("operating", "sales", "gross", "goods", "charges", "costs"),
+    "operating_margin": ("margin", "operating", "sales", "gross", "goods", "charges", "costs"),
+    "gross_profit": ("gross", "goods", "sales"),
+    "gross_margin": ("gross", "goods"),
     "loan_losses": ("loans",),
 }
 # A cause worth quoting gives its size; without one it is a policy or a warning.
 _SIZE = re.compile(r"\d\s?%|\$\s?\d|\d\s+(?:percent|basis\s+points|million|billion)", re.I)
-DRIVERS_EACH = 4
+_SIZED_CAUSE = re.compile(
+    rf"(?:{_CAUSE.pattern})(?:[^.]|\.\d){{0,160}}?\$\s?\d[\d,.]*\s+(?:million|billion)", re.I
+)
+DRIVERS_EACH = 5
 # A sentence on the whole company, not one brand, region or segment of it.
 _WHOLE = re.compile(
     r"\b(?:consolidated|total|overall|company(?:['’]s|-wide)?|companywide|inc\.?|our|net)\s+"
     r"(?:net\s+|gross\s+|operating\s+|effective\s+)?(?:revenues?|sales|margin|profit|income|loss|tax|expenses?)\b"
-    r"|^\W*(?:net\s+(?:sales|revenues?|income|loss)|revenues?|gross\s+(?:margin|profit)|operating\s+(?:income|margin|loss|expenses?)|effective\s+tax)\b",
+    r"|^\W*(?:net\s+(?:sales|revenues?|income|loss)|revenues?|costs?\s+of\s+(?:sales|revenues?|goods|products)|gross\s+(?:margin|profit)|operating\s+(?:income|margin|loss|expenses?)|effective\s+tax)\b",
     re.I,
 )
 READ_ON, READ_ON_CHARS = 3, 1100
@@ -1154,6 +1190,12 @@ class Lookups:
                 told_ = told.capital_spending(self.conn, self.names.with_old([cik]), made)
                 if told_:
                     fin.from_text["capital_spending"] = told_
+        if fin is not None and not only:
+            for item in ("revenue", "net_income"):
+                every = history.quarters(fin, item)
+                if every and self._filed_since(cik, every[-1], "quarter"):
+                    numbers = self.names.with_old([cik])
+                    fin.newer[item] = told.newer_quarters(self.conn, numbers, item, every)
         return fin
 
     def _net_margin(self, cik: int) -> tuple[str, list[Figure]] | None:
@@ -1843,7 +1885,7 @@ class Lookups:
                 self.pack.miss(
                     f"{self.label(cik)} files no one figure for {label.lower()} that Tearsheet can"
                     " read."
-                    if item in history.ONE_LINE
+                    if item in history.ONE_LINE or item == "debt_repaid"
                     else f"{self.label(cik)} has no filed figure for {label.lower()}."
                 )
                 continue
@@ -1907,6 +1949,7 @@ class Lookups:
                 figures += [Figure(w, "amount", v[p.end]) for w, v in behind if p.end in v]
                 figures += _cover(p.value, paid.get(p.end))
                 note = f" (worked out: {p.how})" if p.worked_out else ""
+                note = f" ({p.how})" if p.how == told.IN_WORDS else note
                 when = "At" if held else f"{by.capitalize()} ended"
                 lines.append((f"{when} {day(p.end)}{note}", figures))
                 points.append(
@@ -1917,6 +1960,9 @@ class Lookups:
             whole = _overall(item, start, periods[-1], by) if start is not None else None
             if whole is not None:
                 lines.append((whole[0], whole[1]))
+            summed = _added_up(short(self.names.name(cik)), item, periods, by)
+            if summed is not None:
+                lines.append(summed[0])
             if item == "net_income":
                 lines += self._made_of(fin, by, {p.end for p in periods})
             if by == "year" and (since_then := self._newest_quarter(cik, fin, item, periods[-1])):
@@ -1939,7 +1985,9 @@ class Lookups:
                     else f"As filed with SEC. {means}".strip(),
                 },
                 [source],
-                words=(
+                words=summed[1]
+                if summed is not None
+                else (
                     _from_to(short(self.names.name(cik)), item, first, periods[-1], by, whole)
                     if first is not None and whole is not None
                     else f"**{short(self.names.name(cik))} made a net loss of"
@@ -2082,10 +2130,28 @@ class Lookups:
             if kind in _WHOLE_ONLY:
                 about = [r for r in about if _WHOLE.search(r["text"])]
             about.sort(key=lambda r: _WHOLE.search(r["text"]) is None)
+            if kind in _SIZED_ONLY:  # the first is the newest year's; an older one won't do
+                about = [r for r in about[:1] if _SIZED_CAUSE.search(r["text"])]
             new = next((r for r in about if r["id"] not in {h.id for h in out}), None)
             if new is not None:
                 out.append(Hit(*(new[k] if new[k] is not None else "" for k in new.keys())))  # noqa: SIM118
         return out
+
+    def report_since(self, cik: int) -> str | None:
+        """The day the newest full report was filed, when the sales and profit read here stop at an
+        earlier quarter than it is for."""
+        fin = self._facts_of(cik)
+        for item in ("revenue", "net_income"):
+            by, every = _every(fin, item, "quarter") if fin is not None else ("", [])
+            if by == "quarter" and every and self._filed_since(cik, every[-1], by):
+                numbers = self.names.with_old([cik])
+                row = self.conn.execute(
+                    "SELECT MAX(filed) FROM filing_companies WHERE form IN ('10-K', '10-Q')"
+                    f" AND cik IN ({', '.join('?' * len(numbers))})",
+                    tuple(numbers),
+                ).fetchone()
+                return day(row[0])
+        return None
 
     def _filed_since(self, cik: int, last: history.Period, by: str) -> bool:
         """Whether a full report for a later period than this one has been filed and is saved."""

@@ -39,7 +39,21 @@ _AVERAGING = re.compile(
 _MINE = re.compile(
     r"\b(?:i|we)(?:['’]?(?:m|re)|\s+(?:am|are))\s+(?:\w+\s+){0,2}?(?:down|up|underwater|in\s+the\s+red)\b"
     r"|\bcut\w*\s+(?:my|our|the)\s+loss|\bmy\s+(?:\w+\s+)?(?:position|shares|stake|holding)\b|"
-    + _AVERAGING.pattern,
+    + _AVERAGING.pattern
+    # "Should I sell some?" is asked of shares someone has, and so is where their savings are.
+    + r"|\b(?:i|we)\s+(?:\w+\s+){0,2}?(?:sell|trim|unload|offload|get\s+rid\s+of|cash\s+(?:in|out))\s+(?:some|part|half|most|any|a\s+(?:few|bit|little|lot|third|quarter|part|portion))\b"
+    r"|\b(?:my|our)\s+(?:\w+\s+){0,2}?(?:savings?|money|portfolio|pension|401\s?\(?k\)?|ira|net\s+worth|wealth|nest\s+egg)\b[^.?!;]{0,30}?\b(?:is|are|sits?|invested|tied\s+up)\s+(?:all\s+|mostly\s+|entirely\s+)?in\b"
+    r"|(?<!should )(?<!do )(?<!if )\bi\s+(?:already\s+|currently\s+|still\s+)?(?:own|hold)\b(?!\s+(?:nothing|none|no|zero)\b)",
+    re.I,
+)
+_ALL_IN = re.compile(
+    r"\b(?:all|most|much|half|bulk|majority|lot|everything|(?:\d\d|100)\s?%)\b(?:\s+of)?\s+(?:my|our|i)\b(?:\s+(?:life|retirement|own|total))?"
+    r"\s*(?:savings?|money|portfolio|retirement|pension|401\s?\(?k\)?|ira|net\s+worth|wealth|investments?|nest\s+egg|have|own)\b[^.?!;]{0,60}?\bin\b",
+    re.I,
+)
+_WORKS_THERE = re.compile(
+    r"\bi(?:\s+(?:still|currently|also))?\s+work\s+(?:at|for|in|there)\b|\bi(?:['’]?m|\s+am)\s+(?:an?\s+)?employ\w+|\bmy\s+(?:own\s+)?employer\b"
+    r"|\b(?:the|my)\s+company\s+i\s+work\s+for\b",
     re.I,
 )
 _YES_OR_NO = re.compile(
@@ -83,6 +97,11 @@ def _ids(items: Sequence[Item]) -> list[str]:
     return [i.id for i in items]
 
 
+def their_own(question: str) -> bool:
+    """Whether it is about shares the person has already, which `opened` answers first."""
+    return _MINE.search(question) is not None
+
+
 def about_me(question: str) -> bool:
     """Whether it turns on the person's own life: their age, savings or plans."""
     return _ABOUT_ME.search(question) is not None
@@ -107,7 +126,8 @@ def opened(line: Line, question: str, stocks: Sequence[Stock], *, own: bool = Fa
         first = f"Tearsheet can't say what to do with the {who} shares you hold."
         more = (
             "Whether to sell, wait or buy more depends on your own plans, what else you own and what"
-            " you can afford to lose, and it knows none of those."
+            " you can afford to lose, and it knows none of those. A licensed adviser who does can"
+            " help."
         )
         line.text = line.text.replace(
             "Not on Tearsheet's rules today: ", "On Tearsheet's rules today, "
@@ -139,6 +159,31 @@ def opened(line: Line, question: str, stocks: Sequence[Stock], *, own: bool = Fa
     if first:
         line.text = " ".join(x for x in (f"**{first}**", more, line.text.replace("**", "")) if x)
     return line
+
+
+def left_out(untested: str) -> str:
+    """Said when a list was asked for something its companies can't be tested on."""
+    return (
+        f"Tearsheet can't check “{untested}” across a list of companies, so that is left out here."
+    )
+
+
+def all_in_one(question: str) -> list[Line]:
+    """What it means to have most of one's savings in one stock, for someone who says they do."""
+    if not _ALL_IN.search(question):
+        return []
+    first = (
+        "When someone's pay and their savings come from the same company, bad news there can hit"
+        " both at once."
+        if _WORKS_THERE.search(question)
+        else "When most of someone's savings are in one stock, one company's bad year can take a"
+        " large part of them."
+    )
+    return [
+        Line(
+            "general", f"{first} Money spread over many companies depends less on any one of them."
+        )
+    ]
 
 
 def averaging(question: str) -> list[Line]:

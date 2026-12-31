@@ -565,7 +565,7 @@ def test_not_small_talk(text):
         ("Apple's total debt each year", ["total_debt"], "year"),
         ("How much cash does Apple have?", ["cash", "cash_only"], "quarter"),
         ("Apple's debt and cash by year", ["total_debt", "cash", "cash_only"], "year"),
-        ("Has Apple paid down its borrowings?", ["total_debt"], "quarter"),
+        ("Has Apple paid down its borrowings?", ["debt_repaid", "total_debt"], "year"),
     ],
 )
 def test_debt_and_cash_are_looked_up_as_filed(names, question, items, by):

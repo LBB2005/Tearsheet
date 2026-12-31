@@ -18,7 +18,15 @@ from tearsheet.ai.client import AIBudgetExhausted, AIClient, AISchemaError, Sour
 from tearsheet.ai.schemas import Strict
 from tearsheet.chat import plan as planning
 from tearsheet.chat import talk
-from tearsheet.chat.checks import _SENTENCE, NOT_FOUND, LineChecks, LineReader, Told, figures_in
+from tearsheet.chat.checks import (
+    _SENTENCE,
+    NOT_FOUND,
+    LineChecks,
+    LineReader,
+    Once,
+    Told,
+    figures_in,
+)
 from tearsheet.chat.download import MOST, Downloaded
 from tearsheet.chat.gather import Gathered, House, gather, read_only, scope_of
 from tearsheet.chat.house import SMALL_LINE, WHY
@@ -491,8 +499,12 @@ class Ask:
         for line in self.lines:  # what code has written round the places kept
             self._told.add(line)
         failed: dict[int, tuple[Any, list[str]]] = {}
+        once = Once()
 
         def on_object(raw: Any) -> None:
+            if not self._slots and once.said(raw):
+                log.info("a line of an answer had been told already")
+                return
             line, reasons = self._read(raw)
             if line is None and _quietly(raw, reasons):
                 return

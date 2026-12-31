@@ -112,6 +112,20 @@ def newest_results(look: Lookups, cik: int) -> list[Line]:
     ]
 
 
+def newest_quarter(look: Lookups, cik: int) -> list[Line]:
+    """`newest_results` under a heading that is true of them: SEC's figures can stop at an earlier
+    quarter than the newest report filed."""
+    said = newest_results(look, cik)
+    since = look.report_since(cik) if said else None
+    if since is None:
+        return [Line("head", "The newest quarter filed"), *said] if said else []
+    note = (
+        f"A newer report was filed on {since}, and SEC's figures don't have all of its totals yet."
+        " Each figure here says which quarter it is for."
+    )
+    return [Line("head", "The latest quarterly figures here"), *said, Line("note", note)]
+
+
 def read_only(db_path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
@@ -166,6 +180,8 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
             among = f"{among} that {met.meets}"
             if not ciks:
                 block = look.pack.blocks[-1]
+                if plan.want.untested:
+                    out.before.append(Line("note", house.left_out(plan.want.untested)))
                 out.before += [
                     Line("fact", block.words, list(block.source_ids), style="lead"),
                     *_show(block),
@@ -189,7 +205,11 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
     out.items = items = [compare.source(look, s) for s in out.stocks]
     if screen is not None:
         first = house.screen_lead(screen, items)
-        out.before.append(house.opened(first, question, [], own=plan.own))
+        first = house.opened(first, question, [], own=plan.own)
+        if plan.want.untested:
+            said_first = house.left_out(plan.want.untested)
+            first.text = f"**{said_first}** {first.text.replace('**', '')}"
+        out.before.append(first)
         if plan.guessed:
             out.before.append(Line("note", f"No company was named, so this looks at all {among}."))
     else:
@@ -198,13 +218,14 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
         if plan.dividend and (pays := compare.dividends(look, out.stocks)) is not None:
             block, said = pays
             out.before += [said, *_show(block)]
-        out.before += house.averaging(question)
+        out.before += house.averaging(question) + house.all_in_one(question)
         out.before += [Line("note", said) for said in look.pack.missing]
         if len(plan.ciks) > SIDE_BY_SIDE:
             out.before.append(
                 Line("note", f"Only the first {SIDE_BY_SIDE} companies are set out here.")
             )
-    if house.about_me(question) and not plan.own:
+    answered = plan.ciks and house.their_own(question)  # the first lines say it already
+    if house.about_me(question) and not plan.own and not answered:
         out.before.append(Line("note", house.NOT_KNOWN))
     if not out.stocks:
         return out
@@ -225,8 +246,8 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
     if screen is None:
         out.before += _show(compare.ranges(look, out.stocks, items))
         out.after += _show(compare.score_parts(look, out.stocks, items)) + _show(year)
-        if len(plan.ciks) == 1 and (newest := newest_results(look, plan.ciks[0])):
-            out.after += [Line("head", "The newest quarter filed"), *newest]
+        if len(plan.ciks) == 1 and (newest := newest_quarter(look, plan.ciks[0])):
+            out.after += newest
         out.after += house.changes(out.stocks, items)
     else:
         out.before += _show(year)
@@ -283,6 +304,8 @@ def gather(
             index = look.index = SearchIndex(db_path, index_path)
             index.catch_up()
         scope, among = scope_of(plan, names, conn)
+        if plan.want.untested and not plan.ciks:
+            pack.miss(house.left_out(plan.want.untested))
         if (
             len(plan.ciks) in (1, 2)
             and "segments" not in plan.lookups

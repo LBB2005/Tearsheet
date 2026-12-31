@@ -583,11 +583,19 @@ def _wanted(question: str, names: Names, wide: bool) -> sift.Sift:
     a_list = (
         wide or _LISTED.search(question) or _A_LIST.search(question) or _sector_in(question, names)
     )
-    if not a_list or _A_MEANING.search(question) or _HISTORICAL.search(sift.span(question)[1]):
+    if not a_list or _A_MEANING.search(question):
         return sift.Sift()
     want = sift.read(question)
-    if sift.span(question)[0] > 1 and not any(sift.split_name(t.name)[1] > 1 for t in want.tests):
-        return sift.Sift()  # years of something no list is made by
+    if _of_the_past(question, want):
+        # What can be tested still is, and the answer says what was left out of it.
+        parts = sift.clauses(question)
+        past = [p for p in parts if _of_the_past(p, sift.read(p))]
+        if not past:
+            return sift.Sift()
+        want = sift.read(" and ".join(p for p in parts if p not in past))
+        want.untested = " and ".join(_AS_A_LIST.sub("", p) for p in past)
+        if not want.tests:
+            return want
     rated = _RATED.search(question)
     now = sift.span(question)[1].replace("last", "")
     if any(t.name == "year_change" for t in want.tests):  # the price's past, not the rating's
@@ -599,6 +607,21 @@ def _wanted(question: str, names: Names, wide: bool) -> sift.Sift:
         elif want:
             want.rating = rating
     return want
+
+
+_AS_A_LIST = re.compile(
+    r"^.*?\b(?:stocks|compan(?:y|ies)|shares|names)\s+(?:(?:that|which|who|to\s+have)\s+)?(?:(?:have|has|had)\s+)?",
+    re.I,
+)
+
+
+def _of_the_past(question: str, want: sift.Sift) -> bool:
+    """Whether it asks about a time none of the conditions read from it are for."""
+    row, rest = sift.in_a_row(question)
+    years, rest = sift.span(rest)
+    if _HISTORICAL.search(rest):
+        return True
+    return (row or years) > 1 and not any(sift.split_name(t.name)[1] > 1 for t in want.tests)
 
 
 # About another time than now or the last full year, which no saved list can answer.
@@ -629,9 +652,16 @@ def _since_year(question: str) -> int | None:
         question,
         re.I,
     ) or re.search(r"\b(?:in|during)\s+(20[012]\d)\b.*\b(?:since|after\s+that)\b", question, re.I)
+    if found is None and (covid := _COVID.search(question)):
+        return 2019 if covid["when"].lower() in ("before", "pre") else 2020
     return int(found.group(1)) if found else None
 
 
+_COVID = re.compile(
+    r"\b(?P<when>since|after|from|post|before|pre)[\s-]+(?:the\s+)?(?:start\s+of\s+)?(?:the\s+)?"
+    r"(?:covid(?:-19)?|pandemic|coronavirus|lockdowns?)\b",
+    re.I,
+)
 _FEW_YEARS = re.compile(
     r"\b(?:last|past|previous|recent)\s+(?:few|several|couple\s+of)\s+(?:fiscal\s+)?years\b"
     r"|\b(?:in|over)\s+(?:the\s+)?(?:recent\s+)?years\b|\brecent\s+years\b",
@@ -716,6 +746,8 @@ def add_named(plan: Plan, question: str) -> None:
     if plan.kind != "data" or not plan.ciks or len(plan.ciks) > SIX or _IN_FILINGS.search(question):
         return
     wanted = [i for i, words in _NAMED if re.search(rf"\b(?:{words})", question, re.I)]
+    if _DEBT_PAID.search(question):
+        wanted += ["debt_repaid", "total_debt"]
     over_time = plan.start or plan.last or _OVER_TIME.search(question)
     if _A_MARGIN.search(question) and (
         over_time or ("history" in plan.lookups and "operating_margin" not in plan.measures)
@@ -731,7 +763,9 @@ def add_named(plan: Plan, question: str) -> None:
             plan.items = [i for i in plan.items if i != "dividends_paid"]
     if not wanted:
         return
-    if {"buybacks", "share_count"} & set(wanted) and not re.search(r"\bquarter", question, re.I):
+    if {"buybacks", "share_count", "debt_repaid"} & set(wanted) and not re.search(
+        r"\bquarter", question, re.I
+    ):
         plan.by = "year"  # bought in lumps, so a quarter says little
     if "history" not in plan.lookups:
         plan.items = []
@@ -740,6 +774,11 @@ def add_named(plan: Plan, question: str) -> None:
 
 
 SIX = 6
+_PAID = r"(?:repa(?:id|y\w*)|(?:paid|pay|pays|paying)\s+(?:\w+\s+){0,2}?(?:off|down|back))"
+_DEBT_PAID = re.compile(
+    rf"\b{_PAID}\b.{{0,40}}\b(?:debts?|borrowings?|loans)\b|\b(?:debts?|borrowings?|loans)\b.{{0,40}}\b{_PAID}\b",
+    re.I,
+)
 
 _LISTED = re.compile(r"\b(?:stocks?|compan(?:y|ies)|shares|names)\b", re.I)
 _RANKED = re.compile(r"\b(?:best|worst|top|safest|strongest|weakest|riskiest)\b", re.I)
@@ -803,7 +842,7 @@ _LEAST = re.compile(r"\b(?:least|lowest|smallest)\b", re.I)
 _OWED = r"(?<!net\s)(?<!no\s)(?<!low\s)\bdebts?\b(?!\s*(?:to|/|-)\s*(?:ebitda|equity))"
 _OVER_TIME = re.compile(
     r"\b(?:years?|yearly|annual(?:ly)?|quarters?|quarterly|over\s+time|history|chang\w+|gr[eo]w\w*"
-    r"|ris(?:e|en|ing)|rose|fall\w*|fell|trend\w*|paid\s+(?:down|off)|pay(?:ing)?\s+(?:down|off)"
+    r"|ris(?:e|en|ing)|rose|fall\w*|fell|trend\w*|paid\s+(?:down|off|back)|pay(?:ing)?\s+(?:down|off|back)|repa(?:id|y\w*)"
     r"|since|compared\s+(?:to|with)\s+last)\b",
     re.I,
 )

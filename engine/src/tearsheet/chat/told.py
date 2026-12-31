@@ -1,5 +1,6 @@
-"""Two things a company files only in words, so SEC's own figures don't hold them: its yearly profit
-per share when it has several classes of share (Visa), and the size of notes it has just sold. Each
+"""What a company files only in words, or that SEC's own figures don't hold yet: its yearly profit
+per share when it has several classes of share (Visa), the size of notes it has just sold, and a
+quarter whose report is out while SEC's figures stop at an earlier one (Prologis). Each
 is read by code from the filing's text, and kept only when it fits what else was filed."""
 
 from __future__ import annotations
@@ -229,3 +230,108 @@ def capital_spending(
                     key=lambda p: p.end,
                 )
     return []
+
+
+# A company's line for the whole of each figure, as its statement of income names it.
+_WHOLE_LINE = {
+    "revenue": re.compile(
+        r"(?:^|:\s*)(?:total\s+)?(?:consolidated\s+)?(?:net\s+|operating\s+)?(?:revenues?|sales)(?:,?\s+net)?$"
+        r"|\btotal\s+(?:net\s+|operating\s+|consolidated\s+)?(?:revenues?|sales)(?:,?\s+net)?$",
+        re.I,
+    ),
+    "net_income": re.compile(
+        r"\bnet\s+(?:income|earnings|\(?loss\)?)(?:\s+\(loss\))?"
+        r"(?:\s+(?:attributable|available)\s+(?:to|for)\s+[\w\s.,&'’-]{2,60})?$",
+        re.I,
+    ),
+}
+_THREE_MONTHS = re.compile(
+    r"\b(?:three\s+months|quarters?|(?:1[23]|twelve|thirteen)\s+weeks)\b", re.I
+)
+_LONGER = re.compile(r"\b(?:six|nine|twelve)\s+months\b|\byear\s+to\s+date\b|\bytd\b", re.I)
+_A_YEAR = re.compile(r"\b20\d\d\b")
+_MONTHS = "January February March April May June July August September October November December"
+_A_DAY = re.compile(rf"\b({_MONTHS.replace(' ', '|')})\s+(\d{{1,2}})\b", re.I)
+WEEKS_OFF = 8  # days: a quarter counted in weeks ends on another date each year
+QUARTERS_BEHIND = 3  # after that a yearly report has come out
+
+
+def newer_quarters(
+    conn: sqlite3.Connection, numbers: Sequence[int], item: str, every: Sequence[history.Period]
+) -> list[history.Period]:
+    """The quarters after the last one in SEC's figures, from the statements of income in the
+    reports filed since. A statement gives each quarter beside the same one a year before, so a
+    row is used only when that second figure is, to the last digit, what SEC has for it."""
+    line = _WHOLE_LINE.get(item)
+    if line is None or not every:
+        return []
+    marks = ", ".join("?" * len(numbers))
+    rows = conn.execute(
+        "SELECT f.accession, f.filed, p.text FROM filing_companies f JOIN paragraphs p"
+        f" ON p.source_id = f.accession WHERE f.cik IN ({marks}) AND f.filed > ? AND p.marked = 0"
+        " AND (f.form IN ('10-Q', '10-K') OR p.section LIKE 'Exhibit 99%')"
+        " AND (p.text LIKE '%months%' OR p.text LIKE '%quarter%' OR p.text LIKE '%weeks%')"
+        " ORDER BY CASE f.form WHEN '8-K' THEN 1 ELSE 0 END, f.filed, p.rowid",
+        (*numbers, every[-1].filed.isoformat()),
+    ).fetchall()
+    out: dict[date, history.Period] = {}
+    before = [p for p in every if every[-1].end < _year_on(p.end)][:QUARTERS_BEHIND]
+    for old in before:
+        near = _year_on(old.end)
+        for accession, filed, text in rows:
+            day = date.fromisoformat(filed)
+            if not timedelta(0) < day - near <= timedelta(days=FILED_WITHIN):
+                continue
+            hit = _beside(text, line, old, near)
+            if hit is not None:
+                end, value = hit
+                start = end - (old.end - old.start)
+                out[end] = history.Period(start, end, value, day, accession, how=IN_WORDS)
+                break
+    return [out[d] for d in sorted(out)]
+
+
+IN_WORDS = "read from the text of the filing, as SEC's figures don't have it yet"
+
+
+def _year_on(day: date) -> date:
+    return date(day.year + 1, day.month, min(day.day, 28 if day.month == 2 else day.day))
+
+
+def _ends(text: str, near: date) -> date | None:
+    """The day the quarter a statement is for ended: the first it names, when that is near one."""
+    found = _A_DAY.search(text)
+    if found is None:
+        return None
+    month = _MONTHS.lower().split().index(found.group(1).lower()) + 1
+    try:
+        end = date(near.year, month, int(found.group(2)))
+    except ValueError:
+        return None
+    return end if abs((end - near).days) <= WEEKS_OFF else None
+
+
+def _beside(
+    text: str, line: re.Pattern[str], old: history.Period, near: date
+) -> tuple[date, float] | None:
+    """The end of the quarter a statement gives first and its figure, from the row that has `old`,
+    the same quarter a year before, second."""
+    top = _THREE_MONTHS.search(text)
+    if top is None:
+        return None
+    longer, years = _LONGER.search(text), list(_A_YEAR.finditer(text, top.end()))[:2]
+    if longer is not None and longer.start() < top.start():
+        return None
+    if [y.group(0) for y in years] != [str(near.year), str(old.end.year)]:
+        return None
+    end = _ends(text[top.end() : years[1].end()], near)
+    if end is None:
+        return None
+    whole = [(old.start, old.end, abs(old.value), "quarter")]
+    found = set()
+    for label, values in parts.rows(text[years[1].end() :]):
+        if len(values) < 2 or not line.search(label.strip(" :,.$")):
+            continue
+        if (hit := parts._match(abs(values[1]), whole)) and (values[1] < 0) == (old.value < 0):
+            found.add(values[0] * hit[1])
+    return (end, found.pop()) if len(found) == 1 else None

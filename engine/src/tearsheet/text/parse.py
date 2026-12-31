@@ -78,27 +78,67 @@ def split_paragraphs(
     return out
 
 
-def _plain_text(html: bytes) -> str:
-    """Body text of a simple HTML document (an exhibit), one paragraph per block."""
+CELL, ROW, PROSE_CELL = "\x1f", "\x1e", 300
+_A_PAGE = re.compile(r"\d{1,3}")
+_A_FIGURE = re.compile(r"\s*\(?\$?\s?[\d.,]*\d\)?\s*%?\s*")
+
+
+def _set_out(table: str) -> str:
+    """A table's text: one paragraph when it holds figures. The top of a page, a list of contents
+    or a whole page can be set out in one too, and those stay a paragraph to each line or long
+    cell."""
+    cells = re.split(f"[{CELL}{ROW}]", table)
+    if any(len(c) > PROSE_CELL for c in cells):
+        return re.sub(f"[{CELL}{ROW}]", "\n\n", table)
+    lines = [[c.strip() for c in row.split(CELL) if c.strip()] for row in table.split(ROW)]
+    figures = [[c for c in line if _A_FIGURE.fullmatch(c)] for line in lines]
+    # In a list of contents each line has one figure at most, the number of a page.
+    contents = all(
+        len(f) < 2 and (not f or _A_PAGE.fullmatch(line[-1]))
+        for line, f in zip(lines, figures, strict=True)
+    )
+    return table.replace(CELL, " ").replace(ROW, "\n\n" if contents else " ")
+
+
+def _plain_text(html: bytes, *, tables: bool = False) -> str:
+    """Body text of a simple HTML document (an exhibit), one paragraph per block. With `tables`,
+    each table is one paragraph with its cells apart; the passages saved with a report were cut
+    without it, a row to a paragraph and its cells run together."""
     from html.parser import HTMLParser
 
     class Text(HTMLParser):
         BLOCKS = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "table"}
+        INSIDE = {"td": CELL, "th": CELL, "tr": ROW}  # what a tag stands for in a table
 
         def __init__(self):
             super().__init__()
             self.parts: list[str] = []
             self.skip = 0
+            self.depth = self.opened = 0
 
         def handle_starttag(self, tag, attrs):
             if tag in ("script", "style"):
                 self.skip += 1
+            elif tables and tag == "table":
+                if not self.depth:
+                    self.parts.append("\n\n")
+                    self.opened = len(self.parts)
+                self.depth += 1
+            elif self.depth:
+                self.parts.append(self.INSIDE.get(tag, " " if tag in self.BLOCKS else ""))
             elif tag in self.BLOCKS:
                 self.parts.append("\n\n")
 
         def handle_endtag(self, tag):
             if tag in ("script", "style") and self.skip:
                 self.skip -= 1
+            elif self.depth and tag == "table":
+                self.depth -= 1
+                if not self.depth:
+                    whole = "".join(self.parts[self.opened :])
+                    self.parts[self.opened :] = [_set_out(whole), "\n\n"]
+            elif self.depth:
+                self.parts.append(" " if tag in self.BLOCKS else "")
             elif tag in self.BLOCKS:
                 self.parts.append("\n\n")
 
@@ -108,7 +148,7 @@ def _plain_text(html: bytes) -> str:
 
     parser = Text()
     parser.feed(decode_filing(html))
-    text = "".join(parser.parts)
+    text = re.sub(f"[{CELL}{ROW}]", " ", "".join(parser.parts))
     return "\n\n".join(" ".join(b.split()) for b in re.split(r"\n\s*\n", text) if b.strip())
 
 
@@ -131,4 +171,4 @@ def filing_sections(
 
 
 def exhibit_text(html: bytes) -> str:
-    return _plain_text(html)
+    return _plain_text(html, tables=True)

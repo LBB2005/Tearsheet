@@ -559,6 +559,61 @@ def _opening(sentence: str) -> set[tuple[str, ...]]:
     return {tuple(words)} if len(words) == 6 and len(_stems(" ".join(words))) >= 3 else set()
 
 
+class Once:
+    """Lets an answer through once. Now and then the writer breaks off and starts its whole answer
+    again in the same reply: the second telling has the same headings and points in other words, so
+    no check of the words alone finds it. What only the second telling gets to is kept."""
+
+    def __init__(self) -> None:
+        self._led = False  # the answer's first line has come
+        self._over = False  # the writer has started again
+        self._under: dict[str, set[str]] = {}  # each heading, with the labels told under it
+        self._last = ""  # the heading the first telling broke off under
+        self._at = ""
+        self._new = False  # under a heading only the second telling has
+        self._explained: set[str] = set()
+
+    def said(self, raw: Any) -> bool:
+        """Whether this has been told already. Every object goes through here, in order."""
+        if not isinstance(raw, dict):
+            return False
+        kind = raw.get("t")
+        words = _plain_words(raw.get("text"))
+        if kind == "lead":
+            again, self._led = self._led, True
+            if again:
+                self._start_over()
+            return again
+        if kind == "head":
+            if not self._over and words in self._under and words == next(iter(self._under)):
+                if self._at != words:
+                    self._start_over()
+            self._at, self._new = words, words not in self._under
+            self._under.setdefault(words, set())
+            return self._over and not self._new
+        if kind == "general":
+            if words in self._explained:
+                return True
+            self._explained.add(words)
+        label = _plain_words(raw.get("label"))
+        told = self._under.setdefault(self._at, set())
+        if self._over and not self._new:
+            if self._at != self._last or not label or label in told:
+                return True
+        if label:
+            told.add(label)
+        return False
+
+    def _start_over(self) -> None:
+        if not self._over:
+            self._over, self._last = True, self._at
+        self._at, self._new = "", False
+
+
+def _plain_words(text: Any) -> str:
+    return " ".join(re.findall(r"[^\W_]+", text.casefold())) if isinstance(text, str) else ""
+
+
 class Told:
     """What an answer has said already, so no line says it again."""
 
@@ -1480,6 +1535,11 @@ class LineReader:
                 if char == "{":
                     self._buffer, self._depth = "{", 1
                     self._in_string = self._escaped = False
+                continue
+            if self._in_string and char == "\n":
+                # No string holds a line's end, so this one was broken off: the next line is whole.
+                self._give(self._buffer)
+                self._buffer, self._depth = "", 0
                 continue
             self._buffer += char
             if self._in_string:

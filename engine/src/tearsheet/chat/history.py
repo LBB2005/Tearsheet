@@ -82,6 +82,23 @@ MORE_LINES: dict[str, tuple[str, ...]] = {
     ),
     "_loans_promised": ("OffBalanceSheetCreditLossLiabilityCreditLossExpenseReversal",),
     "share_count": (*AVERAGE["diluted_shares"], *BASIC_SHARES_TAGS),
+    # One of these is the whole of it; two in the same year are two parts of it (`_repaid`).
+    "debt_repaid": (
+        "RepaymentsOfDebt",
+        "RepaymentsOfLongTermDebt",
+        "RepaymentsOfOtherLongTermDebt",
+        "RepaymentsOfLongTermDebtAndCapitalSecurities",
+        "RepaymentsOfDebtAndCapitalLeaseObligations",
+        "RepaymentsOfSeniorDebt",
+        "RepaymentsOfUnsecuredDebt",
+        "RepaymentsOfNotesPayable",
+        "RepaymentsOfSecuredDebt",
+        "RepaymentsOfConvertibleDebt",
+        "RepaymentsOfOtherDebt",
+        "RepaymentsOfBankDebt",
+        "RepaymentsOfSubordinatedDebt",
+        "RepaymentsOfDebtMaturingInMoreThanThreeMonths",
+    ),
 }
 # Worked out from two filed lines of the same period: a profit over the sales it came from.
 MARGIN_OF = {
@@ -107,6 +124,7 @@ ITEMS = {
     "stock_based_pay": "Pay in shares",
     "dividends_paid": "Dividends paid",
     "interest_expense": "Interest expense",
+    "debt_repaid": "Debt repaid",
     "gross_profit": "Gross profit",
     "research_spending": "Research and development",
     "free_cash_flow": "Free cash flow",
@@ -120,6 +138,9 @@ ITEMS = {
 }
 WHAT_IT_IS = {
     "free_cash_flow": "Cash from operations less capital spending.",
+    "debt_repaid": "The cash flow statement's line for paying back long-term debt. Short-term"
+    " borrowing and credit lines paid back aren't in it, and debt is often paid back with new"
+    " borrowing, so what is owed can fall by less.",
     "share_count": "In today's shares, with those that options and the like could add.",
     "loan_losses": "The filings call it the provision for credit losses.",
     "gross_margin": "Gross profit over revenue.",
@@ -147,6 +168,8 @@ class Filed(Financials):
         super().__init__(facts, as_of=as_of, **how)
         # Years read from a filing's own statement, for a line the company gives a name of its own.
         self.from_text: dict[str, list[Period]] = {}
+        # Quarters after the last one in SEC's figures, from a statement in a newer filing.
+        self.newer: dict[str, list[Period]] = {}
         # Those already known, as the change between two filings.
         base = super()._split_factor
         self._older: list[tuple[date, date, float]] = []
@@ -250,7 +273,8 @@ def _tags(fin: Financials, item: str) -> tuple[str, ...]:
 
 def quarters(fin: Financials, item: str) -> list[Period]:
     """An item's quarters, oldest first, all from one tag: the one with the newest quarter."""
-    return _quarters_of(fin, fin._candidates(_tags(fin, item)), item)
+    found = _quarters_of(fin, fin._candidates(_tags(fin, item)), item)
+    return [*found, *getattr(fin, "newer", {}).get(item, ())]
 
 
 # Cash flows are filed for the year so far, so a second or third quarter is what that grew by.
@@ -612,6 +636,8 @@ def periods(fin: Financials, item: str, by: str) -> list[Period]:
         return _margins(fin, MARGIN_OF[item], by)
     if item == "loan_losses":
         return _loan_losses(fin, by)
+    if item == "debt_repaid":
+        return _repaid(fin, by)
     found = (quarters if by == "quarter" else years)(fin, item)
     if item in SPLIT_DOWN:
         return [replace(p, value=p.value / fin._split_factor(p.filed, fin.as_of)) for p in found]
@@ -639,6 +665,38 @@ def _free_cash(fin: Financials, by: str) -> list[Period]:
         replace(made, value=made.value - spent.value, filed=max(made.filed, spent.filed))
         for made, spent in _paired(fin, "operating_cash_flow", "capital_spending", by)
     ]
+
+
+# A company's one line for its long-term debt. The rest are a kind of it: with none of these, the
+# others may be on lines of the company's own, which SEC's figures leave out.
+_ALL_OF_IT = frozenset(MORE_LINES["debt_repaid"][:5])
+
+
+def _repaid(fin: Financials, by: str) -> list[Period]:
+    """Debt paid back in each period. A company can change which line it files this on, and some
+    file one for each kind of debt: a period with two of them has no one figure, so only what
+    comes after the last of those is given."""
+    lines: dict[date, dict[str, Period]] = {}
+    for tag in MORE_LINES["debt_repaid"]:
+        if by == "quarter":
+            found = _quarters_of(fin, fin._candidates((tag,)), "debt_repaid")
+        else:
+            found = [
+                Period(f.start, f.end, f.value, f.filed, f.accn)
+                for f in fin._facts(tag)
+                if f.start and _is_annual(f.start, f.end)
+            ]
+        for p in found:
+            lines.setdefault(p.end, {})[tag] = p
+    out: list[Period] = []
+    for end in sorted(lines):
+        paid = [p for p in lines[end].values() if p.value] or list(lines[end].values())[:1]
+        if len({p.value for p in paid}) > 1 or not _ALL_OF_IT & lines[end].keys():
+            out = []
+        else:
+            out.append(paid[0])
+    newest = [p.end for item in ("net_income", "revenue") for p in periods(fin, item, by)[-1:]]
+    return out if out and out[-1].end >= max(newest, default=out[-1].end) else []
 
 
 def _loan_losses(fin: Financials, by: str) -> list[Period]:

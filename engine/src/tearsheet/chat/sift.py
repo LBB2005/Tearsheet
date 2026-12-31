@@ -75,6 +75,48 @@ for _n, _w in SPANS.items():
         WHAT_IT_IS[f"{_name}_{_n}"] = (
             f"{_label} is the newest full year filed against the one {_w} years before."
         )
+# "Every year for the last five years": how many years in a row, to the newest one filed, a thing
+# has held. The number in the name is how many are asked for.
+RUNS = {
+    "sales_run": ("Years in a row sales grew", "revenue", "grew their sales", "saw their sales fall"),
+    "profit_run": ("Years in a row profit grew", "net_income", "grew their profit", "saw their profit fall"),
+    "gain_run": ("Years in a row with a profit", "net_income", "made a profit", "made a loss"),
+}  # fmt: skip
+for _n, _w in SPANS.items():
+    for _name, (_label, _item, _up, _down) in RUNS.items():
+        FIGURES[f"{_name}_{_n}"] = (_label, "years")
+        _FILED[f"{_name}_{_n}"] = (_item,)
+        WHAT_IT_IS[f"{_name}_{_n}"] = (
+            f"{_label} is counted back from the newest full year filed, each year against the one"
+            " before; fewer than none is years it went the other way."
+            if _name != "gain_run"
+            else f"{_label} is counted back from the newest full year filed."
+        )
+A_FEW = 5  # "every year", with no number of years given
+_COUNT = r"(?P<n>\d+|" + "|".join(SPANS.values()) + r")"
+_IN_A_ROW = tuple(
+    re.compile(x, re.I)
+    for x in (
+        rf"\b(?:in\s+)?(?:each|every)\s+(?:single\s+)?(?:one\s+)?(?:of\s+)?(?:the|their|its|these)\s+(?:last|past|previous)\s+{_COUNT}\s+(?:full\s+|fiscal\s+)?years\b",
+        rf"\b(?:each|every)\s+(?:single\s+)?(?:fiscal\s+|full\s+)?year,?\s+(?:for|over|in|of|during)\s+(?:(?:at\s+least|the|these)\s+)*(?:(?:last|past|previous)\s+)?{_COUNT}\s+(?:full\s+|fiscal\s+)?years\b",
+        rf"\b(?:for\s+)?(?:at\s+least\s+)?(?:the\s+)?(?:(?:last|past)\s+)?{_COUNT}\s+(?:straight|consecutive|successive)\s+(?:fiscal\s+)?years\b",
+        rf"\b(?:for\s+)?(?:at\s+least\s+)?(?:the\s+)?(?:(?:last|past)\s+)?{_COUNT}\s+years\s+(?:in\s+a\s+row|running|straight|on\s+the\s+trot)\b",
+        r"\b(?:in\s+)?(?:each|every)\s+(?:single\s+)?(?:fiscal\s+|full\s+)?year\b(?!\s*(?:since|from|between|until|before|after|for|over|in|of|during)\b)(?P<n>)",
+    )
+)
+
+
+def in_a_row(question: str) -> tuple[int, str]:
+    """How many years in a row a question asks a thing to have held for, and the question without
+    those words. 0 when it asks for none, or for more than can be counted."""
+    for words in _IN_A_ROW:
+        if found := words.search(question):
+            said = (found["n"] or str(A_FEW)).lower()
+            years = int(said) if said.isdigit() else {w: n for n, w in SPANS.items()}[said]
+            return (years, _blank(question, found)) if years in SPANS else (0, question)
+    return 0, question
+
+
 _LAST_YEARS = re.compile(
     r"\b(?:over|in|during|for|across)\s+(?:the\s+|these\s+)?(?:last|past|previous)\s+(?P<n>\d+|"
     + "|".join(SPANS.values())
@@ -128,6 +170,7 @@ class Sift:
     tests: list[Test] = field(default_factory=list)
     rating: str = ""
     unrated: str = ""  # "aren't rated Sell"
+    untested: str = ""  # a condition in the question's own words that no list can be tested on
 
     def __bool__(self) -> bool:
         return bool(self.tests or self.rating or self.unrated)
@@ -203,7 +246,8 @@ _AMOUNTS = {"revenue", "net_income", "free_cash_flow", "market_value", "research
 def read(question: str) -> Sift:
     """The conditions a question sets on a list of companies. A number it can't tell the meaning
     of sets none."""
-    years, rest = span(question)
+    row, rest = in_a_row(question)
+    years, rest = span(rest)
     out = Sift()
     # "Under 20 times earnings" is a P/E, not a size of profit.
     rest = re.sub(
@@ -250,6 +294,11 @@ def read(question: str) -> Sift:
         }:
             add(test)
             rest = _blank(rest, found)
+    if row:
+        # Of what is asked beside it: "grew sales every year for five years and made a profit".
+        clause = next((c for c in clauses(question) if in_a_row(c)[0]), question)
+        beside = {t.name for t in _said_plainly(clause)} or {t.name for t in out.tests}
+        out.tests = [_each_year(t, row) if t.name in beside else t for t in out.tests]
     if years > 1:
         out.tests = [
             replace(t, name=f"{t.name}_{years}")
@@ -258,6 +307,27 @@ def read(question: str) -> Sift:
             for t in out.tests
         ]
     return out
+
+
+def clauses(question: str) -> list[str]:
+    """The parts of a question that can each set a condition of its own."""
+    parts = re.split(r"\b(?:and|but|while|yet|with|that|which|who)\b|[,;?!]|\.(?!\d)", question)
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _said_plainly(clause: str) -> list[Test]:
+    return [test for words, test in _PLAIN if re.search(rf"\b(?:{words})", clause, re.I)]
+
+
+_RUN_OF = {"sales_growth": "sales_run", "profit_growth": "profit_run", "net_income": "gain_run"}
+
+
+def _each_year(test: Test, years: int) -> Test:
+    """ "Grew sales", asked of every one of so many years."""
+    if test.line or test.name not in _RUN_OF:
+        return test
+    size = float(years if test.over else -years)
+    return Test(f"{_RUN_OF[test.name]}_{years}", test.over, size, True)
 
 
 # Sizes people put in words.
@@ -323,8 +393,12 @@ class Readings:
                 kept[cik] = Reading(*found) if found is not None else None
         else:
             base, years = split_name(name)
-            read: Callable[[int], Reading | None] = getattr(self, f"_{base}")
-            if years > 1:
+            read: Callable[[int], Reading | None]
+            if base in RUNS:
+                read = partial(self._run, base=base, asked=years)
+            else:
+                read = getattr(self, f"_{base}")
+            if years > 1 and base not in RUNS:
                 item = _FILED[name][0]
                 read = partial(self._growth, item=item, years=years)
             for cik in new:
@@ -357,6 +431,27 @@ class Readings:
         if before.value <= 0 or now.value <= 0:
             return None
         return Reading(now.value / before.value - 1, now.end.isoformat())
+
+    def _run(self, cik: int, base: str, asked: int) -> Reading | None:
+        """How many years in a row it has held, to the newest one; below nothing, how many it has
+        gone the other way. None when the years saved run out before that can be told."""
+        every = self._yearly(cik, RUNS[base][1], [RUNS[base][1]])
+        ways: list[int] = []  # newest first: 1 when it held, -1 when it went the other way
+        for n in range(len(every) - 1, -1, -1):
+            follows = n > 0 and abs((every[n].end - every[n - 1].end).days - 365.25) <= 16
+            if base == "gain_run":
+                ways.append(1 if every[n].value > 0 else -1)
+            elif follows:
+                now, before = every[n].value, every[n - 1].value
+                ways.append((now > before) - (now < before))
+            if not follows:
+                break
+        if not ways:
+            return None
+        count = next((n for n, way in enumerate(ways) if way != ways[0]), len(ways))
+        if count == len(ways) and count < asked:
+            return None
+        return Reading(float(count * ways[0]), every[-1].end.isoformat())
 
     def _sales_growth(self, cik: int) -> Reading | None:
         return self._growth(cik, "revenue")
