@@ -286,6 +286,7 @@ def test_every_method_and_error_code_is_declared():
         "TAKE_IN_PROGRESS",
         "ASK_IN_PROGRESS",
         "KEY_MALFORMED",
+        "KEY_CANCELLED",
         "KEY_NOT_SAVED",
         "KEY_LOST",
         "ENGINE_ERROR",

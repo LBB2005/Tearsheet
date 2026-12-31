@@ -31,6 +31,7 @@ export type Key1 =
 export type Value = string;
 export type Service1 = "massive" | "fred";
 export type Key2 = string;
+export type Service2 = "massive" | "fred";
 export type Tool1 = "claude" | "codex";
 export type Query1 = string;
 export type Limit1 = number;
@@ -786,7 +787,7 @@ export type Goal1Round = number;
 export type AuthorTools = boolean;
 export type SetupDone = boolean;
 export type FredSkipped = boolean;
-export type Services = Service2[];
+export type Services = Service3[];
 export type WatchNotifications = boolean;
 export type AnalystSource = "off" | "helper" | "massive";
 export type Proof = string;
@@ -995,7 +996,7 @@ export type Events = WatchEvent[];
 export type Notify = boolean;
 
 /**
- * App-engine protocol, version 18.
+ * App-engine protocol, version 19.
  */
 export interface TearsheetProtocol {
   [k: string]: unknown;
@@ -1080,6 +1081,13 @@ export interface SetSettingParams {
 export interface CheckKeyParams {
   service: Service1;
   key: Key2;
+}
+/**
+ * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
+ * via the `definition` "CancelKeyCheckParams".
+ */
+export interface CancelKeyCheckParams {
+  service: Service2;
 }
 /**
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
@@ -2778,7 +2786,7 @@ export interface GradeResult {
  * This interface was referenced by `TearsheetProtocol`'s JSON-Schema
  * via the `definition` "Service".
  */
-export interface Service2 {
+export interface Service3 {
   name: Name17;
   key: Key9;
   cost: Cost;
@@ -3336,4 +3344,4 @@ export interface WatchChanged {
   notify: Notify;
 }
 
-export const PROTOCOL_VERSION = 18
+export const PROTOCOL_VERSION = 19

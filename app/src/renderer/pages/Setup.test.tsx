@@ -658,6 +658,10 @@ describe('the price key', () => {
     await user.click(foot('Price key').getByRole('button', { name: 'Use another key' }))
     expect(await card('Your price key')).toBeInTheDocument()
     await waitFor(() => expect(keyField()).toHaveFocus())
+    // The first key is saved, so a bad second one says it is still there.
+    bridge.checkKey.mockResolvedValueOnce(fail('x', 'KEY_REJECTED'))
+    await user.type(keyField(), 'mk-other{Enter}')
+    expect(await screen.findByText('Massive didn’t accept that key. Check that you copied all of it. Your old key hasn’t changed.')).toBeInTheDocument()
   })
 
   test('the key question opens with the cursor in the key field', async () => {

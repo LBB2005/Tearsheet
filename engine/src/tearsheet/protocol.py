@@ -30,9 +30,11 @@ ERROR_CODES = (
     "TAKE_IN_PROGRESS",
     # Ask is answering a question: one at a time.
     "ASK_IN_PROGRESS",
-    # The Keychain didn't take a pasted key; the one it had is still there.
     # The pasted text can't be a key, so it was neither sent nor saved.
     "KEY_MALFORMED",
+    # The check was cancelled, or a newer key was pasted: this one wasn't saved.
+    "KEY_CANCELLED",
+    # The Keychain didn't take a pasted key; the one it had is still there.
     "KEY_NOT_SAVED",
     # As above, but the one it had couldn't be put back.
     "KEY_LOST",
@@ -162,6 +164,10 @@ class SetSettingParams(Strict):
 class CheckKeyParams(Strict):
     service: Literal["massive", "fred"]
     key: str
+
+
+class CancelKeyCheckParams(Strict):
+    service: Literal["massive", "fred"]
 
 
 class SafetyParams(Strict):
@@ -351,6 +357,7 @@ METHODS: dict[str, type[Strict]] = {
     "get_settings": NoParams,
     "set_setting": SetSettingParams,
     "check_key": CheckKeyParams,
+    "cancel_key_check": CancelKeyCheckParams,
     "run_safety_check": SafetyParams,
     "cancel_safety_check": NoParams,
     "grade_due": NoParams,

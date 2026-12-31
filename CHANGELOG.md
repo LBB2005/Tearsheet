@@ -47,7 +47,8 @@ All notable changes to Tearsheet are listed here. The format follows
 
 - If your Mac's Keychain doesn't save a new data key, the old one is put back, and the message says
   so. When Tearsheet can't be sure of the old one, it says that instead. If you paste a second key
-  while the first is still being checked, the second one is kept.
+  while the first is still being checked, the second one is kept, and Cancel stops a key from being
+  saved.
 - A link in a report to a site that isn't on Tearsheet's list asks first, and shows the real address.
 - Text that can't be a key is refused before it is sent or saved. If a service repeats your key in its
   answer, the key is taken out before the answer is stored. An answer that points to another address

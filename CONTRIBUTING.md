@@ -93,10 +93,12 @@ CI (`.github/workflows/ci.yml`) runs all of the above plus a secret scan. Run th
 - Never commit API keys, tokens, `.env` files, personal email addresses or paths under your home
   folder.
 
-## Optional: a pre-commit secret scan
+## Packages with known holes
 
-CI also checks the packages for known security holes: `npm audit --audit-level=high` in `app/`, and
+CI checks the packages for known security holes: `npm audit --audit-level=high` in `app/`, and
 `python3 scripts/audit_python.py` for the engine.
+
+## Optional: a pre-commit secret scan
 
 CI scans every push with [gitleaks](https://github.com/gitleaks/gitleaks). To catch a secret before
 it is committed, install gitleaks (`brew install gitleaks`) and turn on the repository's hook:

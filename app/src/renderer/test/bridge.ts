@@ -452,6 +452,7 @@ function makeBridge(): FakeBridge {
     removeFromTakeLine: vi.fn<TearsheetApi['removeFromTakeLine']>(async () => ok(line())),
     fetchHistory: vi.fn<TearsheetApi['fetchHistory']>(async () => ok({ first_date: '2021-11-08', days: 1260 })),
     checkKey: vi.fn<TearsheetApi['checkKey']>(async (service: 'massive' | 'fred') => ok({ proof: service === 'massive' ? 'Works: AAPL closed at $230.10 on Nov 6' : 'Works: inflation was 2.9% in September' })),
+    cancelKeyCheck: vi.fn<TearsheetApi['cancelKeyCheck']>(async () => ok({ ok: true })),
     runSafetyCheck: vi.fn<TearsheetApi['runSafetyCheck']>(async () => ok({ started: true })),
     cancelSafetyCheck: vi.fn<TearsheetApi['cancelSafetyCheck']>(async () => ok({ stopping: true })),
     install: vi.fn<TearsheetApi['install']>(

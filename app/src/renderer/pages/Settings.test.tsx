@@ -402,6 +402,49 @@ describe('Data keys', () => {
     bridge.setKey.mockResolvedValueOnce(fail('x', 'KEY_LOST'))
     await save()
     expect(await screen.findByText(/your old one may be gone too/)).toBeInTheDocument()
+    // Once it may be gone, a later failure promises nothing either.
+    for (const code of ['KEY_NOT_SAVED', 'KEY_MALFORMED']) {
+      bridge.setKey.mockResolvedValueOnce(fail('x', code))
+      await save()
+      expect(await screen.findByText(/^(The key wasn’t saved|That doesn’t look like a key)/)).toBeInTheDocument()
+      expect(screen.queryByText(/hasn’t changed/)).toBeNull()
+    }
+  })
+
+  test('once an old key may be gone, a later failed paste never says it hasn’t changed, even after Cancel', async () => {
+    const { user } = await openSettings({ keys: { massive: 'set', fred: 'set', alphavantage: 'missing' } })
+    await user.click(topic('Data keys'))
+    const open = () => user.click(screen.getByRole('button', { name: 'Replace key: Massive' }))
+    const paste = async (code: string) => {
+      bridge.checkKey.mockResolvedValueOnce(fail('x', code))
+      await user.click(screen.getByPlaceholderText('Your Massive key'))
+      await user.paste('FAKEkey7Qz9Xw3Lm5Rt8Vb2Nc6Hd4Jf1')
+    }
+    await open()
+    await paste('KEY_REJECTED')
+    expect(await screen.findByText(/Your old key hasn’t changed/)).toBeInTheDocument()
+    await paste('KEY_LOST')
+    expect(await screen.findByText(/your old one may be gone too/)).toBeInTheDocument()
+    await paste('KEY_NOT_SAVED')
+    expect(await screen.findByText(/didn’t save it/)).toBeInTheDocument()
+    expect(screen.queryByText(/hasn’t changed/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Cancel: Massive' }))
+    expect(bridge.cancelKeyCheck).toHaveBeenLastCalledWith('massive')
+    await open()
+    await paste('KEY_REJECTED')
+    expect(await screen.findByText(/didn’t accept that key/)).toBeInTheDocument()
+    expect(screen.queryByText(/hasn’t changed/)).toBeNull()
+  })
+
+  test('nothing is promised about a key macOS won’t open', async () => {
+    const { user } = await openSettings({ keys: { massive: 'locked', fred: 'set', alphavantage: 'missing' } })
+    await user.click(topic('Data keys'))
+    await user.click(screen.getByRole('button', { name: 'Replace key: Massive' }))
+    bridge.checkKey.mockResolvedValueOnce(fail('x', 'KEY_REJECTED'))
+    await user.click(screen.getByPlaceholderText('Your Massive key'))
+    await user.paste('FAKEkey7Qz9Xw3Lm5Rt8Vb2Nc6Hd4Jf1')
+    expect(await screen.findByText(/didn’t accept that key/)).toBeInTheDocument()
+    expect(screen.queryByText(/hasn’t changed/)).toBeNull()
   })
 
   test('analyst ratings are off until a source is chosen, and the choice is saved', async () => {

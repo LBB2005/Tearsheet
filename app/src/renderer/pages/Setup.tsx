@@ -63,6 +63,7 @@ export function Setup({ settings, leaving, safety, onSafetyStarted, onStopSafety
   const [tool, toTool] = useReducer(toolReducer, settings?.primary_tool === 'codex' || settings?.primary_tool === 'claude' ? settings.primary_tool : null, toolStart)
   const [email, toEmail] = useReducer(emailReducer, settings?.sec_contact_email ?? null, (saved) => emailReducer(emailStart(), { type: 'saved', email: saved }))
   const [keyState, setKeyState] = useState<KeyState>(settings?.keys?.massive === 'set' ? 'saved' : 'missing')
+  const [replacingKey, setReplacingKey] = useState(false)
   const [goAhead, setGoAhead] = useState(false)
   const [startedFor, setStartedFor] = useState<ToolKind | null>(null)
   const [startError, setStartError] = useState<string | null>(null)
@@ -338,6 +339,7 @@ export function Setup({ settings, leaving, safety, onSafetyStarted, onStopSafety
             problem={problem}
             note={note}
             hello={!moved.current}
+            replacingKey={replacingKey}
             on={{
               install,
               copy: (kinds) => void copyCommand(kinds),
@@ -349,6 +351,7 @@ export function Setup({ settings, leaving, safety, onSafetyStarted, onStopSafety
               showLog,
               use: (kind) => toTool({ type: 'use', kind }),
               keyWorks: () => setKeyState('works'),
+              keyLost: () => setReplacingKey(false),
               toMassive: () => setAway(true),
               typeEmail: (value) => toEmail({ type: 'type', value }),
               start: () => void start()
@@ -368,6 +371,7 @@ export function Setup({ settings, leaving, safety, onSafetyStarted, onStopSafety
             }}
             onOtherKey={() => {
               setKeyState('missing')
+              setReplacingKey(true)
               window.setTimeout(() => keyRef.current?.focus(), 0)
             }}
             onChangeEmail={changeEmail}

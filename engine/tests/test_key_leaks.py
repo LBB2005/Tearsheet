@@ -242,8 +242,41 @@ def test_a_slow_check_never_replaces_a_key_pasted_after_it(tmp_path):
 
     slow, newer = run(go())
     assert "result" in newer
-    assert slow["error"]["data"]["code"] == "KEY_NOT_SAVED"
+    assert slow["error"]["data"]["code"] == "KEY_CANCELLED"
     assert config.get_key("massive") == FAKE
+    h.server.close()
+
+
+@pytest.mark.parametrize(
+    ("then", "params", "kept"),
+    [
+        ("cancel_key_check", {}, OLD),  # Cancel: the old key stays
+        ("check_key", {"key": "not a key"}, FAKE),  # nothing usable: the first check goes on
+    ],
+)
+def test_what_happens_to_a_key_still_being_checked(tmp_path, then, params, kept):
+    import asyncio
+
+    h = key_harness(tmp_path)
+    config.set_key("massive", OLD)
+    waits = asyncio.Event()
+
+    async def answer(request):
+        await waits.wait()
+        return httpx.Response(200, json=bars())
+
+    async def go():
+        with respx.mock:
+            respx.route().mock(side_effect=answer)
+            checking = asyncio.create_task(h.call("check_key", {"service": "massive", "key": FAKE}))
+            await asyncio.sleep(0.05)
+            await h.call(then, {"service": "massive", **params}, id_=2)
+            waits.set()
+            return await checking
+
+    reply = run(go())
+    assert config.get_key("massive") == kept
+    assert ("result" in reply) == (kept == FAKE)
     h.server.close()
 
 

@@ -46,6 +46,7 @@ export const CALLS: Record<string, string> = {
   getAnalysts: 'get_analysts',
   fetchHistory: 'fetch_history',
   checkKey: 'check_key',
+  cancelKeyCheck: 'cancel_key_check',
   runSafetyCheck: 'run_safety_check',
   cancelSafetyCheck: 'cancel_safety_check',
   hideReports: 'hide_reports',

@@ -71,6 +71,8 @@ export interface TearsheetApi {
   removeFromTakeLine(ticker: string): Promise<CallResult<import('../shared/protocol').LineState>>
   fetchHistory(reportId: string): Promise<CallResult<import('../shared/protocol').FetchHistoryResult>>
   checkKey(service: 'massive' | 'fred', key: string): Promise<CallResult<import('../shared/protocol').KeyChecked>>
+  // A key still being checked isn't saved after this.
+  cancelKeyCheck(service: 'massive' | 'fred'): Promise<CallResult<{ ok: boolean }>>
   runSafetyCheck(tool: 'claude' | 'codex'): Promise<CallResult<import('../shared/protocol').SafetyStarted>>
   // Stops the safety check after the call in progress (the engine's cancel_safety_check).
   cancelSafetyCheck(): Promise<CallResult<import('../shared/protocol').CancelSafetyCheckResult>>

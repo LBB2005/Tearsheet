@@ -66,10 +66,12 @@ export interface KeyCardProps {
   inputRef?: RefObject<HTMLInputElement>
   // There is a key already, which a failed replacement leaves as it was; the message says so.
   replacing?: boolean
+  // The Keychain may have lost the old key: from here on nothing is promised about it.
+  onLost?: () => void
   onWorks: (proof: string) => void
 }
 
-export function KeyCard({ service, i, proof, heading, checkOnPaste = false, showCheck = false, getKey, placeholder, inputRef, replacing = false, onWorks }: KeyCardProps) {
+export function KeyCard({ service, i, proof, heading, checkOnPaste = false, showCheck = false, getKey, placeholder, inputRef, replacing = false, onLost, onWorks }: KeyCardProps) {
   const [value, setValue] = useState('')
   const [status, setStatus] = useState<Status>(proof ? { kind: 'works', proof } : { kind: 'idle' })
   const own = useRef<HTMLInputElement>(null)
@@ -114,6 +116,7 @@ export function KeyCard({ service, i, proof, heading, checkOnPaste = false, show
       onWorks(reply.result.proof)
     } else {
       const code = reply.error?.code
+      if (code === 'KEY_LOST') onLost?.()
       reject(keyProblem(service, code), { kept: oldKeyKept(code), retry: code === 'SERVICE_UNREACHABLE' })
     }
   }

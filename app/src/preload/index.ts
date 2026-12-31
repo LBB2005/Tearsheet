@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld('tearsheet', {
   removeFromTakeLine: (ticker: string) => call('removeFromTakeLine', { ticker }),
   fetchHistory: (reportId: string) => call('fetchHistory', { report_id: reportId }),
   checkKey: (service: string, key: string) => call('checkKey', { service, key }),
+  cancelKeyCheck: (service: string) => call('cancelKeyCheck', { service }),
   runSafetyCheck: (tool: string) => call('runSafetyCheck', { tool }),
   cancelSafetyCheck: () => call('cancelSafetyCheck', {}),
   // First-run setup (first-run design item 15). The window names the tools; the main process

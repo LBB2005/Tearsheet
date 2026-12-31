@@ -24,6 +24,10 @@ const KEYS: { service: KeyService | 'alphavantage'; name: string; what: string }
 // macOS didn't let Tearsheet open it this session (Settings' list of what needs you says how).
 type KeyState = 'set' | 'missing' | 'refused' | 'locked'
 
+// Whether there is certainly a key: only then can a failed replacement say it hasn't changed. macOS
+// won't say what a locked one holds.
+const sureOf = (state: KeyState): boolean => state === 'set' || state === 'refused'
+
 const STATE_TEXT: Record<KeyState, string> = { set: 'Added', missing: 'Not added', refused: 'Not accepted', locked: 'Locked in Keychain' }
 
 // Each source of analyst ratings: its name in the menu, and the line under it while it is chosen.
@@ -77,8 +81,11 @@ function KeyRow({ service, name, what, state, onSaved }: { service: KeyService; 
   // one doesn't: the key is fine, and the fix is macOS's Always Allow.
   const [open, setOpen] = useState(state === 'missing' || state === 'refused')
   const [proof, setProof] = useState<string | null>(null)
+  const [lost, setLost] = useState(false)
   const text = KEY_TEXT[service]
   const toggle = () => {
+    // Closing the card on a key still being checked means it isn't wanted.
+    if (open && !proof) void window.tearsheet.cancelKeyCheck(service).catch(() => undefined)
     setOpen((o) => !o)
     setProof(null)
   }
@@ -99,9 +106,14 @@ function KeyRow({ service, name, what, state, onSaved }: { service: KeyService; 
             heading={null}
             checkOnPaste
             showCheck
-            replacing={state !== 'missing'}
+            replacing={sureOf(state) && !lost}
+            onLost={() => {
+              setLost(true)
+              void onSaved()
+            }}
             onWorks={(p) => {
               setProof(p)
+              setLost(false)
               void onSaved()
             }}
           />
@@ -149,6 +161,7 @@ function PlainKeyRow({ name, what, state, onSaved }: { name: string; what: strin
   const [open, setOpen] = useState(false)
   const [value, setValue] = useState('')
   const [status, setStatus] = useState<PlainStatus>({ kind: 'idle' })
+  const [lost, setLost] = useState(false)
   const saving = status.kind === 'saving'
   const toggle = () => {
     setOpen((o) => !o)
@@ -166,11 +179,16 @@ function PlainKeyRow({ name, what, state, onSaved }: { name: string; what: strin
     setValue('')
     if (reply?.ok) {
       setStatus({ kind: 'saved' })
+      setLost(false)
       void onSaved()
     } else {
       const code = reply?.error?.code
       const problem = code === 'KEY_LOST' || code === 'KEY_MALFORMED' ? keyProblem('massive', code) : 'The key wasn’t saved. Try again.'
-      setStatus({ kind: 'bad', text: state !== 'missing' && oldKeyKept(code) ? problem + OLD_KEY_KEPT : problem })
+      setStatus({ kind: 'bad', text: sureOf(state) && !lost && oldKeyKept(code) ? problem + OLD_KEY_KEPT : problem })
+      if (code === 'KEY_LOST') {
+        setLost(true)
+        void onSaved()
+      }
     }
   }
   const action = open ? (status.kind === 'saved' ? 'Done' : 'Cancel') : state === 'missing' ? 'Add key' : 'Replace key'

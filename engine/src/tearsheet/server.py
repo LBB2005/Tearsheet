@@ -26,7 +26,7 @@ import threading
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -405,7 +405,7 @@ class Server:
         self.db.require_writable("serve")
         self.rawstore = RawStore(paths.raw, self.db.conn)
         self.method = load(local_allowlist=paths.data_dir / "allowlist.local.yaml")
-        # How many times each key has been pasted in this run (m_check_key).
+        # Goes up when a key is pasted or its check cancelled (m_check_key).
         self._key_turn: Counter[str] = Counter()
         self.data_factory = data_factory or self._live_data
         self.ai_factory = ai_factory or self._live_ai
@@ -3510,7 +3510,9 @@ class Server:
         from tearsheet.setup_checks import check_key
 
         p.key = p.key.strip()  # a pasted newline would break the header
-        self._key_turn[p.service] += 1
+        with suppress(ValueError):  # text that can't be a key doesn't stop a check under way
+            config.clean_key(p.key)
+            self._key_turn[p.service] += 1
         turn = self._key_turn[p.service]
         async with self.http_factory(
             f"keycheck-{uuid.uuid4().hex[:8]}", self.db.conn, self.rawstore
@@ -3522,14 +3524,19 @@ class Server:
                 http.keys_refused.clear()
                 http.keys_worked.clear()
         if turn != self._key_turn[p.service]:
-            # Another key was pasted while this one waited: the newest is the one meant.
-            raise EngineError("KEY_NOT_SAVED", "A newer key was pasted, so this one wasn't saved.")
+            # Cancelled, or another key was pasted while this one waited: that one is meant.
+            raise EngineError("KEY_CANCELLED", "The check was cancelled, so this key isn't saved.")
         config.set_key(p.service, p.key)  # only after the check passes; never echoed or logged
         config.forget_key_refusal(config.Settings(self.db.conn), p.service)
         if p.service == "massive":
             # Setup and Settings save the key here: a new install's price download starts now.
             self._start_backfill()
         return {"proof": proof}
+
+    async def m_cancel_key_check(self, p) -> dict[str, Any]:
+        """A key still being checked isn't saved, whatever its service answers."""
+        self._key_turn[p.service] += 1
+        return {"ok": True}
 
     async def m_run_safety_check(self, p) -> dict[str, Any]:
         from tearsheet.ai.lockdown import FULL_PROBES, LINK_PROBES

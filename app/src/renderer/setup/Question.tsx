@@ -64,6 +64,8 @@ export interface QuestionHandlers {
   showLog: () => void
   use: (kind: ToolKind) => void
   keyWorks: (proof: string) => void
+  // The Keychain may have lost the key that was saved.
+  keyLost: () => void
   toMassive: () => void
   typeEmail: (value: string) => void
   start: () => void
@@ -85,6 +87,8 @@ export interface QuestionProps {
   note: string | null
   // This is the first question the person sees, so it says hello instead of its step.
   hello: boolean
+  // A price key is saved already, and the person asked to use another.
+  replacingKey: boolean
   on: QuestionHandlers
 }
 
@@ -320,7 +324,7 @@ function Connect({ card, step, commands, copy, guard, on, note }: { card: Connec
   )
 }
 
-export function Question({ view, commands, copy, email, keyRef, emailRef, startRef, saving, problem, note, hello, on }: QuestionProps) {
+export function Question({ view, commands, copy, email, keyRef, emailRef, startRef, saving, problem, note, hello, replacingKey, on }: QuestionProps) {
   const guard = useInstallGuard()
   const step = hello ? WORDS.hello : view.stepWords
   if (view.card === 'connect' && view.connect) return <Connect card={view.connect} step={step} commands={commands} copy={copy} guard={guard} on={on} note={note} />
@@ -329,7 +333,7 @@ export function Question({ view, commands, copy, email, keyRef, emailRef, startR
       <section className="ask" aria-label="Your price key" key="key">
         <Head step={step} title={WORDS.keyTitle} />
         <p className="lead">{WORDS.keyLead}</p>
-        <KeyCard service="massive" i={0} checkOnPaste getKey={{ onOpen: on.toMassive }} placeholder="Then paste it here" inputRef={keyRef} onWorks={on.keyWorks} />
+        <KeyCard service="massive" i={0} checkOnPaste getKey={{ onOpen: on.toMassive }} placeholder="Then paste it here" inputRef={keyRef} replacing={replacingKey} onLost={on.keyLost} onWorks={on.keyWorks} />
       </section>
     )
   }
