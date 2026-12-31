@@ -471,6 +471,8 @@ class Server:
         self._removed_while_adding: set[str] | None = None
         self._massive_limiter = None
         self._sec_limiter = None
+        # Reads filings in helper processes (text/readers.py), set by `serve`.
+        self.readers = None
         # Shared by every report's AI clients: the calls under way in all of them together, and
         # one lock-down check at a time for each tool, whose pass the others then use.
         self._ai_slots = asyncio.Semaphore(config.AI_CALLS_IN_PARALLEL_ALL)
@@ -1179,6 +1181,7 @@ class Server:
             factory = data_factory or self.data_factory
             async with factory(run_id, self.db.conn, self.rawstore) as data:
                 run, query, resume = make_run(data)
+                run.readers = self.readers
                 self.actives[run_id] = run
                 result = await run.run(query, resume=resume)
             ended = {"how": "stopped" if result.status == "stopped" else "ready"}
@@ -1238,6 +1241,8 @@ class Server:
             self._note_end(run_id, ended, self.last_usage[1])
             self._note_usage_reset(self.last_usage[1], ended)
             self.actives.pop(run_id, None)
+            if self.readers is not None and not self.actives and not self.line.waiting:
+                self.readers.close()  # the last report: give the helpers' memory back
             # A new report means new levels to measure against (its run also stored new closes).
             self._watch_after_report()
             resolved.set()
@@ -3927,6 +3932,8 @@ class Server:
 
     def close(self) -> None:
         self.ask_index_stop.set()
+        if self.readers is not None:
+            self.readers.close()
         self.db.close()
 
 
@@ -4004,12 +4011,14 @@ async def serve(paths: config.Paths) -> int:
 
     # Temporary folders an engine that was killed left behind (tempfiles.py).
     from tearsheet.tempfiles import sweep_stale
+    from tearsheet.text.readers import FilingReaders
 
     sweep_stale()
     # Reports side by side keep large filings in memory, and Python's default pace searches all of
     # it for unused memory thousands of times a report, stopping every report each time.
     gc.set_threshold(*GC_THRESHOLD)
     server = Server(paths, write=write)
+    server.readers = FilingReaders()
     await server.start()
     lines = stdin_lines(asyncio.get_running_loop())
     try:

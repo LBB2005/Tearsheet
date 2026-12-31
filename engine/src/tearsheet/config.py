@@ -253,8 +253,8 @@ ASK_RETRY_WAIT_S = 3
 AI_CALLS_IN_PARALLEL = 5
 # The line's reports written side by side (batch.py; one at a time until 30 Dec 2026), and the
 # AI calls under way in all of them together. One report alone still makes 5 at a time.
-REPORTS_IN_PARALLEL = 4
-AI_CALLS_IN_PARALLEL_ALL = 16
+REPORTS_IN_PARALLEL = 6
+AI_CALLS_IN_PARALLEL_ALL = 20
 AI_CALL_TIME_LIMIT_S = 300
 AI_RETRY_WAIT_S = 30
 TOOL_VERSION_TIME_LIMIT_S = 5

@@ -45,6 +45,11 @@ class AIUnavailable(AIError):
     code = "AI_UNAVAILABLE"
 
 
+class AIModelRefused(AIUnavailable):
+    """The tool won't run the model its own settings name. The next call would be refused too, so
+    it isn't tried again; the second check falls back at once, as for any unavailable tool."""
+
+
 class AISchemaError(AIError):
     code = "AI_SCHEMA"
 
@@ -135,6 +140,11 @@ ERROR_TABLE: tuple[ErrorRule, ...] = (
     ),
     _rule(
         "codex",
+        r"codexErrorInfo=modelNotFound|model is not supported when using codex",
+        AIModelRefused,
+    ),
+    _rule(
+        "codex",
         r"codexErrorInfo=(?:serverOverloaded|internalServerError|rateLimitExceeded"
         r"|httpConnectionFailed|responseStreamConnectionFailed|responseStreamDisconnected"
         r"|responseTooManyFailedAttempts)|overloaded|timed? ?out|stream disconnected"
@@ -170,6 +180,10 @@ def classify_error(tool: str, raw: str) -> AIError:
         if rule.error is AIAuthError:
             fix = rule.fix or "sign in again"
             return AIAuthError(f"Sign in again: run `{fix}`.", fix=fix, raw=raw)
+        if rule.error is AIModelRefused:
+            return AIModelRefused(
+                "Codex can't run the model its settings name with your sign-in", raw=raw
+            )
         return rule.error(f"{tool} had a temporary error.", raw=raw)
     log.warning("Unrecognised %s error: %s", tool, raw[:2000])
     return AIUnavailable(
@@ -720,6 +734,10 @@ class AIClient:
                             raise
                         retried_schema = True
                         continue
+                    except AIModelRefused as exc:
+                        self._record(request, attempt, started, "model_refused", answer)
+                        log.warning("%s refused its model: %s", self.connector.tool, exc.raw)
+                        raise
                     except AIUnavailable as exc:
                         error = exc
                     else:

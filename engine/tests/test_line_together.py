@@ -20,6 +20,7 @@ from tearsheet.ai.client import AIAuthError, AIClient, AIUsageLimit, ToolState
 from tearsheet.batch import OFFLINE, USAGE_HIGH, USAGE_WEEK, Entry, ReportLine
 from tearsheet.data import membership
 from tearsheet.http import HttpClient
+from tearsheet.text.readers import FilingReaders
 from tests.fakes.ai import FakeConnector
 from tests.test_batch import _fast_clock, _line_notes, _settle, _with_usage, fake_holdings
 from tests.test_pipeline import NOW, clean_ai
@@ -112,6 +113,8 @@ def test_the_same_numbers_alone_and_side_by_side(tmp_path, monkeypatch):
     def write(folder: str, at_once: int) -> tuple[dict, int]:
         monkeypatch.setattr(config, "REPORTS_IN_PARALLEL", at_once)
         h = harness(tmp_path / folder, delay_s=0.002, log_predictions=True)
+        if at_once > 1:  # as the engine runs them: filings read in helper processes
+            h.server.readers = FilingReaders(2)
 
         async def go():
             await h.server.start()

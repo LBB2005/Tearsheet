@@ -16,6 +16,7 @@ from tearsheet.ai.client import (
     AIBudgetExhausted,
     AIClient,
     AILockdownFailed,
+    AIModelRefused,
     AISchemaError,
     AIToolUseAttempt,
     AIUnavailable,
@@ -386,3 +387,15 @@ def test_every_error_has_a_code():
         and cls is not ai_client.AIError
     }
     assert "LOCKDOWN_FAILED" in codes and len(codes) == 7
+
+
+def test_a_refused_model_is_not_tried_again(database, clock):
+    """Codex settings can name a model the sign-in can't run; waiting doesn't change that."""
+    raw = "The 'x' model is not supported when using Codex with a ChatGPT account. | codexErrorInfo=modelNotFound"
+    error = classify_error("codex", raw)
+    assert isinstance(error, AIModelRefused) and isinstance(error, AIUnavailable)
+    connector = FakeConnector([error])
+    client = make_client(database, connector, sleep=clock.sleep, retry_wait_s=30)
+    with pytest.raises(AIModelRefused):
+        run(ask(client))
+    assert client.sent == 1 and clock.sleeps == []

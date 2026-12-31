@@ -446,6 +446,9 @@ class Run:
         self._reads_stop: AIError | None = None
         # Each filing read's planned calls, counted when it started (the budget's projection).
         self._planned: dict[tuple[str, str], int] = {}
+        # The engine's filing readers, set by the server, and the sections they gave (`_split_ahead`).
+        self.readers: Callable[..., Any] | None = None
+        self._split: dict[tuple[str, str], dict[str, Any]] = {}
         # Documents parsed before step 4 (role → accession, paragraphs, "not available" notes).
         self._parsed: dict[str, tuple[str, dict[tuple[str, str], list[Paragraph]], list[str]]] = {}
         self._early_paragraphs: dict[tuple[str, str], list[Paragraph]] = {}
@@ -1347,6 +1350,7 @@ class Run:
         if self.update is not None:
             # The company's own filings decide most of what is rewritten, before any is read.
             self._decide_writes(docs)
+        await self._split_ahead(docs)
         self._read_early(docs)
         self._tally(fetching="prices")
         # Top up to the latest session whose close is out, not the UTC date: in New York's
@@ -1430,6 +1434,7 @@ class Run:
                     # read this adds starts just below, which goes over every document parsed
                     # so far (and step 10 starts any read not started yet).
                     self._decide_writes(docs + self.peer_docs)
+                await self._split_ahead(self.peer_docs)
                 self._read_early(self.peer_docs)
             if not self.peer_docs:
                 self.empty_sections.add(SectionKey.TRENDS)
@@ -1571,6 +1576,19 @@ class Run:
 
     # --- step 4 -----------------------------------------------------------------------------
 
+    async def _split_ahead(self, docs: list[Doc]) -> None:
+        """Split these documents into sections in the engine's helper processes, when it has
+        them (text/readers.py), for `_parse` to use; without them `_parse` splits its own."""
+        if self.readers is None:
+            return
+        new = [d for d in docs if self._parsed.get(d.role, ("",))[0] != d.accession]
+        split = await asyncio.gather(
+            *(self.readers(d.body, d.form, d.exhibit_13) for d in new), return_exceptions=True
+        )
+        for doc, sections in zip(new, split, strict=True):
+            if not isinstance(sections, BaseException):  # else `_parse` meets the same error
+                self._split[(doc.role, doc.accession)] = sections
+
     def _parse(self, doc: Doc) -> tuple[dict[tuple[str, str], list[Paragraph]], list[str]]:
         """One document's sections as paragraphs, and its "not available" notes; no writes.
         A document parsed early for step 10 (`_read_early`) is parsed once."""
@@ -1580,7 +1598,9 @@ class Run:
         phrases = self.method.instruction_phrases.get("patterns", [])
         out: dict[tuple[str, str], list[Paragraph]] = {}
         notes: list[str] = []
-        sections = filing_sections(doc.body, doc.form, exhibit_13=doc.exhibit_13)
+        sections = self._split.pop((doc.role, doc.accession), None)
+        if sections is None:
+            sections = filing_sections(doc.body, doc.form, exhibit_13=doc.exhibit_13)
         for key, section in sections.items():
             if doc.role.startswith("peer ") and key != "Item 7":
                 continue
