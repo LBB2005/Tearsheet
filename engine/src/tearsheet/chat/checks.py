@@ -21,6 +21,7 @@ from tearsheet.verify.numeric_guard import NumericGuard
 from tearsheet.verify.quotes import normalize
 
 LONGEST = 1000  # a paragraph of a few sentences
+NOT_FOUND = "Not found in what was searched: "
 SHORT = 70  # a heading or a point's label
 # Where one sentence ends and the next begins, not after "Inc.", "U.S." or an initial.
 _SENTENCE = re.compile(
@@ -438,6 +439,126 @@ def _other_day(text: str, start: int, end: int, until: int, labels: list[str]) -
     return None
 
 
+# What a date's tag may come right after: "on", "filed", "ended", a bracket.
+_BEFORE_DATE = re.compile(
+    r"(?:^|\b(?:on|of|at|by|to|in|since|until|till|from|before|after|through|between|and|or|for|dated|filed"
+    r"|ended|ending|ends|closed|made|the|its|a|as|than|with|is|was)\s+|[(,–—-]\s*)$",
+    re.I,
+)
+_A_YEAR = re.compile(
+    r"(?:(?:fiscal|calendar)\s+)?(?:year\s+)?((?:19|20)\d\d)(?:\s*(?:to|and|-|–)\s*((?:19|20)\d\d))?",
+    re.I,
+)
+_MILLIONS = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+)(?:\.\d+)?\smillion\b")
+
+
+def _in_billions(text: str) -> str:
+    """ "$443,506 million" as "$443.5 billion", the way the rest of an answer says it. Words in
+    quotes stay as they were filed."""
+
+    def write(match: re.Match[str]) -> str:
+        value = int(match.group(1).replace(",", "")) / 1000
+        return f"{value / 1000:,.1f} trillion" if value >= 1000 else f"{value:,.1f} billion"
+
+    out, at = [], 0
+    for quoted in _QUOTED.finditer(text):
+        out += [_MILLIONS.sub(write, text[at : quoted.start()]), quoted.group(0)]
+        at = quoted.end()
+    return "".join([*out, _MILLIONS.sub(write, text[at:])])
+
+
+# A figure as a sentence says it: money, a percentage, a multiple or a decimal, never a bare count.
+_SAID = re.compile(
+    r"[$€£]\d[\d,]*(?:\.\d+)?(?:\s(?:trillion|billion|million|thousand))?"
+    r"|\d[\d,]*(?:\.\d+)?(?:%|×|\s(?:trillion|billion|million|thousand)\b|\stimes\b)"
+    r"|\d[\d,]*\.\d+"
+)
+_COMMON = frozenset(
+    "about above after also among been before being below between both business company could during"
+    " each even expects from have into just less more most much only other over quarter report said"
+    " says some such than that their them then there these they this those through under very were"
+    " what when where which while will with within would year years".split()
+)
+_SAME = 0.8  # of a sentence's words, in one sentence before it
+_NOT_THERE = re.compile(
+    r"\b(?:don['’]t|doesn['’]t|do\s+not|does\s+not|didn['’]t|did\s+not|isn['’]t|aren['’]t|not|no|none|nothing|never)\b"
+    r".{0,40}\b(?:say|says|give|gives|state|show|shows|report|break|name|mention|disclose|hold|include|covers?"
+    r"|source|sources|figure|figures|filings?|found|there|here|available)\b",
+    re.I,
+)
+
+
+_LACKS = re.compile(
+    r"\b(?:sources?|filings?|reports?|data|passages?)\b(?:\s+\w+){0,4}?\s+(?:don['’]t|doesn['’]t|do\s+not|does\s+not"
+    r"|didn['’]t|did\s+not|give\s+no|gives\s+no|say\s+nothing|says\s+nothing|have\s+no|has\s+no|show\s+no)\b",
+    re.I,
+)
+
+
+def _stems(text: str) -> set[str]:
+    words = re.findall(r"[a-z]{4,}", PLACEHOLDER.sub(" ", text).casefold())
+    return {w[:5] for w in words if w not in _COMMON}
+
+
+class Told:
+    """What an answer has said already, so no line says it again."""
+
+    def __init__(self, question: str = ""):
+        self.question = question
+        self._figures: set[str] = set()
+        self._sentences: list[set[str]] = []
+        self._not_there: set[str] = set()  # words of a sentence that said a thing isn't there
+
+    def add(self, line: Line) -> None:
+        if line.kind not in ("fact", "note"):
+            return
+        self._figures |= set(_SAID.findall(re.sub(_DATE, " ", line.text)))
+        for sentence in _SENTENCE.split(line.text.replace("**", "")):
+            if len(words := _stems(sentence)) >= 4:
+                self._sentences.append(words)
+            if _NOT_THERE.search(sentence):
+                self._not_there |= _stems(sentence)
+
+    def again(self, line: Line, *, last: bool = False) -> list[str]:
+        """What a new line repeats. On its `last` try a line stays when it says anything new."""
+        if line.kind == "missing":
+            return self._missing_again(line)
+        if line.kind != "fact":
+            return []
+        figures = set(_SAID.findall(re.sub(_DATE, " ", line.text)))
+        twice = figures & self._figures
+        parts = [w for s in _SENTENCE.split(line.text) if (w := _stems(s))]
+        same = [
+            w
+            for w in parts
+            if len(w) >= 4 and any(len(w & e) >= _SAME * len(w) for e in self._sentences)
+        ]
+        if last and (figures - twice or (len(same) < len(parts) and not twice)):
+            return []
+        if twice:
+            return [
+                f"said already in the answer: {', '.join(sorted(twice))}. Say something new, without"
+                " that figure"
+            ]
+        if same:
+            return ["said already in the answer in other words. Say something new, or drop it"]
+        return []
+
+    def _missing_again(self, line: Line) -> list[str]:
+        about = _stems(line.text.partition(": ")[2])
+        asked = _stems(self.question)
+        if self._not_there and len(about & (asked | self._not_there)) * 2 >= len(about):
+            return ["said already to be missing"]
+        why = re.match(
+            r"(?:the\s+)?(?:reasons?|causes?|why|what\s+(?:drove|caused))\b",
+            line.text.partition(": ")[2],
+            re.I,
+        )
+        if self._sentences and asked and not why and not about & asked:
+            return ["missing, but nobody asked for it"]
+        return []
+
+
 @dataclass
 class Checked:
     line: Line | None
@@ -629,6 +750,10 @@ class LineChecks:
         """What a point is about: a company, or a few words its sources can back."""
         if isinstance(text, str):
             text = text.replace("**", "").strip().rstrip(".:")
+            if year := _A_YEAR.fullmatch(text):  # "2024", over what happened in it
+                there = " ".join(f"{i.title} {i.text}" for i in cited)
+                if all(re.search(rf"\b{y}\b", there) for y in year.groups() if y):
+                    return text, []
         text, reasons = self._words(text)
         if len(text) > SHORT:
             reasons.append("a label that is too long")
@@ -660,6 +785,7 @@ class LineChecks:
         if problem or "{{" in filled or "}}" in filled:
             reasons.append(problem or "a placeholder that isn't one")
         else:
+            reasons += self._dates(text)
             reasons += self._direction(text, filled)
             reasons += self._whose(text, cited)
             reasons += self._when(text)
@@ -668,7 +794,23 @@ class LineChecks:
         reasons += self._companies(text, cited)
         reasons += self._strangers(text, cited)
         self._last = set(self.names.mentioned(PLACEHOLDER.sub(" ", text))) or self._last
-        return ("" if reasons else _signs(filled)), reasons
+        return ("" if reasons else _in_billions(_signs(filled))), reasons
+
+    def _dates(self, text: str) -> list[str]:
+        """ "Rates the stock {{a date}}": a date's tag where a rating or a figure belongs."""
+        for match in PLACEHOLDER.finditer(text):
+            value = self.pack.values.get(match.group(1))
+            if value is None or not re.fullmatch(_DATE, str(value.value)):
+                continue
+            before = PLACEHOLDER.sub("▯", text[: match.start()])
+            measured = re.search(
+                r"\b(?:margin|revenue|sales|income|profit|debt|cash|price|score|rating|growth|ratio)\w*\s+(?:is|was|of|at)\s+$",
+                before,
+                re.I,
+            )
+            if measured or not _BEFORE_DATE.search(before):
+                return ["a date where a figure or a rating belongs"]
+        return []
 
     @staticmethod
     def _advice(text: str, cited: list[Item]) -> list[str]:
@@ -1075,6 +1217,10 @@ class LineChecks:
     def _strangers(self, text: str, cited: list[Item]) -> list[str]:
         """A name the app doesn't know as a company ("Samsung") must be in the source too."""
         there = f" {simple_text(' '.join(f'{i.title} {i.text}' for i in cited))} "
+        if _LACKS.search(text) and not PLACEHOLDER.search(text):
+            # "The sources don't say how many work in Austin": the question named it, and
+            # nothing is claimed of it.
+            there += f"{simple_text(self.question)} "
         for word in self._capitals(self._unnamed(text)):
             plain = simple_text(re.sub(r"['’]s$", "", word))
             if plain and f" {plain} " not in there:
@@ -1199,7 +1345,7 @@ class LineChecks:
             reasons.append("a claim in what is missing")
         if reasons:
             return Checked(None, reasons)
-        return Checked(Line("missing", f"Not found in what was searched: {text.rstrip('.')}."))
+        return Checked(Line("missing", f"{NOT_FOUND}{text.rstrip('.')}."))
 
 
 def simple_text(text: str) -> str:

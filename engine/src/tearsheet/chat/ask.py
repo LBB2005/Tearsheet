@@ -18,7 +18,7 @@ from tearsheet.ai.client import AIBudgetExhausted, AIClient, AISchemaError, Sour
 from tearsheet.ai.schemas import Strict
 from tearsheet.chat import plan as planning
 from tearsheet.chat import talk
-from tearsheet.chat.checks import _SENTENCE, LineChecks, LineReader
+from tearsheet.chat.checks import _SENTENCE, NOT_FOUND, LineChecks, LineReader, Told
 from tearsheet.chat.download import MOST, Downloaded
 from tearsheet.chat.gather import Gathered, House, gather, read_only, scope_of
 from tearsheet.chat.house import SMALL_LINE, WHY
@@ -132,6 +132,7 @@ class Ask:
         # Why the AI couldn't do its part. The answer is finished without it and this said.
         self.trouble: Exception | None = None
         self._checks: LineChecks | None = None
+        self._told = Told()
         self._settled = False
         self._slots: dict[int, int] = {}  # the line that waits for each company's reasons
 
@@ -234,6 +235,7 @@ class Ask:
         if self._settled or (found is None and self.plan.kind != "chat"):
             return
         self._settled = True
+        sides: dict[int, Line] = {}
         if found is None:
             self.lines = [x for x in self.lines if x.kind == "say"] or [self._reply()]
             return
@@ -241,12 +243,15 @@ class Ask:
             for cik, n in self._slots.items():
                 if self.lines[n - 1].kind == "gap" or self.lines[n - 1].struck:
                     self._put(n, found.house.why[cik])
+                elif other := found.house.other_side(cik, self.lines[n - 1].text):
+                    sides[id(self.lines[n - 1])] = other
         self.left_out += [x.struck for x in self.lines if x.struck]
-        lines = [x for x in self.lines if x.kind != "gap" and not x.struck]
+        lines = _one_missing([x for x in self.lines if x.kind != "gap" and not x.struck])
         if found.house is None:
             lines = self._rounded_off(lines, found)
         elif found.house.stocks:
             lines.append(Line("note", SMALL_LINE, style="small"))
+        lines = [y for x in lines for y in ((x, sides[id(x)]) if id(x) in sides else (x,))]
         # A heading with nothing under it.
         self.lines = [
             x
@@ -399,6 +404,8 @@ class Ask:
         if self._slots:
             who = "\n".join(f"- {s.name}" for s in self._stocks())
             parts.append(f"{load_prompt('chat_why').text}\n\nThe companies:\n{who}")
+            if done := [x.text.replace("**", "") for x in self.lines if x.kind == "fact"]:
+                parts.append("The lines already written:\n" + "\n".join(f"- {t}" for t in done))
             if len(self._slots) <= FEW and (q.mode == "depth" or _RISKS.search(q.text)):
                 parts.append(FULLER)
         elif self.plan.kind == "general":
@@ -454,10 +461,15 @@ class Ask:
         self._checks = LineChecks(self.pack, names, self.lists, self.now.year, self.question.text)
         if self.question.mode == "depth" and self.plan.kind not in ("general", "chat"):
             self.check = "pending"
+        self._told = Told(self.question.text)
+        for line in self.lines:  # what code has written round the places kept
+            self._told.add(line)
         failed: dict[int, tuple[Any, list[str]]] = {}
 
         def on_object(raw: Any) -> None:
             line, reasons = self._read(raw)
+            if line is None and _quietly(raw, reasons):
+                return
             n = self._place(raw, line)
             if n is None:
                 self.left_out.append("a point nobody asked for")
@@ -478,8 +490,8 @@ class Ask:
         if failed:
             await self._put_right(failed)
 
-    def _read(self, raw: Any) -> tuple[Line | None, list[str]]:
-        """One object the writer sent, checked."""
+    def _read(self, raw: Any, *, last: bool = False) -> tuple[Line | None, list[str]]:
+        """One object the writer sent, checked. `last`: it has been sent back once already."""
         assert self._checks is not None
         if self.plan.kind == "general" and isinstance(raw, dict) and raw.get("t") != "general":
             if raw.get("t") in ("show", "head"):
@@ -489,7 +501,10 @@ class Ask:
             raw = {"t": "general", "text": raw.get("text")}
         checked = self._checks.say(raw) if self.plan.kind == "chat" else self._checks.check(raw)
         line = checked.line
+        if line is not None and (again := self._told.again(line, last=last)):
+            return None, again
         if line is not None:
+            self._told.add(line)
             line.ai = True
             if line.style == "lead":
                 line.text = lead_words(line.text)
@@ -570,7 +585,7 @@ class Ask:
             n = raw.get("n") if isinstance(raw, dict) else None
             if n not in failed or n in done or raw.get("t") == "drop":
                 return
-            line, reasons = self._read(raw)
+            line, reasons = self._read(raw, last=True)
             if line is None or line.kind in ("show", "head"):
                 self.left_out.append(reasons[0] if reasons else "not a sentence")
                 return
@@ -701,6 +716,21 @@ class Ask:
 
 def _small() -> Line:
     return Line("note", SMALL_LINE, style="small")
+
+
+def _quietly(raw: Any, reasons: list[str]) -> bool:
+    """A line about what is missing that says nothing new goes without a second try."""
+    return isinstance(raw, dict) and raw.get("t") == "missing" and "missing" in reasons[0]
+
+
+def _one_missing(lines: list[Line]) -> list[Line]:
+    """What the AI found missing, all in one line where the first of them stood."""
+    found = [x for x in lines if x.kind == "missing" and x.ai and x.text.startswith(NOT_FOUND)]
+    if len(found) < 2:
+        return lines
+    about = "; ".join(x.text[len(NOT_FOUND) :].rstrip(".") for x in found)
+    found[0].text = f"{NOT_FOUND}{about}."
+    return [x for x in lines if x is found[0] or not any(x is y for y in found[1:])]
 
 
 def lead_words(text: str) -> str:

@@ -91,6 +91,32 @@ def scale_of(text: str, before: Sequence[str] = ()) -> tuple[str | None, bool]:
     return None, False
 
 
+# A row of money in a table whose unit doesn't say dollars but whose first row has a "$".
+_MONEY = re.compile(
+    r"\b(?:revenues?|sales|costs?|incomes?|loss(?:es)?|expenses?|debt|cash|tax(?:es)?|profits?|margin|assets"
+    r"|liabilit(?:y|ies)|equity|borrowings?|notes|leases?|charges?|depreciation|amortization|receivables?"
+    r"|payables?|inventor(?:y|ies)|investments?|proceeds|dividends|repurchases|goodwill|interest|spending"
+    r"|expenditures?|payments?|commitments?|obligations?|fees|premiums?|deposits|loans|earnings|securities)\b",
+    re.I,
+)
+
+
+def _label_of(lead: str) -> str | None:
+    """A table row's label: the last words before its numbers. None when the number before this
+    one has a "$" of its own."""
+    words = lead[-400:].split()
+    while words and not re.search(r"[A-Za-z]{2}", words[-1]):
+        if "$" in words.pop():
+            return None
+    label: list[str] = []
+    while words and len(label) < 12 and not re.search(r"\d", words[-1]):
+        label.append(words.pop())
+    # "13,922,820 shares Total 29,177": "shares" belongs to the number before it.
+    if words and len(label) > 1 and label[-1] in ("share", "shares") and label[-2][:1].isupper():
+        label.pop()
+    return " ".join(reversed(label))
+
+
 def _counted(lead: str, after: str) -> bool:
     """Whether a table's row is a count of things: its label is the last words before its
     numbers, however many of them come first ("Employees 49,610 47,530")."""
@@ -100,17 +126,9 @@ def _counted(lead: str, after: str) -> bool:
         unit.group(0)[0].isupper() and re.match(r"\s+\d", after.lstrip()[unit.end() :])
     ):
         return True
-    words = lead[-400:].split()
-    while words and not re.search(r"[A-Za-z]{2}", words[-1]):
-        if "$" in words.pop():
-            return False
-    label: list[str] = []
-    while words and len(label) < 12 and not re.search(r"\d", words[-1]):
-        label.append(words.pop())
-    # "13,922,820 shares Total 29,177": "shares" belongs to the number before it.
-    if words and len(label) > 1 and label[-1] in ("share", "shares") and label[-2][:1].isupper():
-        label.pop()
-    row = " ".join(reversed(label))
+    row = _label_of(lead)
+    if row is None:
+        return False
     # A share count's own rows: "Weighted average shares: Basic 14,948 Diluted 15,005".
     return bool(_COUNTED.search(row) or re.search(r"\b(?:basic|diluted)\W*$", row, re.I))
 
@@ -166,7 +184,9 @@ def _written(
             return None
         if scale != "thousand" and len(num.replace(",", "")) > 7:
             return None  # tens of trillions: the unit isn't this number's
-        return f"{minus}{cur or ('$' if dollars else '')}{num} {scale}"
+        label = _label_of(lead)
+        money = dollars or label is None or _MONEY.search(label) is not None
+        return f"{minus}{cur or ('$' if money else '')}{num} {scale}"
     # Words that also hold "in millions": which of their numbers that covers isn't certain.
     if scale is not None and "," in num:
         return None

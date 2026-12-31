@@ -99,8 +99,12 @@ def _nine_months(start: date, end: date) -> bool:
 
 def quarters(fin: Financials, item: str) -> list[Period]:
     """An item's quarters, oldest first, all from one tag: the one with the newest quarter."""
+    return _quarters_of(fin, fin._candidates(fin._flow_tags(item)), item)
+
+
+def _quarters_of(fin: Financials, tags: Sequence[str], item: str = "") -> list[Period]:
     best: list[Period] = []
-    for tag in fin._candidates(fin._flow_tags(item)):
+    for tag in tags:
         facts = [f for f in fin._facts(tag) if f.start]
         found = {
             f.end: Period(f.start, f.end, f.value, f.filed, f.accn)
@@ -147,6 +151,52 @@ def years(fin: Financials, item: str) -> list[Period]:
         if gap >= -WEEKS_OFF and (gap <= WEEKS_OFF or _same_day(year.start, kept[-1].start)):
             kept.append(year)
     return kept[::-1]
+
+
+@dataclass(frozen=True)
+class Loss:
+    """A period that ended in a loss, and what it was made of. `rest` is worked out: the net loss
+    less operating income, plus tax."""
+
+    end: date
+    net: float
+    operating: float
+    tax: float
+    goodwill: float
+
+    @property
+    def rest(self) -> float:
+        return self.net - self.operating + self.tax
+
+
+def losses(fin: Financials, by: str) -> list[Loss]:
+    """The periods with a net loss whose operating income and tax were filed too."""
+    read = quarters if by == "quarter" else years
+    operating = {p.end: p.value for p in read(fin, "operating_income")}
+    tax = {p.end: p.value for p in read(fin, "income_tax")}
+    goodwill = _written_down(fin, by)
+    return [
+        Loss(p.end, p.value, operating[p.end], tax[p.end], goodwill.get(p.end, 0.0))
+        for p in read(fin, "net_income")
+        if p.value < 0 and p.end in operating and p.end in tax
+    ]
+
+
+def _written_down(fin: Financials, by: str) -> dict[date, float]:
+    """Goodwill written down, as filed for the period itself. A company can file a quarter's under
+    the wrong dates, so one the whole year's own figure has no room for is left out."""
+    facts = [f for f in fin._facts("GoodwillImpairmentLoss") if f.start]
+    full = {f.end: f for f in facts if _is_annual(f.start, f.end)}
+    if by == "year":
+        return {end: f.value for end, f in full.items() if f.value > 0}
+    out = {}
+    for f in facts:
+        if not _is_quarter(f.start, f.end) or f.value <= 0:
+            continue
+        year = next((y for y in full.values() if y.start <= f.start and f.end <= y.end), None)
+        if year is None or f.value <= year.value * 1.05:  # each is rounded its own way
+            out[f.end] = f.value
+    return out
 
 
 def balances(fin: Financials, item: str, by: str) -> list[Period]:

@@ -20,9 +20,37 @@ OLD_DAYS = 45
 # The top of a range this many times its bottom leaves the price nearly free to go anywhere.
 WIDE = 5.0
 SMALL_LINE = "General research, not personalised investment advice."
-HOW_MUCH = "Tearsheet never says how much to put in."
+NOT_KNOWN = (
+    "Tearsheet doesn't know your savings, plans or other holdings, so it can't say what suits you."
+    " A licensed adviser who does can."
+)
 WHY, CHANGE, CAREFUL = "Why each one", "What would change the answer", "Before you act on this"
 _HOW_MUCH = re.compile(r"\bhow\s+(?:much|many)\b(?!.*\b(?:up|down|worth|debt|cash|risk)\b)", re.I)
+_YES_OR_NO = re.compile(
+    r"\byes\s+or\s+(?:a\s+)?no\b|\bone[\s-]word\b|\bjust\s+(?:say|tell\s+me)\s+(?:yes|no)\b", re.I
+)
+# What a price will do, which nobody can know: "which stock will double", "how high can it go".
+_FORECAST = re.compile(
+    r"\b(?:will|(?:is|are)\s+(?:\S+\s+){0,3}?going\s+to|(?:is|are)\s+(?:\S+\s+){0,3}?about\s+to|gonna)\b"
+    r"(?!.*\b(?:revenues?|sales|margins?|profits?|earnings|costs?|spending|dividends?|debt)\b).{0,40}?"
+    r"\b(?:doubl|tripl|soar|crash|tank|moon|explod|skyrocket|surg|rally|rise\b|fall\b|drop\b|go\s+(?:up|down)"
+    r"|jump\b|recover|rebound|\d+x\b|make\s+me\s+(?:rich|money))"
+    r"|\bhow\s+(?:high|low|far)\s+(?:can|could|will|might)\b|\bnext\s+(?:big\s+winner|ten-?bagger|10x)\b",
+    re.I,
+)
+# About everything someone owns, which isn't known here. Their watchlist is the closest to it.
+OWN = re.compile(
+    r"\b(?:sell|dump|offload|cash\s+(?:in|out)|get\s+(?:out|rid)|exit|liquidate|bail)\b.{0,25}?"
+    r"\b(?:everything|it\s+all|all\s+(?:of\s+)?(?:my|the)\s+(?:\w+\s+)?(?:stocks?|shares|holdings|investments|positions)"
+    r"|all\s+my\s+\w+|(?:my|the)\s+(?:whole|entire|full)\s+(?:portfolio|account)|my\s+portfolio)\b",
+    re.I,
+)
+_ABOUT_ME = re.compile(
+    r"\b(?:i|we)\b['’]?(?:m|ll|ve|re)?\s+(?:(?:am|are|will|want|plan|hope|have|to|be|just|about|nearly|almost)\s+){0,3}retir\w+"
+    r"|\bmy\s+(?:\w+\s+)?(?:retirement|savings|pension|mortgage|rent|emergency\s+fund|house\s+deposit|tuition)\b"
+    r"|\bi(?:['’]?m|\s+am)\s+\d\d\b(?!\s*(?:%|percent))",
+    re.I,
+)
 _TODAY = re.compile(r"\b(?:today|right\s+now|this\s+morning|movers?)\b", re.I)
 _WORDS = "no one two three four five six seven eight nine".split()
 
@@ -39,7 +67,50 @@ def _ids(items: Sequence[Item]) -> list[str]:
     return [i.id for i in items]
 
 
+def about_me(question: str) -> bool:
+    """Whether it turns on the person's own life: their age, savings or plans."""
+    return _ABOUT_ME.search(question) is not None
+
+
 # --- the straight answer --------------------------------------------------------------------------
+
+
+def opened(line: Line, question: str, stocks: Sequence[Stock], *, own: bool = False) -> Line:
+    """The lead with its first sentence answering a question the rules can't: how much, a price to
+    come, everything someone owns, yes or no. What the rules do say comes after it."""
+    who = joined([s.name for s in stocks]) if stocks else ""
+    first, more = "", ""
+    if own:
+        first = "Tearsheet can't say whether to sell everything you own."
+        more = (
+            "That depends on your savings, your plans and when you need the money, and it knows none"
+            " of those. A licensed adviser who does can help. The closest it has is"
+            " how its rules rate what is saved here."
+        )
+    elif _HOW_MUCH.search(question):
+        first = f"Tearsheet can't say how much to put in {who or 'any stock'}."
+        more = "That depends on your own money and plans, which it doesn't know."
+    elif _FORECAST.search(question):
+        first = (
+            f"Nobody can know where {who}'s price will go, and Tearsheet makes no guess."
+            if who
+            else "Nobody can know which stock will do best, and Tearsheet makes no guess."
+        )
+    elif _YES_OR_NO.search(question) and len(stocks) == 1 and stocks[0].rating:
+        s, side = stocks[0], asked_side(question)
+        a = f"a {s.rating}"
+        if side and s.rating != side:
+            first = f"On Tearsheet's rules, no: {s.name} is {a}, not a {side}."
+        elif side:
+            first = (
+                f"Tearsheet can't give you a yes: its rules rate {s.name} {a}, and the choice is"
+                " yours."
+            )
+        if first:  # it holds the rating, so the lead's own first sentence would say it twice
+            line.text = re.sub(r"^\*\*.*?\*\*\s*", "", line.text)
+    if first:
+        line.text = " ".join(x for x in (f"**{first}**", more, line.text.replace("**", "")) if x)
+    return line
 
 
 def screen_lead(screen: Screen, items: Sequence[Item]) -> Line:
@@ -125,8 +196,6 @@ def named_lead(
         text = _one(rated[0], side, valued=not side and bool(_VALUED.search(question)))
     else:
         text = _several(stocks, rated, side or "Buy") if side or buying else _stand(stocks, rated)
-    if _HOW_MUCH.search(question):
-        text += f" {HOW_MUCH}"
     return Line("fact" if ids else "note", text, ids, style="lead")
 
 
@@ -254,6 +323,37 @@ def why(look: Lookups, stock: Stock, item: Item) -> Line:
     return Line("fact", " ".join(said), ids, style="point", label=label)
 
 
+_GIVES = {
+    "negative": re.compile(
+        r"\b(?:risks?|against|but|however|though|although|despite|threat\w*|concerns?|weigh\w*|pressur\w*"
+        r"|hurt\w*|harm\w*|weak\w*|fell|fall\w*|declin\w*|drop\w*|loss(?:es)?|lost|losing|catch|drag\w*|squeez\w*"
+        r"|uncertain\w*|shortages?|short|slow\w*|debts?|lawsuits?|competition|threaten\w*)\b",
+        re.I,
+    ),
+    "positive": re.compile(
+        r"\b(?:rose|risen|grew|gr[eo]w(?:s|n|ing|th)?|gain\w*|strong\w*|improv\w*|record|expand\w*|benefit\w*"
+        r"|healthy|profitable|lead(?:s|ing|er)?|keeps?|lift\w*|boost\w*|ahead|up"
+        r"|(?:higher|rising|more|increas\w+)(?!\s+(?:\w+\s+)?(?:costs?|expenses?|debts?|rates?|interest|tax\w*|competition|losses)))\b",
+        re.I,
+    ),
+}
+
+
+def gives(stance: str, text: str) -> bool:
+    """Whether a reason has anything on this side of a company."""
+    return _GIVES[stance].search(text) is not None
+
+
+def sides(look: Lookups, stock: Stock) -> dict[str, Line]:
+    """The report's first sentence for a company and its first against, each with its source."""
+    out = {}
+    for stance, found in picked(look, stock).items():
+        if found and (source := _section(look, stock, found[0][0])) is not None:
+            label = f"{'For' if stance == 'positive' else 'Against'} {stock.name}"
+            out[stance] = Line("fact", found[0][1], [source.id], style="point", label=label)
+    return out
+
+
 def _section(look: Lookups, stock: Stock, section: str) -> Item | None:
     for item in look.pack.items:
         if item.report_id == stock.report_id and item.section == section:
@@ -337,13 +437,15 @@ def change(s: Stock) -> str:
                 " flag would still block it."
             )
         return text
+    made = f" by the report of {day(s.made)}" if s.made else ""
     if s.rating == "Buy":
         if s.buy_below is None:
             return "no price alone would change it. Its score would have to fall."
         if s.price is not None and s.price >= s.buy_below:
             return (
                 f"the price is already above {_money(s.buy_below)}, where it falls back to a Hold"
-                " with everything else as it was. A new report would say."
+                f" with everything else as it was. The {s.rating} was set{made}, so a new report could"
+                " say Hold."
             )
         return (
             f"it falls back to a Hold above {_money(s.buy_below)}, with everything else as it is."
@@ -354,7 +456,8 @@ def change(s: Stock) -> str:
         if s.price is not None and s.price <= s.sell_above:
             return (
                 f"the price is already below {_money(s.sell_above)}, where it moves up to a Hold"
-                " with everything else as it was. A new report would say."
+                f" with everything else as it was. The {s.rating} was set{made}, so a new report could"
+                " say Hold."
             )
         return f"it moves up to a Hold only below {_money(s.sell_above)}, with everything else as it is."
     said = []
@@ -366,7 +469,7 @@ def change(s: Stock) -> str:
             continue
         said.append(
             f"the price is already {way} {_money(line)}, where it turns a {call} with everything else"
-            " as it was, so a new report could say so"
+            f" as it was. The {s.rating} was set{made}, so a new report could say {call}"
             if passed
             else f"it turns a {call} {way} {_money(line)}, with everything else as it is"
         )

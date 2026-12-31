@@ -31,6 +31,8 @@ log = logging.getLogger(__name__)
 PASSAGES = {"fast": (12, 4), "depth": (40, 8)}
 # Companies set side by side in full; a ranking or a search can cover more.
 SIDE_BY_SIDE = 6
+FEW = 3  # companies read closely
+MOST_EACH = 16
 # The most tables and charts the backup answer shows of what was asked for.
 MOST_ASKED = 6
 
@@ -53,6 +55,16 @@ class House:
     why: dict[int, Line] = field(default_factory=dict)
     after: list[Line] = field(default_factory=list)
     follow: list[str] = field(default_factory=list)
+    # The report's own sentence for and against each company, for a reason that gives one side.
+    sides: dict[int, dict[str, Line]] = field(default_factory=dict)
+
+    def other_side(self, cik: int, text: str) -> Line | None:
+        """The side a reason leaves out, in the report's words."""
+        sides = self.sides.get(cik, {})
+        for stance in ("negative", "positive"):
+            if stance in sides and not house.gives(stance, text):
+                return sides[stance]
+        return None
 
 
 @dataclass
@@ -93,6 +105,8 @@ def scope_of(plan: Plan, names: Names, conn: sqlite3.Connection) -> tuple[list[i
 def _screened(plan: Plan, names: Names, conn: sqlite3.Connection) -> tuple[list[int], str]:
     if plan.scope == "watchlist":
         return watched(conn), "companies on your watchlist"
+    if plan.own and (mine := watched(conn)):
+        return mine, "companies on your watchlist"
     if plan.sector:
         members = names.holdings.sector_members(plan.sector)
         return [c.cik for c in members], f"{plan.sector} companies in the S&P 500"
@@ -120,16 +134,20 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
         )
     out.items = items = [compare.source(look, s) for s in out.stocks]
     if screen is not None:
-        out.before.append(house.screen_lead(screen, items))
+        first = house.screen_lead(screen, items)
+        out.before.append(house.opened(first, question, [], own=plan.own))
         if plan.guessed:
             out.before.append(Line("note", f"No company was named, so this looks at all {among}."))
     else:
-        out.before.append(house.named_lead(out.stocks, items, question, buying=True))
+        first = house.named_lead(out.stocks, items, question, buying=True)
+        out.before.append(house.opened(first, question, out.stocks))
         out.before += [Line("note", said) for said in look.pack.missing]
         if len(plan.ciks) > SIDE_BY_SIDE:
             out.before.append(
                 Line("note", f"Only the first {SIDE_BY_SIDE} companies are set out here.")
             )
+    if house.about_me(question) and not plan.own:
+        out.before.append(Line("note", house.NOT_KNOWN))
     if not out.stocks:
         return out
     if screen is None:
@@ -157,6 +175,7 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
                 look.report_section(s.cik, section)
     for s, item in zip(out.stocks, items, strict=True):
         out.why[s.cik] = house.why(look, s, item)
+        out.sides[s.cik] = house.sides(look, s)
     held = [compare.source(look, s) for s in (screen.held if screen else [])]
     out.after += house.careful(look, out.stocks, items, screen, held)
     if screen is not None and (moved := house.movers(look, screen, question)) is not None:
@@ -190,7 +209,7 @@ def gather(
             return Gathered(pack, made, follow=_new(look, made.follow, [question, *asked]))
         if plan.kind != "data":
             return Gathered(pack)
-        if "search_filings" in plan.lookups:
+        if {"search_filings", "history"} & set(plan.lookups):
             index = look.index = SearchIndex(db_path, index_path)
             index.catch_up()
         scope, among = scope_of(plan, names, conn)
@@ -328,6 +347,8 @@ def _run(
     elif name == "history":
         for cik in few:
             look.filed_history(cik, plan.items, by=plan.by)
+        for cik in few if len(few) <= FEW else ():
+            look.reasons(cik, plan.items, by=plan.by)
     elif name == "prices" and few:
         look.prices(few, plan.span)
     elif name == "rating_rules":
@@ -339,7 +360,9 @@ def _run(
         look.track_record(few)
     elif name == "search_filings":
         limit, each = PASSAGES[mode]
-        wide = scope is None or len(scope) > 3
+        wide = scope is None or len(scope) > FEW
+        if not wide and scope:  # one company is read deeper than each of three
+            each = max(each, min(MOST_EACH, limit // len(scope)))
         look.search_filings(
             plan.terms,
             ciks=scope,

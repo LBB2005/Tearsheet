@@ -180,6 +180,46 @@ def _leads_in(before: Sequence[str]) -> str | None:
     return text[:400]
 
 
+# The words a company explains each figure with, for finding its reasons in a filing.
+_UP_DOWN = ("increased", "decreased", "increase", "decrease")
+CAUSES: dict[str, tuple[str, ...]] = {
+    "revenue": tuple(f"{what} {way}" for what in ("sales", "revenue") for way in _UP_DOWN),
+    "operating_income": tuple(f"operating {what}" for what in _UP_DOWN)
+    + ("operating income", "operating loss", "operating expenses increased"),
+    "net_income": ("net loss", "net income decreased", "net income increased", "impairment charges",
+                   "goodwill impairment", "restructuring charges", "operating loss", "income tax"),
+    "diluted_eps": ("earnings per share increased", "earnings per share decreased", "net income"),
+    "operating_cash_flow": ("cash provided operating activities increased",
+                            "cash provided operating activities decreased", "operating cash flow"),
+    "capital_spending": ("capital expenditures", "property and equipment additions"),
+    "total_debt": ("issuance of debt", "issued senior notes", "repayments of debt", "term debt",
+                   "commercial paper", "borrowings increased", "maturities of debt"),
+    "cash": ("cash marketable securities", "cash decreased", "cash increased",
+             "repurchases of common stock", "capital expenditures"),
+    "cash_only": ("cash equivalents decreased", "cash equivalents increased"),
+    "interest_expense": ("interest expense increased", "interest expense decreased"),
+    "dividends_paid": ("quarterly dividend increase", "dividends declared"),
+}  # fmt: skip
+_CAUSE = re.compile(
+    r"\b(?:due\s+to|driven\s+by|reflect(?:s|ed|ing)|because|result(?:s|ed)?\s+(?:of|from)|resulting\s+from"
+    r"|attributable\s+to|primarily|mainly|led\s+by|used\s+(?:to|for)|to\s+fund|offset\s+by|issued|repaid"
+    r"|repurchased)\b",
+    re.I,
+)
+# A sentence about the figure itself, not one that only uses its word ("sales and marketing costs").
+_WAY = r"(?:\s+\w+){0,3}?\s+(?:increas|decreas|gr[eo]w|declin|rose|fell)"
+_ITSELF = {
+    "revenue": rf"(?<!cost of )\b(?:sales|revenues?)\b(?!\s+(?:and|costs?|expenses?)\b){_WAY}",
+    "operating_income": rf"\boperating\s+(?:income|loss|profit)\b{_WAY}",
+    "net_income": rf"\bnet\s+(?:income|loss|earnings)\b{_WAY}|\bimpairment|\brestructuring",
+    "total_debt": r"\b(?:issued|repaid|borrowed|issuances?|repayments?|matur\w+)\b.{0,60}\b(?:debt|notes)\b",
+    "cash": r"\bcash\b(?:\W+\w+){0,6}?\W+(?:increas|decreas|totaled|used)|\brepurchased\b",
+}
+INPUT_WORDS = {"net_debt": "net debt (debt and all leases, less cash)"}
+REASONS_EACH = 3  # passages from each filing
+READ_ON, READ_ON_CHARS = 3, 1100
+
+
 class Lookups:
     """One question's lookups, all adding to `pack`."""
 
@@ -583,7 +623,7 @@ class Lookups:
         figures = [
             Figure("net cash (more cash than debt)", "amount", -value)
             if key == "net_debt" and value < 0
-            else Figure(key.replace("_", " "), _input_kind(key), value)
+            else Figure(INPUT_WORDS.get(key, key.replace("_", " ")), _input_kind(key), value)
             for key, value in found.items()
             if isinstance(value, int | float) and not isinstance(value, bool)
         ]
@@ -754,6 +794,8 @@ class Lookups:
                 points.append(
                     {"label": day(p.end), "value": p.value, "text": format_value(kind, p.value)}
                 )
+            if item == "net_income":
+                lines += self._made_of(fin, by, {p.end for p in periods})
             source = self.pack.add_figures(
                 f"{self.label(cik)}: {label.lower()} by {by}, as filed",
                 lines,
@@ -779,6 +821,76 @@ class Lookups:
                 else f"**{short(self.names.name(cik))}'s {label.lower()}"
                 f" {'were' if item in PLURAL else 'was'} {points[-1]['text']} in the newest {by}"
                 f" filed**, which ended {points[-1]['label']}{moved}.",
+            )
+
+    @staticmethod
+    def _made_of(fin: Any, by: str, shown: set[date]) -> list[Any]:
+        """What each loss shown was made of, from the lines filed beside it."""
+        out: list[Any] = []
+        for loss in (x for x in history.losses(fin, by) if x.end in shown):
+            figures = [
+                Figure("net loss", "amount", loss.net),
+                Figure("operating income", "amount", loss.operating),
+                Figure("income tax", "amount", loss.tax),
+            ]
+            if loss.goodwill:
+                label = "goodwill written down, inside operating income"
+                figures.append(Figure(label, "amount", loss.goodwill))
+            rest = "everything else, such as interest, investments and the share of other owners"
+            figures.append(Figure(rest, "amount", loss.rest))
+            out.append((f"What made up the loss of the {by} ended {day(loss.end)}", figures))
+        return out
+
+    def reasons(self, cik: int, items: Sequence[str], *, by: str = "quarter") -> None:
+        """What the company said drove these figures, from each filing saved: the newest yearly
+        reports, and for quarters the newest quarterly one and press release too."""
+        terms = list(dict.fromkeys(t for i in items for t in CAUSES.get(i, ())))
+        if self.index is None or not terms:
+            return
+        numbers = self.names.with_old([cik])
+        read = []
+        for form, most in (("10-K", 3 if by == "year" else 1), ("10-Q", 1), ("8-K", 1)):
+            if form != "10-K" and by == "year":
+                continue
+            rows = self.conn.execute(
+                "SELECT DISTINCT f.filed FROM filing_companies f WHERE f.form = ? AND f.cik IN"
+                f" ({', '.join('?' * len(numbers))}) AND f.filed IS NOT NULL AND EXISTS (SELECT 1"
+                " FROM paragraphs p WHERE p.source_id = f.accession AND (f.form != '8-K' OR"
+                " p.section LIKE 'Exhibit 99%')) ORDER BY f.filed DESC LIMIT ?",
+                (form, *numbers, most),
+            ).fetchall()
+            read += [(form, r[0]) for r in reversed(rows)]
+        for form, filed in read:
+            where = {"ciks": numbers, "forms": [form], "since": filed, "until": filed}
+            told = [*FILING_SECTIONS["results_discussion"], *FILING_SECTIONS["press_release"]]
+            hits = self.index.search(terms, sections=told, limit=24, **where)
+            hits = hits or self.index.search(terms, limit=24, **where)
+            itself = "|".join(_ITSELF[i] for i in items if i in _ITSELF)
+            if itself:  # the best first, and of those the ones about the figure
+                hits.sort(key=lambda h: re.search(itself, h.text, re.I) is None)
+            kept = 0
+            for hit in hits:
+                if kept == REASONS_EACH:
+                    break
+                if hit.id in self._shown_passages:
+                    continue
+                said = _CAUSE.search(hit.text) and not table_like(hit.text)
+                if said and self.add_passage(hit) is not None:
+                    kept += 1
+        if read:
+            days = [day(f) for form, f in read if form == "10-K"]
+            others = [day(f) for form, f in read if form != "10-K"]
+            told_in = (
+                f"yearly report{'s' if len(days) > 1 else ''} filed {joined(days)}" if days else ""
+            )
+            newer = (
+                f"newer filing{'s' if len(others) > 1 else ''} of {joined(others)}"
+                if others
+                else ""
+            )
+            self.pack.searched.append(
+                f"Looked for {self.names.name(cik)}'s reasons in the"
+                f" {' and the '.join(x for x in (told_in, newer) if x)}. No older one is saved."
             )
 
     def _newer_release(self, cik: int, last: history.Period, by: str) -> str | None:
@@ -1113,7 +1225,10 @@ class Lookups:
                 break
             if hit.id in self._shown_passages:
                 kept.append(hit)
-            elif not _points_away(hit.text) and self.add_passage(hit) is not None:
+            elif (
+                not _points_away(hit.text)
+                and self.add_passage(hit, read_on=len(kept) < READ_ON) is not None
+            ):
                 kept.append(hit)
         hits = kept
         if not hits:
@@ -1124,9 +1239,10 @@ class Lookups:
             )
         return hits
 
-    def add_passage(self, hit: Hit) -> tuple[Item, Block] | None:
+    def add_passage(self, hit: Hit, *, read_on: bool = False) -> tuple[Item, Block] | None:
         """One passage, with what it opens when it is a heading or a table's first line. None
-        when nothing comes after it, or what does is shown already."""
+        when nothing comes after it, or what does is shown already. With `read_on`, a short one
+        also brings the prose that follows it, where its details often are."""
         assert self.index is not None
         cik = self.names.current(hit.cik)
         before, after = self.index.before(hit), []
@@ -1149,6 +1265,21 @@ class Lookups:
                 after.pop()
             if not after:
                 return None
+        elif read_on and not table_like(hit.text):
+            room = READ_ON_CHARS - len(hit.text)
+            for id_, text in self.index.after(hit, MOST_AFTER):
+                if _PAGE_MARK.match(text):
+                    continue
+                if (
+                    len(text) > room
+                    or id_ in self._shown_passages
+                    or _opens(text)
+                    or table_like(text)
+                    or _points_away(text)
+                ):
+                    break
+                after.append((id_, text))
+                room -= len(text)
         whole = "\n".join([hit.text, *(text for _, text in after)])
         if table_like(whole) and "$" not in whole and scale_of(whole, before)[0] is None:
             return None  # a table's row by itself: nobody can tell what its numbers are

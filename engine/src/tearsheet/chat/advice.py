@@ -31,7 +31,7 @@ _ASKS = tuple(
         r"\b(?:is|are)\b.{0,60}\bworth\s+(?:it|the\s+(?:price|money|risk))\b",
         r"\bworth\s+(?:buying|owning|holding|selling|adding|a\s+(?:look|punt|bet))\b",
         r"\b(?:time|moment|price|point|late|early|soon)\s+to\s+"
-        r"(?:buy|sell|invest|get|dump|own|jump|exit|load)\b",
+        r"(?:buy|sell|invest|get|dump|own|jump|exit|load|cash\s+(?:in|out)|bail)\b",
         r"\b(?:is|was)\s+(?:now|this|today)\s+(?:the|a)\s+(?:\w+\s+)?(?:time|moment)\s*(?:\?|to\b|for\b|$)",
         rf"\b{_GOOD}\s+(?:(?!(?:for|of|in|at|to|performing|performers?|performance|news|earnings|results|quarters?|growth|margins?|sales|reports?|numbers|hit|affect|move|moved)\b)\w+[\s-]+){{0,3}}?(?:investments?|buys?|bets?|picks?|stocks?|shares)\b"
         r"(?!\s+buybacks?\b|\s+(?:for|to|by|of)\s+(?:its|their|the|customers|apple)\b)",

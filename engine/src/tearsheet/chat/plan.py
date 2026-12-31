@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from tearsheet.chat import history
 from tearsheet.chat.advice import asked_side, asks_for_advice, may_ask_for_advice, traded
+from tearsheet.chat.house import OWN
 from tearsheet.chat.lookups import CHART_DAYS, FILING_SECTIONS, FORMS, LEVELS, MEASURES, SECTIONS
 from tearsheet.chat.names import Names
 from tearsheet.chat.stocks import PARTS
@@ -48,7 +49,7 @@ _POINTS_BACK = re.compile(
 _SECTOR_WORDS = {
     "Information Technology": r"tech|technology|software|chips?|chipmakers?|semiconductors?|semis?|ai\s+stocks",
     "Health Care": r"health|healthcare|pharma|pharmaceuticals?|biotechs?|biotechnology|drug\s?makers?|drug|medical",
-    "Financials": r"financials?|banks?|banking|insurers?|insurance|fintech",
+    "Financials": r"financials|financial(?=\s+(?:stocks?|shares?|compan\w+|names?|sector|services|firms?|institutions?)\b)|banks?|banking|insurers?|insurance|fintech",
     "Energy": r"energy|oil|gas",
     "Utilities": r"utility|utilities|power\s+companies",
     "Real Estate": r"real\s+estate|property|reits?",
@@ -108,6 +109,8 @@ class Plan:
     sure: bool = False
     # "Should I buy it?" with nothing before it to be about.
     guessed: bool = False
+    # About all the person owns, which isn't known: their watchlist stands in for it.
+    own: bool = False
     count: int = 10
     items: list[str] = field(default_factory=list)
     by: str = "quarter"
@@ -202,6 +205,9 @@ def resolve(
                 found += [cik] if cik not in found else []
             elif not names.mentioned(text) and text.casefold() not in map(str.casefold, unknown):
                 unknown.append(text[:60])
+    own = not found and asks_for_advice(question) and OWN.search(question) is not None
+    if own:
+        unknown = []
     kind = draft.kind if draft.kind in KINDS and draft.kind != "chat" else "data"
     lookups = _known(draft.lookups, LOOKUPS, MAX_LOOKUPS)
     if (
@@ -219,7 +225,9 @@ def resolve(
     scope = draft.scope if draft.scope in ("named", "watchlist", "sector", "index", "none") else ""
     if scope == "sector" and sector is None:
         scope = "named"
-    if kind == "advice" and not found:
+    if own:
+        sector, scope = None, "index"
+    elif kind == "advice" and not found:
         sector = sector or _sector_in(question, names)
         if re.search(r"\bwatch\s?list\b", question, re.I):
             scope = "watchlist"
@@ -251,7 +259,8 @@ def resolve(
         highest=draft.order != "lowest",
         side=side,
         guessed=guessed,
-        sure=listed and (scope == "watchlist" or sector is not None),
+        own=own,
+        sure=own or listed and (scope == "watchlist" or sector is not None),
         parts=(
             _known([p.strip().lower() for p in draft.parts if isinstance(p, str)], PARTS, 3)
             or _parts_in(question)
