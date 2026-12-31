@@ -151,8 +151,10 @@ def look_again(
 
         for line in lines:
             about = _about(line)
-            named = names.mentioned(f"{line.label or ''} {about}")
-            named = [c for c in named if not ciks or c in ciks]
+            # Those the sentence with the gap names come before those only named beside it.
+            gap = " ".join(x for x in _SENTENCE.split(about) if _NOT_THERE.search(x))
+            said = [*names.mentioned(gap), *names.mentioned(f"{line.label or ''} {about}")]
+            named = [c for c in dict.fromkeys(said) if not ciks or c in ciks]
             who = named or list(ciks) or names.mentioned(question)
             items = planning.figures_in(about)
             terms = _terms(about, names)

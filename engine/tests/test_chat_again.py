@@ -11,7 +11,7 @@ from tearsheet.chat.ask import Question
 from tearsheet.chat.pack import Line
 from tests import test_chat_ask as ask_tests
 from tests import test_chat_practice as practice
-from tests.chat_data import AAPL, add_filing, facts_doc, put_facts
+from tests.chat_data import AAPL, NVDA, add_filing, facts_doc, put_facts
 from tests.chat_data import fact as filed
 from tests.fakes.ai import answer
 from tests.test_chat_ask import fact, lines, said, sync, tasks, whole
@@ -222,3 +222,21 @@ def test_a_passage_already_gathered_is_offered_to_the_rewrite(two, database, tmp
         now=look.now,
     )
     assert [i.id for i in found] == held
+
+
+def test_the_company_the_gap_is_about_is_searched_first(two, database, tmp_path, monkeypatch):
+    monkeypatch.setattr(again, "MOST_COMPANIES", 1)
+    said_ = "NVIDIA keeps its llamas in a paddock behind the main office."
+    add_filing(database.conn, NVDA, "0-26-90", "10-K", "2025-10-31", {"Item 1": [said_]})
+    look = two()
+    line = Line(
+        "fact",
+        "Apple comes just ahead of NVIDIA. The parts read here don't say where NVIDIA keeps its"
+        " llamas.",
+        ai=True,
+    )
+    found = again.look_again(
+        database.path, tmp_path / "data" / "raw", look.pack, "Compare them", [AAPL, NVDA], [line],
+        now=look.now,
+    )  # fmt: skip
+    assert [i.text for i in found] == [said_]
