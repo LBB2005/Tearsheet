@@ -75,7 +75,7 @@ def table_like(text: str) -> bool:
     numbers = sum(1 for w in words if any(c.isdigit() for c in w))
     return numbers >= 2 and (
         numbers / max(1, len(words)) > TABLE_SHARE
-        or (numbers >= TABLE_NUMBERS and not re.search(r"[a-z]\.\s|[a-z]\.$", text))
+        or (numbers >= TABLE_NUMBERS and not re.search(r"[a-z)]\.\s|[a-z)]\.$", text))
     )
 
 

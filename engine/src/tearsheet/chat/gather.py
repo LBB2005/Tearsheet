@@ -12,7 +12,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from tearsheet.chat import compare, house, parts
+from tearsheet.chat import compare, history, house, parts
 from tearsheet.chat.index import SearchIndex
 from tearsheet.chat.lookups import LEVELS, SECTIONS, Lookups
 from tearsheet.chat.names import Names
@@ -228,6 +228,7 @@ def gather(
     try:
         names, pack = Names(conn), Pack()
         look = Lookups(conn, raw_dir, names, pack, now=now)
+        look.question = question
         for text in plan.unknown:
             if several := names.could_be(text):
                 pack.miss(
@@ -452,7 +453,9 @@ def _run(
     elif name == "history":
         if len(few) > 1:
             for item in plan.items[:3]:
-                look.together(few, item, by=plan.by, since=plan.start, grew=plan.grew)
+                # "Who is growing faster and who has more debt": the growth is of the sales.
+                grew = plan.grew and (item not in history.BALANCES or len(plan.items) == 1)
+                look.together(few, item, by=plan.by, since=plan.start, grew=grew)
         for cik in few:
             look.filed_history(cik, plan.items, by=plan.by, since=plan.start, last=plan.last)
         for cik in few if len(few) <= FEW else ():

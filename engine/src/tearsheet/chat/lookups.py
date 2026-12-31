@@ -280,6 +280,36 @@ def _within(among: str) -> str:
     return "on your watchlist" if among == "your watchlist" else f"of {among}"
 
 
+# Asked for the one with the most, or with the least.
+_THE_MOST = re.compile(
+    r"\b(?:which|who|what)\b.{0,80}?\b(?:most|more|highest|higher|biggest|bigger|largest|larger|greatest|fastest|faster|best|better)\b"
+    r"|\b(?:is|does|do|has|did)\b.{0,60}?\b(?:more|bigger|larger|higher|faster)\b.{0,30}?\bthan\b|\bkeeps?\s+more\b",
+    re.I | re.S,
+)
+_THE_LEAST = re.compile(
+    r"\b(?:which|who|what)\b.{0,80}?\b(?:least|less|lowest|lower|smallest|smaller|fewest|slowest|slower|cheapest|cheaper)\b",
+    re.I | re.S,
+)
+
+
+def _side_asked(question: str) -> str | None:
+    if _THE_LEAST.search(question):
+        return "lowest"
+    return "highest" if _THE_MOST.search(question) else None
+
+
+def _winner(label: str, side: str, have: Sequence[tuple[str, float, str]]) -> str | None:
+    """ "Nvidia has the highest operating margin, 66.1%, against 33.3% at Alphabet"."""
+    order = sorted(have, key=lambda h: h[1], reverse=side == "highest")
+    if len(order) < 2 or order[0][2] == order[1][2]:  # level, as they are written
+        return None
+    name, _, text = order[0]
+    if len(order) == 2:
+        side = {"highest": "higher", "lowest": "lower"}[side]
+    rest = joined([f"{t} at {n}" for n, _, t in order[1:]])
+    return f"**{name} has the {side} {_said(label)}, {text}, against {rest}.**"
+
+
 def _figure_unit(name: str) -> str:
     unit = sift.FIGURES[name][1]
     return "ratio" if unit == "times" else unit
@@ -463,6 +493,19 @@ CAUSES: dict[str, tuple[str, ...]] = {
     "cash_only": ("cash equivalents decreased", "cash equivalents increased"),
     "interest_expense": ("interest expense increased", "interest expense decreased"),
     "dividends_paid": ("quarterly dividend increase", "dividends declared"),
+    "gross_profit": ("gross profit increased", "gross profit decreased", "gross margin"),
+    "gross_margin": ("gross margin increased", "gross margin decreased", "gross margin"),
+    "operating_margin": ("operating margin contraction", "operating margin decreased",
+                         "operating margin increased", "operating margin"),
+    "net_margin": ("net income decreased", "net income increased", "effective tax rate"),
+    "free_cash_flow": ("free cash flow", "cash provided operating activities increased",
+                       "cash provided operating activities decreased", "capital expenditures"),
+    "research_spending": ("research and development expenses increased",
+                          "research and development expenses decreased"),
+    "buybacks": ("share repurchase program", "repurchased shares", "stock repurchases"),
+    "share_count": ("repurchased shares", "share repurchase program"),
+    "loan_losses": ("provision for credit losses increased", "provision for credit losses decreased",
+                    "provision for credit losses", "allowance for credit losses"),
 }  # fmt: skip
 _CAUSE = re.compile(
     r"\b(?:due\s+to|driven\s+by|reflect(?:s|ed|ing)|because|result(?:s|ed)?\s+(?:of|from)|resulting\s+from"
@@ -481,6 +524,49 @@ _ITSELF = {
 }
 INPUT_WORDS = {"net_debt": "net debt (debt and all leases, less cash)"}
 REASONS_EACH = 3  # passages from each filing
+# What moves a profit, each looked for in turn: the sales, what is left of them after making the
+# goods, the one-off charges, the running costs and the tax. A company says these one by one, and
+# seldom says in one sentence why its profit fell.
+_MOVED = r"(?:increas|decreas|gr[eo]w|declin|rose|fell|contract|expan|lower|higher|improv|compress|reduc)"
+_ON = r"(?:[^.]|\.\d){0,160}?"  # on through the sentence, past a decimal point
+_DRIVERS: dict[str, str] = {
+    "sales": rf"(?<!cost of )\b(?:revenues?|net\s+sales|sales)\b(?!\s+(?:and\s+(?!revenues?)|costs?|expenses?)\b){_ON}\b{_MOVED}",
+    "gross": rf"\b(?:gross\s+(?:margin|profit)|costs?\s+of\s+(?:sales|revenues?|goods|products))\b{_ON}\b{_MOVED}",
+    "margin": rf"\boperating\s+margin\b{_ON}\b{_MOVED}|\b{_MOVED}\w*\s+(?:\w+\s+){{0,3}}?operating\s+margin",
+    "operating": rf"\boperating\s+(?:income|loss|profit|earnings)\b{_ON}\b{_MOVED}",
+    "charges": rf"\b(?:impairments?|restructuring)\b{_ON}\$\s?\d|\$\s?\d[\d.,]*\s+(?:million|billion){_ON}\b(?:impairments?|restructuring)\b",
+    "costs": rf"\b(?:operating|administrative|overhead)\s+expenses?\b{_ON}\b{_MOVED}",
+    "net": rf"\bnet\s+(?:income|loss|earnings)\b(?!\s+(?:per|for)\b){_ON}\b{_MOVED}|\b{_MOVED}\w*\s+(?:in\s+)?net\s+(?:income|loss|earnings)\b",
+    "loans": rf"\bprovision\s+for\s+(?:credit|loan)\s+losses\b{_ON}\b{_MOVED}",
+    "tax": rf"\b(?:effective\s+(?:income\s+)?tax\s+rate|income\s+tax(?:es)?(?:\s+expense)?)\b{_ON}\b{_MOVED}",
+}  # fmt: skip
+# These are only worth quoting for the whole company, and not from what moved its cash.
+_WHOLE_ONLY = frozenset({"net", "margin", "operating"})
+_ASIDE = re.compile(
+    r"\boperating\s+activities\b|\bcash\s+provided\b|\bcomprehensive\b|\bequity\s+(?:increas|decreas)"
+    r"|\bwe\s+expect\b|\bnet\s+income\s+for\s+(?!the\b|fiscal\b|20)",
+    re.I,
+)
+_LED_BY = {
+    "net_income": ("net", "sales", "gross", "charges", "tax"),
+    "net_margin": ("net", "sales", "gross", "charges", "tax"),
+    "diluted_eps": ("net", "sales", "gross", "charges", "tax"),
+    "operating_income": ("operating", "sales", "gross", "charges", "costs"),
+    "operating_margin": ("margin", "operating", "sales", "gross", "charges", "costs"),
+    "gross_profit": ("gross", "sales"),
+    "gross_margin": ("gross",),
+    "loan_losses": ("loans",),
+}
+# A cause worth quoting gives its size; without one it is a policy or a warning.
+_SIZE = re.compile(r"\d\s?%|\$\s?\d|\d\s+(?:percent|basis\s+points|million|billion)", re.I)
+DRIVERS_EACH = 4
+# A sentence on the whole company, not one brand, region or segment of it.
+_WHOLE = re.compile(
+    r"\b(?:consolidated|total|overall|company(?:['’]s|-wide)?|companywide|inc\.?|our|net)\s+"
+    r"(?:net\s+|gross\s+|operating\s+|effective\s+)?(?:revenues?|sales|margin|profit|income|loss|tax|expenses?)\b"
+    r"|^\W*(?:net\s+(?:sales|revenues?|income|loss)|revenues?|gross\s+(?:margin|profit)|operating\s+(?:income|margin|loss|expenses?)|effective\s+tax)\b",
+    re.I,
+)
 READ_ON, READ_ON_CHARS = 3, 1100
 
 
@@ -499,6 +585,7 @@ class Lookups:
     ):
         self.conn, self.raw_dir, self.names, self.pack = conn, raw_dir, names, pack
         self.now, self.index = now, index
+        self.question = ""  # what is asked, for which side of a comparison to name first
         self.prices_store = PriceStore(conn)
         self._restated: Restated | None = None
         self._targets: dict[int, Target | None] = {}
@@ -919,6 +1006,7 @@ class Lookups:
         wanted = [n for n in (names or MEASURES) if n in MEASURES or n in LEVELS]
         stored = self._measures([n for n in wanted if n in MEASURES] or list(MEASURES), ciks)
         table: dict[str, list[str]] = {n: [] for n in wanted}
+        sizes: dict[str, dict[int, float]] = {n: {} for n in wanted}
         kept, items, dates, net = [], [], [], []
         for cik in ciks:
             mine = stored.get(cik, {})
@@ -937,6 +1025,8 @@ class Lookups:
             ]
             for n in wanted:
                 value = values[n][0] if values[n] is not None else None
+                if value is not None:
+                    sizes[n][cik] = value
                 label = {**MEASURES, **LEVELS}[n]
                 lines.append(Figure(label, measure_kind(n), value))
                 behind = self._inputs(cik, n) if inputs and n in MEASURES else None
@@ -965,7 +1055,7 @@ class Lookups:
                     + (f" to {day(max(dates))}" if min(dates) != max(dates) else ""),
                 },
                 items,
-                words=self._measured(kept, table) if len(kept) <= IN_WORDS else "",
+                words=self._measured(kept, table, sizes) if len(kept) <= IN_WORDS else "",
             )
 
     def _facts_of(self, cik: int, only: Sequence[str] = ()) -> Any:
@@ -1095,8 +1185,12 @@ class Lookups:
         each = found.each / split_factor_after(splits, found.filed, up_to=stock.price_day)
         return replace(found, each=each, rate=each / stock.price)
 
-    def _measured(self, ciks: Sequence[int], table: dict[str, list[str]]) -> str:
-        """Up to three measures in words, the first in bold. A company without one is left out."""
+    def _measured(
+        self, ciks: Sequence[int], table: dict[str, list[str]], sizes: dict[str, dict[int, float]]
+    ) -> str:
+        """Up to three measures in words, the first in bold. A company without one is left out,
+        and the one asked for ("which has the highest") is named first."""
+        side = _side_asked(self.question)
         said = []
         for name, values in list(table.items())[:3]:
             none = format_value(measure_kind(name), None)
@@ -1105,7 +1199,15 @@ class Lookups:
                 for c, v in zip(ciks, values, strict=True)
                 if v != none
             ]
-            if have:
+            sized = [
+                (short(self.names.name(c)), sizes[name][c], v)
+                for c, v in zip(ciks, values, strict=True)
+                if c in sizes[name]
+            ]
+            label = ({**MEASURES, **LEVELS})[name]
+            if side and (won := _winner(label, side, sized)):
+                said.append(won.strip("*"))
+            elif have:
                 said.append(f"{({**MEASURES, **LEVELS})[name]}: {joined(have)}.")
         return " ".join([f"**{said[0]}**", *said[1:]]) if said else ""
 
@@ -1360,6 +1462,8 @@ class Lookups:
         head += [f"Since {since}"] * (since is not None) + ["Paid in dividends"] * cover
         rows, lines, said, shown = [], [], [], []
         pays: list[tuple[str, bool]] = []
+        sized: list[tuple[str, float, str]] = []
+        grown: list[tuple[str, float, str]] = []
         for cik in ciks:
             fin = self._facts_of(cik)
             every = _every(fin, item, by)[1] if fin is not None else []
@@ -1395,9 +1499,14 @@ class Lookups:
             lines.append((f"{self.label(cik)}, the {by} ended {day(now.end)}", figures))
             rows.append([short(self.names.name(cik)), *row])
             shown.append(cik)
+            against = first if since is not None else year
+            moved = _changed(item, against, now)
+            if moved is not None and isinstance(moved[4], float):
+                grown.append((short(self.names.name(cik)), moved[4], moved[1]))
             size = changed[-1] if grew else _amount(item, now.value)
             if size is not None:
                 said.append(f"{short(self.names.name(cik))} {size}")
+            sized.append((short(self.names.name(cik)), now.value, _amount(item, now.value)))
         if len(shown) < 2:
             return
         source = self.pack.add_figures(
@@ -1411,6 +1520,19 @@ class Lookups:
             over = f"since {since}" if since is not None else "on a year before"
             about = f"{label}, {over}"
         words = f"**{about}: {joined(said)}.**" if said else ""
+        side = _side_asked(self.question)
+        if not grew and side:
+            words = _winner(label, side, sized) or words
+        elif grew and side == "highest" and len(grown) > 1:
+            grown.sort(key=lambda g: -g[1])
+            (first_, top, text), others = grown[0], grown[1:]
+            if top > 0 and text != others[0][2]:
+                over = f"since {since}" if since is not None else "on a year before"
+                more = "faster" if len(grown) == 2 else "fastest"
+                words = (
+                    f"**{whose(first_)} {_said(label)} grew {more} {over}: {text}, against"
+                    f" {joined([f'{t} at {n}' for n, _, t in others])}.**"
+                )
         if cover and pays:
             enough = [n for n, ok in pays if ok]
             short_ = [n for n, ok in pays if not ok]
@@ -1546,14 +1668,15 @@ class Lookups:
         if fin is None:
             self.pack.miss(f"No filed figures for {self.label(cik)} are stored.")
             return
-        revenue = {p.end: p.value for p in history.periods(fin, "revenue", by)}
+        sold: dict[str, dict[date, float]] = {}
         asked_by = by
         for item in items:
             label = history.ITEMS[item]
             held = item in history.BALANCES
             by, every = _every(fin, item, asked_by)
-            if by != asked_by:
-                revenue = {p.end: p.value for p in history.periods(fin, "revenue", by)}
+            if by not in sold:
+                sold[by] = {p.end: p.value for p in history.periods(fin, "revenue", by)}
+            revenue = sold[by]
             if last is not None and by == "year" and len(every) > 1:
                 first = every[max(0, len(every) - 1 - last)]
             else:
@@ -1592,6 +1715,16 @@ class Lookups:
             newer = self._newer_release(cik, periods[-1], by)
             if newer:
                 lines.append(newer)
+            # A line SEC's figures stopped having, while the company went on filing (Citigroup's
+            # money for bad loans): its last one is not "the newest quarter filed".
+            stopped = self._filed_since(cik, periods[-1], by)
+            newest = f"in the newest {by} filed**, which ended {day(periods[-1].end)}"
+            if stopped:
+                newest = f"in the {by} ended {day(periods[-1].end)}**, the last in SEC's figures"
+                self.pack.miss(
+                    f"SEC's figures have no {_said(label)} for {self.label(cik)} after"
+                    f" {day(periods[-1].end)}. Its newer filings may give it in words."
+                )
             points, moved = [], ""
             tax = history.taxed(fin, by) if item == "net_income" else {}
             debts = history.owed(fin, periods) if item == "total_debt" else {}
@@ -1659,16 +1792,14 @@ class Lookups:
                     _from_to(short(self.names.name(cik)), item, first, periods[-1], by, whole)
                     if first is not None and whole is not None
                     else f"**{short(self.names.name(cik))} made a net loss of"
-                    f" {format_value('amount', -periods[-1].value)} in the newest {by} filed**,"
-                    f" which ended {points[-1]['label']}."
+                    f" {format_value('amount', -periods[-1].value)} {newest}."
                     if item == "net_income" and periods[-1].value < 0
                     else f"**{whose(short(self.names.name(cik)))} {_said(label)}"
                     f" {'were' if item in PLURAL else 'was'} {points[-1]['text']}**"
                     f" on {points[-1]['label']}{moved}."
                     if held
                     else f"**{whose(short(self.names.name(cik)))} {_said(label)}"
-                    f" {'were' if item in PLURAL else 'was'} {points[-1]['text']} in the newest {by}"
-                    f" filed**, which ended {points[-1]['label']}{moved}."
+                    f" {'were' if item in PLURAL else 'was'} {points[-1]['text']} {newest}{moved}."
                 )
                 + pays,
             )
@@ -1717,17 +1848,18 @@ class Lookups:
             told = [*FILING_SECTIONS["results_discussion"], *FILING_SECTIONS["press_release"]]
             hits = self.index.search(terms, sections=told, limit=24, **where)
             hits = hits or self.index.search(terms, limit=24, **where)
+            led = self._drivers(numbers, form, filed, items)
             itself = "|".join(_ITSELF[i] for i in items if i in _ITSELF)
             if itself:  # the best first, and of those the ones about the figure
                 hits.sort(key=lambda h: re.search(itself, h.text, re.I) is None)
-            kept = 0
-            for hit in hits:
-                if kept == REASONS_EACH:
+            kept, most_ = 0, DRIVERS_EACH if led else REASONS_EACH
+            for hit in [*led, *hits]:
+                if kept == most_:
                     break
                 if hit.id in self._shown_passages:
                     continue
                 said = _CAUSE.search(hit.text) and not table_like(hit.text)
-                if said and self.add_passage(hit) is not None:
+                if (said or hit in led) and self.add_passage(hit) is not None:
                     kept += 1
         if read:
             days = [day(f) for form, f in read if form == "10-K"]
@@ -1744,6 +1876,58 @@ class Lookups:
                 f"Looked for {whose(short(self.names.name(cik)))} reasons in the"
                 f" {' and the '.join(x for x in (told_in, newer) if x)}. No older one is saved."
             )
+
+    def _drivers(
+        self, numbers: Sequence[int], form: str, filed: str, items: Sequence[str]
+    ) -> list[Hit]:
+        """The filing's own sentences on what moves a profit, one for each kind of cause: about
+        the whole company before one part of it, and otherwise the first the filing gives."""
+        kinds = list(dict.fromkeys(k for i in items for k in _LED_BY.get(i, ())))
+        told = [*FILING_SECTIONS["results_discussion"], *FILING_SECTIONS["press_release"]]
+        if not kinds:
+            return []
+        rows = self.conn.execute(
+            "SELECT p.id, p.source_id, p.section, p.ordinal, p.text, f.cik, f.form, f.filed, f.url"
+            " FROM paragraphs p JOIN filing_companies f ON f.accession = p.source_id"
+            f" WHERE f.cik IN ({', '.join('?' * len(numbers))}) AND f.form = ? AND f.filed = ?"
+            " AND p.marked = 0 ORDER BY p.source_id, p.section, p.ordinal",
+            (*numbers, form, filed),
+        ).fetchall()
+        # A filing whose parts were cut in the wrong place has none under the usual name.
+        rows = [r for r in rows if r["section"] in told] or [
+            r for r in rows if r["section"] not in ("Item 1", "Item 1A")
+        ]
+        said = [
+            r
+            for r in rows
+            if _SIZE.search(r["text"])
+            and not _points_away(r["text"])
+            and not _ASIDE.search(r["text"])
+            and (_CAUSE.search(r["text"]) or "loans" in kinds)
+            and not table_like(r["text"])
+        ]
+        out: list[Hit] = []
+        for kind in kinds:
+            about = [r for r in said if re.search(_DRIVERS[kind], r["text"], re.I)]
+            if kind in _WHOLE_ONLY:
+                about = [r for r in about if _WHOLE.search(r["text"])]
+            about.sort(key=lambda r: _WHOLE.search(r["text"]) is None)
+            new = next((r for r in about if r["id"] not in {h.id for h in out}), None)
+            if new is not None:
+                out.append(Hit(*(new[k] if new[k] is not None else "" for k in new.keys())))  # noqa: SIM118
+        return out
+
+    def _filed_since(self, cik: int, last: history.Period, by: str) -> bool:
+        """Whether a full report for a later period than this one has been filed and is saved."""
+        numbers = self.names.with_old([cik])
+        forms = ("10-K",) if by == "year" else ("10-K", "10-Q")
+        row = self.conn.execute(
+            f"SELECT MAX(filed) FROM filing_companies WHERE cik IN ({', '.join('?' * len(numbers))})"
+            f" AND form IN ({', '.join('?' * len(forms))})",
+            (*numbers, *forms),
+        ).fetchone()
+        late = (last.end + timedelta(days=95 if by == "quarter" else 370)).isoformat()
+        return bool(row[0]) and row[0] > max(last.filed.isoformat(), late)
 
     def _newer_release(self, cik: int, last: history.Period, by: str) -> str | None:
         """That a press release came out after the next period had ended: SEC's figures only

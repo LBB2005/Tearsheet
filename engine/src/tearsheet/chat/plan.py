@@ -60,6 +60,12 @@ _POINTS_BACK = re.compile(
     r"|either|both|which\s+(?:one|is|of\s+(?:them|the\s+two)))\b",
     re.I,
 )
+# "Is that more than Disney?": the one before belongs in the answer beside the one named.
+_AGAINST_IT = re.compile(
+    r"\b(?:is|was|are|were|does|do|did|has|have|how\s+(?:does|do|did|is))\s+(?:that|it|this|they|its)\b.{0,60}?"
+    r"\b(?:than|compared?\s+(?:to|with)|against|versus|vs)\b",
+    re.I | re.S,
+)
 # Sectors as people name them.
 _SECTOR_WORDS = {
     "Information Technology": r"tech|technology|software|chips?|chipmakers?|semiconductors?|semis?|ai\s+stocks",
@@ -314,6 +320,10 @@ def resolve(
     if unknown and not found and kind == "advice" and scope != "sector":
         # Only a company nobody here knows: a list of others would answer another question.
         kind, scope, lookups = "data", "named", []
+    if len(found) == 1 and not unknown and kind == "data" and _AGAINST_IT.search(question):
+        before = [shown] if shown is not None else list(in_play)
+        if len(before) == 1 and before[0] not in found:
+            found = [*before, *found]
     listed = kind == "advice" and not found
     side = (
         only
@@ -581,6 +591,13 @@ def _since_year(question: str) -> int | None:
     return int(found.group(1)) if found else None
 
 
+_FEW_YEARS = re.compile(
+    r"\b(?:last|past|previous|recent)\s+(?:few|several|couple\s+of)\s+(?:fiscal\s+)?years\b"
+    r"|\b(?:in|over)\s+(?:the\s+)?(?:recent\s+)?years\b|\brecent\s+years\b",
+    re.I,
+)
+
+
 def _last_years(question: str) -> int | None:
     found = re.search(
         r"\b(?:last|past|previous)\s+(\d{1,2}|"
@@ -591,7 +608,7 @@ def _last_years(question: str) -> int | None:
         re.I,
     )
     if found is None:
-        return None
+        return 5 if _FEW_YEARS.search(question) else None
     said = (found.group(1) or found.group(2)).lower()
     count = _NUMBERS.get(said) or int(said)
     return count if 2 <= count <= 10 else None

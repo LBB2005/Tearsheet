@@ -50,15 +50,21 @@ MORE_LINES: dict[str, tuple[str, ...]] = {
     "research_spending": (
         "ResearchAndDevelopmentExpense",
         "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost",
+        "ResearchAndDevelopmentExpenseSoftwareExcludingAcquiredInProcessCost",
     ),
     "buybacks": ("PaymentsForRepurchaseOfCommonStock", "PaymentsForRepurchaseOfEquity"),
     "loan_losses": (
         "ProvisionForLoanLeaseAndOtherLosses",
         "ProvisionForLoanAndLeaseLosses",
         "ProvisionForLoanLossesExpensed",
+    ),
+    # Some banks (Bank of America) file it only in two parts: for the loans they have made, and
+    # for those they have promised.
+    "_loans_made": (
         "FinancingReceivableExcludingAccruedInterestCreditLossExpenseReversal",
         "FinancingReceivableCreditLossExpenseReversal",
     ),
+    "_loans_promised": ("OffBalanceSheetCreditLossLiabilityCreditLossExpenseReversal",),
     "share_count": (*AVERAGE["diluted_shares"], *BASIC_SHARES_TAGS),
 }
 # Worked out from two filed lines of the same period: a profit over the sales it came from.
@@ -196,6 +202,7 @@ def facts_of(
     """The newest stored company-facts file, read as of today, with the figures the company
     filed under its older SEC numbers. `only` keeps the lines these items are read from, which
     is quicker when hundreds of companies are read."""
+    only = [*only, *(("_loans_made", "_loans_promised") if "loan_losses" in only else ())]
     kept = {t for i in only for t in (*MORE_LINES.get(i, ()), *FLOW.get(i, ()))}
     kept |= set(REIT_REVENUE) if "revenue" in only else set()
     facts = _stored(conn, raw_dir, cik, kept)
@@ -481,6 +488,8 @@ def periods(fin: Financials, item: str, by: str) -> list[Period]:
         return _free_cash(fin, by)
     if item in MARGIN_OF:
         return _margins(fin, MARGIN_OF[item], by)
+    if item == "loan_losses":
+        return _loan_losses(fin, by)
     found = (quarters if by == "quarter" else years)(fin, item)
     if item in SPLIT_DOWN:
         return [replace(p, value=p.value / fin._split_factor(p.filed, fin.as_of)) for p in found]
@@ -507,6 +516,25 @@ def _free_cash(fin: Financials, by: str) -> list[Period]:
     return [
         replace(made, value=made.value - spent.value, filed=max(made.filed, spent.filed))
         for made, spent in _paired(fin, "operating_cash_flow", "capital_spending", by)
+    ]
+
+
+def _loan_losses(fin: Financials, by: str) -> list[Period]:
+    read = quarters if by == "quarter" else years
+    whole, made = read(fin, "loan_losses"), read(fin, "_loans_made")
+    if whole and (not made or whole[-1].end >= made[-1].end) or not made:
+        return whole
+    if not read(fin, "_loans_promised"):
+        return made
+    return [
+        replace(
+            a,
+            value=a.value + b.value,
+            filed=max(a.filed, b.filed),
+            worked_out=True,
+            how="for the loans made plus those promised",
+        )
+        for a, b in _paired(fin, "_loans_made", "_loans_promised", by)
     ]
 
 
