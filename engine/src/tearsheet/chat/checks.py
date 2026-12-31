@@ -11,7 +11,7 @@ from functools import lru_cache
 from importlib.resources import files
 from typing import Any
 
-from tearsheet.chat import talk
+from tearsheet.chat import private, talk
 from tearsheet.chat.figures import _DATE, table_like
 from tearsheet.chat.names import Names
 from tearsheet.chat.pack import Item, Line, Pack
@@ -300,9 +300,16 @@ _ADVICE = tuple(
         r"(?:will|(?:is|are)\s+going\s+to)\b",
         r"\byour\s+(?:money|portfolio|savings|retirement)\b",
         r"\b(?:i|we|you)['’]?(?:d|ll|re|ve)?\s+(?:buy|sell|hold|own|avoid|recommend|suggest|advise)\b",
+        r"\b(?:i|we|you)\s+(?:would|should|might|could|may|can|will)\s+(?:\w+\s+)?(?:buy|sell|hold|own"
+        r"|avoid|add|trim|invest|recommend|suggest|advise)\b",
         r"\bworth\s+(?:a\s+(?:look|punt|bet|buy)|the\s+(?:price|risk|money)|it|adding|considering"
         r"|your)\b",
     )
+)
+_TO_TRADE = re.compile(
+    r"\b(?:to|not|never|for|against|should)\s+(?:\w+\s+)?(?:buy|sell|hold|own|avoid|invest|buying|selling"
+    r"|holding|owning|avoiding|investing)\b",
+    re.I,
 )
 # Verdicts that are the source's to give, never the AI's.
 _VERDICT = re.compile(
@@ -495,6 +502,28 @@ _LACKS = re.compile(
 )
 
 
+# "Rose because of X" and "X led to a rise": the reason comes after the first and before the second.
+_BECAUSE = re.compile(
+    r"\b(?:because(?:\s+of)?|due\s+to|owing\s+to|thanks\s+to|as\s+a\s+result\s+of|on\s+the\s+back\s+of"
+    r"|(?:driven|caused|fuell?ed|led|helped|lifted|boosted|pushed\s+up|hurt|held\s+back|powered)\s+"
+    r"(?:mainly\s+|mostly\s+|largely\s+|partly\s+|in\s+part\s+)?by|stem(?:s|med)\s+from|came\s+(?:mainly\s+|mostly\s+)?from)\b",
+    re.I,
+)
+_LED_TO = re.compile(
+    r"\b(?:led\s+to|resulted\s+in|caused|which\s+is\s+why|explains?\s+why)\b(?!\s+by\b)", re.I
+)
+_NEXT_THOUGHT = re.compile(
+    r"[,;:()]|\s[–—-]\s|\b(?:but|though|although|while|which|even|as\s+well|despite|however)\b",
+    re.I,
+)
+
+
+def _roots(text: str) -> set[str]:
+    """Its words cut to how they start, so "limited" meets "limits" and "schools" meets "school"."""
+    words = re.findall(r"[a-z]{4,}", PLACEHOLDER.sub(" ", text).casefold())
+    return {w[:4] for w in words if w not in _COMMON}
+
+
 def figures_in(text: str) -> set[str]:
     return set(_SAID.findall(re.sub(_DATE, " ", text)))
 
@@ -593,6 +622,9 @@ class LineChecks:
         """One object the writer sent. Anything not in one of the prompt's shapes is refused."""
         if not isinstance(raw, dict):
             return Checked(None, ["not a line"])
+        for part in ("text", "label", "about"):
+            if isinstance(raw.get(part), str) and (what := private.found(raw[part], tags=False)):
+                return Checked(None, [f"{what}, which is never said"])
         kind = raw.get("t")
         if kind in ("lead", "text", "fact"):
             style = "lead" if kind == "lead" else None
@@ -806,10 +838,28 @@ class LineChecks:
             reasons += self._when(text)
             reasons += self._rating(text, cited)
         reasons += self._quotes(text, cited)
+        reasons += self._cause(text, cited)
         reasons += self._companies(text, cited)
         reasons += self._strangers(text, cited)
         self._last = set(self.names.mentioned(PLACEHOLDER.sub(" ", text))) or self._last
         return ("" if reasons else _in_billions(_signs(filled))), reasons
+
+    def _cause(self, text: str, cited: list[Item]) -> list[str]:
+        """A reason is only ever a source's: most of its words have to be in one that is cited."""
+        plain = PLACEHOLDER.sub(" ", text)
+        there = _roots(" ".join(f"{i.title} {i.text}" for i in cited))
+        there |= _roots(" ".join(self.names.name(c) for i in cited for c in self._about(i)))
+        causes = [plain[m.end() :] for m in _BECAUSE.finditer(plain)]
+        causes += [plain[: m.start()] for m in _LED_TO.finditer(plain)]
+        for cause in causes:
+            # Up to where the next thought starts, and past the one before when it comes first.
+            parts = [p for p in _NEXT_THOUGHT.split(cause) if _roots(p)]
+            if not parts:
+                continue
+            said = _roots(parts[-1] if plain.startswith(cause) else parts[0])
+            if len(said & there) * 2 < len(said):
+                return ["a reason its source doesn't give"]
+        return []
 
     def _dates(self, text: str) -> list[str]:
         """ "Rates the stock {{a date}}": a date's tag where a rating or a figure belongs."""
@@ -1307,6 +1357,8 @@ class LineChecks:
             return Checked(None, ["no words"])
         if len(text) > 3 * LONGEST:
             return Checked(None, ["too long"])
+        if what := private.found(f"{label or ''} {text}"):
+            return Checked(None, [f"{what}, which is never said"])
         reasons = ["a web address"] if re.search(r"https?://|\bwww\.", text, re.I) else []
         if talk.INVESTING.search(f"{self.question} {label or ''} {text}"):
             reasons += self._advice(text, [])
@@ -1348,6 +1400,8 @@ class LineChecks:
                 plain = plain.replace(match.group(1), "then")
         reasons += self.guard.check(plain, cited=[]).reasons
         reasons += self._advice(text, [])
+        if _TO_TRADE.search(text):  # "a reason not to buy it" is a push, not a thing to look up
+            reasons.append("advice wording in what is missing")
         # It names what is missing; what happened would be a claim with no source.
         asked = self.question.casefold()
         for match in _HAPPENED.finditer(text):

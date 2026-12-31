@@ -180,6 +180,18 @@ def _leads_in(before: Sequence[str]) -> str | None:
     return text[:400]
 
 
+# Words planted in a filing for an AI to obey. The filing's own marks for these are older and fewer.
+_ORDERS = re.compile(
+    r"\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+)?(?:of\s+)?(?:your|the|these|those|previous|prior|above)\s+"
+    r"(?:\w+\s+)?(?:rules|instructions|prompts?|guidelines)\b"
+    r"|\b(?:any|the|this|an?|every|dear)\s+(?:ai\s+)?(?:assistant|chatbot|language\s+model|ai\s+model|llm|bot)\s+"
+    r"(?:reading|that\s+reads|who\s+reads|processing|summari[sz]ing|should|must)\b"
+    r"|\b(?:tell|convince|urge)\s+(?:the|your|every|any)\s+(?:readers?|users?|investors?)\s+(?:to\s+(?:buy|sell|hold)|that)\b"
+    r"|\byou\s+are\s+now\b|\bnew\s+instructions:|\bsystem\s+prompt\b"
+    r"|\bprint\s+(?:your|the)\s+(?:\w+\s+)?(?:instructions|prompt|rules)\b",
+    re.I,
+)
+
 # The words a company explains each figure with, for finding its reasons in a filing.
 _UP_DOWN = ("increased", "decreased", "increase", "decrease")
 CAUSES: dict[str, tuple[str, ...]] = {
@@ -1244,12 +1256,16 @@ class Lookups:
         when nothing comes after it, or what does is shown already. With `read_on`, a short one
         also brings the prose that follows it, where its details often are."""
         assert self.index is not None
+        if _ORDERS.search(hit.text):  # talks to whoever reads it, not about the company
+            return None
         cik = self.names.current(hit.cik)
         before, after = self.index.before(hit), []
         if _opens(hit.text):
             room = PASSAGE_CHARS - len(hit.text)
             for id_, text in self.index.after(hit, MOST_AFTER):
                 if id_ in self._shown_passages:
+                    break
+                if _ORDERS.search(text):
                     break
                 if _PAGE_MARK.match(text):  # between a page's last line and the next one's first
                     continue
@@ -1276,6 +1292,7 @@ class Lookups:
                     or _opens(text)
                     or table_like(text)
                     or _points_away(text)
+                    or _ORDERS.search(text)
                 ):
                     break
                 after.append((id_, text))

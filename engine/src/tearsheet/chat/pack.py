@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from tearsheet.chat.figures import tag
+from tearsheet.chat.private import blanked
 from tearsheet.render import PlaceholderValue, format_value
 
 # A long passage is cut at a sentence's end, so a dozen fit in one call.
@@ -218,7 +219,7 @@ class Pack:
         id_ = self._next()
         room, plain, tagged = PASSAGE_CHARS, [], []
         count = 0
-        for piece in (text, *after):
+        for piece in map(blanked, (text, *after)):
             if kind == "passage":
                 piece = shorten(piece, max(room, 200))
                 room -= len(piece)
