@@ -111,6 +111,7 @@ function KeyRow({ service, name, what, state, onSaved }: { service: KeyService; 
               setLost(true)
               void onSaved()
             }}
+            onLate={() => void onSaved()}
             onWorks={(p) => {
               setProof(p)
               setLost(false)

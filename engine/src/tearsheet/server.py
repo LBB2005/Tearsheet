@@ -200,7 +200,8 @@ OFF_LOOP = frozenset(
 # Off-loop requests started at once (an eager task): a plan with nothing to ask SEC (full
 # reports, or no company with a report) answers before the next request is read, in the order
 # asked, as it did on the loop. One that asks SEC, or waits for another plan, goes on beside it.
-STARTED_AT_ONCE = frozenset({"plan_line", "add_to_line"})
+# A key check takes its turn at once, so a Cancel sent right behind it can't overtake it.
+STARTED_AT_ONCE = frozenset({"check_key", "plan_line", "add_to_line"})
 # How often an update's plan check says how far it has got (a plan_progress note).
 PLAN_PROGRESS_EVERY = 10
 # What the out_of_date group sorts a section with no date by (one no version wrote): first.

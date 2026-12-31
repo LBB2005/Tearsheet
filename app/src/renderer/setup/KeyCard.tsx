@@ -68,10 +68,12 @@ export interface KeyCardProps {
   replacing?: boolean
   // The Keychain may have lost the old key: from here on nothing is promised about it.
   onLost?: () => void
+  // An answer came after the card was closed: what is saved may have changed.
+  onLate?: () => void
   onWorks: (proof: string) => void
 }
 
-export function KeyCard({ service, i, proof, heading, checkOnPaste = false, showCheck = false, getKey, placeholder, inputRef, replacing = false, onLost, onWorks }: KeyCardProps) {
+export function KeyCard({ service, i, proof, heading, checkOnPaste = false, showCheck = false, getKey, placeholder, inputRef, replacing = false, onLost, onLate, onWorks }: KeyCardProps) {
   const [value, setValue] = useState('')
   const [status, setStatus] = useState<Status>(proof ? { kind: 'works', proof } : { kind: 'idle' })
   const own = useRef<HTMLInputElement>(null)
@@ -107,6 +109,9 @@ export function KeyCard({ service, i, proof, heading, checkOnPaste = false, show
     last.current = key
     setStatus({ kind: 'checking', masked: maskKey(key) })
     const reply = await window.tearsheet.checkKey(service, key).catch(() => ({ ok: false as const, result: undefined, error: undefined }))
+    // The row must know of these even when the card was closed meanwhile.
+    if (reply.error?.code === 'KEY_LOST') onLost?.()
+    if (!live.current) onLate?.()
     if (!live.current || ask !== latest.current) return
     if (reply.ok && reply.result) {
       // Saved in the Keychain by the engine; the window lets go of it.
@@ -116,7 +121,6 @@ export function KeyCard({ service, i, proof, heading, checkOnPaste = false, show
       onWorks(reply.result.proof)
     } else {
       const code = reply.error?.code
-      if (code === 'KEY_LOST') onLost?.()
       reject(keyProblem(service, code), { kept: oldKeyKept(code), retry: code === 'SERVICE_UNREACHABLE' })
     }
   }

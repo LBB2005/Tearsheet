@@ -436,6 +436,29 @@ describe('Data keys', () => {
     expect(screen.queryByText(/hasn’t changed/)).toBeNull()
   })
 
+  test('an answer that comes after Cancel still counts: settings are read again, and a lost key is known', async () => {
+    const { user } = await openSettings({ keys: { massive: 'set', fred: 'set', alphavantage: 'missing' } })
+    await user.click(topic('Data keys'))
+    const open = () => user.click(screen.getByRole('button', { name: 'Replace key: Massive' }))
+    const paste = async () => {
+      await user.click(screen.getByPlaceholderText('Your Massive key'))
+      await user.paste('FAKEkey7Qz9Xw3Lm5Rt8Vb2Nc6Hd4Jf1')
+    }
+    let answer: (v: Awaited<ReturnType<typeof bridge.checkKey>>) => void = () => undefined
+    bridge.checkKey.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    await open()
+    await paste()
+    await user.click(screen.getByRole('button', { name: 'Cancel: Massive' }))
+    const reads = bridge.getSettings.mock.calls.length
+    await act(async () => answer(fail('x', 'KEY_LOST')))
+    expect(bridge.getSettings.mock.calls.length).toBeGreaterThan(reads)
+    await open()
+    bridge.checkKey.mockResolvedValueOnce(fail('x', 'KEY_REJECTED'))
+    await paste()
+    expect(await screen.findByText(/didn’t accept that key/)).toBeInTheDocument()
+    expect(screen.queryByText(/hasn’t changed/)).toBeNull()
+  })
+
   test('nothing is promised about a key macOS won’t open', async () => {
     const { user } = await openSettings({ keys: { massive: 'locked', fred: 'set', alphavantage: 'missing' } })
     await user.click(topic('Data keys'))

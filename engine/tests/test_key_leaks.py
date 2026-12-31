@@ -254,7 +254,9 @@ def test_a_slow_check_never_replaces_a_key_pasted_after_it(tmp_path):
         ("check_key", {"key": "not a key"}, FAKE),  # nothing usable: the first check goes on
     ],
 )
-def test_what_happens_to_a_key_still_being_checked(tmp_path, then, params, kept):
+@pytest.mark.parametrize("pause", [0, 0.05])
+def test_what_happens_to_a_key_still_being_checked(tmp_path, then, params, kept, pause):
+    """With no pause, the second message is read before the check has made its call."""
     import asyncio
 
     h = key_harness(tmp_path)
@@ -269,7 +271,7 @@ def test_what_happens_to_a_key_still_being_checked(tmp_path, then, params, kept)
         with respx.mock:
             respx.route().mock(side_effect=answer)
             checking = asyncio.create_task(h.call("check_key", {"service": "massive", "key": FAKE}))
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(pause)
             await h.call(then, {"service": "massive", **params}, id_=2)
             waits.set()
             return await checking
