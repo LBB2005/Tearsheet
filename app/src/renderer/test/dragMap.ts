@@ -161,7 +161,7 @@ function load(): Entry[] {
           selector,
           pressed: selector.replace(/:(hover|active)\b/g, '') || '*',
           specificity: specificity(selector),
-          important: decl.important,
+          important: decl.important ?? false,
           order,
           prop: prop === 'all' ? 'all' : 'region',
           value: decl.value.trim().toLowerCase(),

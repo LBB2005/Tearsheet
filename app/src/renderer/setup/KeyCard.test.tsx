@@ -92,6 +92,29 @@ describe('setup’s key card', () => {
     expect(await screen.findByText('Something went wrong checking the key. Try again.')).toBeInTheDocument()
   })
 
+  test('a failed replacement says the old key hasn’t changed; a first key says nothing of one', async () => {
+    const user = userEvent.setup()
+    const view = render(<KeyCard service="massive" i={0} checkOnPaste replacing onWorks={vi.fn()} />)
+    for (const [code, words] of [
+      ['KEY_REJECTED', 'Massive didn’t accept that key. Check that you copied all of it. Your old key hasn’t changed.'],
+      ['SERVICE_UNREACHABLE', 'Couldn’t reach Massive just now. Try again in a minute. Your old key hasn’t changed.'],
+      ['KEY_NOT_SAVED', 'The key works, but your Mac’s Keychain didn’t save it. Unlock the Keychain, then paste it again. Your old key hasn’t changed.']
+    ] as const) {
+      bridge.checkKey.mockResolvedValueOnce(fail('FAKEkey7Qz9Xw3Lm5Rt8Vb2Nc6Hd4Jf1', code))
+      await user.click(field())
+      await user.paste('FAKEkey7Qz9Xw3Lm5Rt8Vb2Nc6Hd4Jf1')
+      expect(await screen.findByText(words)).toBeInTheDocument()
+      expect(field()).toHaveValue('')
+      expect(document.documentElement.outerHTML).not.toContain('FAKEkey7Qz9Xw3Lm5Rt8Vb2Nc6Hd4Jf1')
+    }
+    view.unmount()
+    render(<KeyCard service="massive" i={0} checkOnPaste onWorks={vi.fn()} />)
+    bridge.checkKey.mockResolvedValueOnce(fail('x', 'KEY_REJECTED'))
+    await user.click(field())
+    await user.paste('mk-bad')
+    expect(await screen.findByText('Massive didn’t accept that key. Check that you copied all of it.')).toBeInTheDocument()
+  })
+
   test('an answer after the card has gone changes nothing', async () => {
     const user = userEvent.setup()
     const onWorks = vi.fn()

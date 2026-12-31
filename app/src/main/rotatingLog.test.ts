@@ -27,6 +27,16 @@ describe('the rotating log', () => {
     expect(LOG_FILES_KEPT).toBe(3)
   })
 
+  it('makes a log others could read the user’s only', async () => {
+    mkdirSync(join(dir, 'logs'))
+    writeFileSync(file, 'old line\n', { mode: 0o644 })
+    const log = new RotatingLog(file)
+    log.write('new line\n')
+    await settle(log)
+    expect(statSync(file).mode & 0o777).toBe(0o600)
+    expect(readFileSync(file, 'utf8')).toBe('old line\nnew line\n')
+  })
+
   it('moves the file aside when it would pass the limit, and drops the oldest', async () => {
     const log = new RotatingLog(file, 10, 2)
     for (const line of ['aaaaaaaa\n', 'bbbbbbbb\n', 'cccccccc\n', 'dddddddd\n']) log.write(line)

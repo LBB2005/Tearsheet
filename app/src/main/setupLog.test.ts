@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
@@ -39,6 +39,14 @@ describe('what is written', () => {
   it('leaves out empty fields, and quotes a value with a space', () => {
     log().log('status_read', { tool: 'codex', exit: null, signal: undefined, ms: Number.NaN, path: '/Applications/My Tools/codex' })
     expect(lines()).toEqual(['2026-11-08T12:00:00.000Z status_read tool=codex path="/Applications/My Tools/codex"'])
+  })
+})
+
+describe('who can read it', () => {
+  it('is the user’s only, folder and file', () => {
+    log().log('test_rules', { test_mode: true })
+    expect(statSync(file).mode & 0o777).toBe(0o600)
+    expect(statSync(dirname(file)).mode & 0o777).toBe(0o700)
   })
 })
 

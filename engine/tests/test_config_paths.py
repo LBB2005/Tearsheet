@@ -104,3 +104,61 @@ def test_the_backup_folder_must_be_inside_the_home_folder(tmp_path, monkeypatch,
     assert config.backup_folder(settings) == config.DEFAULT_BACKUP_DIR
     settings.set_internal("backup_dir", str(home / "Backups"))
     assert config.backup_folder(settings) == home / "Backups"
+
+
+def test_an_old_folder_others_could_read_becomes_private(tmp_path, capsys):
+    """Folders from before 30 Dec 2026 were made 755 with 644 files (security review)."""
+    import stat
+
+    from tearsheet.db import open_database
+    from tests.test_protocol import Harness
+
+    def mode(path) -> str:
+        return f"{stat.S_IMODE(path.stat().st_mode):o}"
+
+    data = tmp_path / "data"
+    database = open_database(data / "tearsheet.sqlite")
+    keep_open = database.conn.execute("SELECT 1")  # so -wal and -shm are there
+    with database.conn:
+        database.conn.execute("CREATE TABLE mine (x)")
+    logs = data / "logs"
+    (data / "raw").mkdir()
+    logs.mkdir()
+    for name in ("engine.log", "engine.log.1", "setup.log"):
+        (logs / name).write_text("a line\n")
+    (logs / "ai-signals").mkdir()
+    (data / "install-switch.json").write_text("{}")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("not Tearsheet's")
+    (logs / "link").symlink_to(outside)
+    folders = [data, data / "raw", logs, logs / "ai-signals"]
+    files = [data / f"tearsheet.sqlite{s}" for s in ("", "-wal", "-shm")]
+    files += [data / "install-switch.json", *(p for p in logs.glob("*.log*"))]
+    for folder in folders:
+        folder.chmod(0o755)
+    for file in [*files, outside]:
+        file.chmod(0o644)
+
+    h = Harness(tmp_path)  # the engine opens the folder
+    with capsys.disabled():
+        print()
+        for path in [*folders, *files]:
+            print(f"  {mode(path)}  {path.relative_to(tmp_path)}")
+
+    assert {mode(p) for p in folders} == {"700"}
+    assert {mode(p) for p in files} == {"600"}
+    assert mode(outside) == "644"  # a link is never followed
+    assert keep_open.fetchone()[0] == 1
+    h.server.close()
+    database.close()
+
+
+def test_a_new_folder_is_private_from_the_start(tmp_path):
+    from tearsheet.db import open_database
+
+    paths = config.Paths(tmp_path / "new").ensure()
+    database = open_database(paths.db)
+    assert paths.data_dir.stat().st_mode & 0o777 == 0o700
+    for path in paths.data_dir.glob("tearsheet.sqlite*"):
+        assert path.stat().st_mode & 0o777 == 0o600, path.name
+    database.close()

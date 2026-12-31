@@ -1,16 +1,19 @@
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 
 import { inlineFonts } from './inlineFonts'
 
 // Logic tests (.test.ts) run in Node. Screen tests (.test.tsx) run the React screens in jsdom, with
 // the engine's bridge faked (src/renderer/test/bridge.ts), so no engine starts.
+const SCREENS = 'src/renderer/**/*.test.tsx'
+
 export default defineConfig({
   plugins: [react(), inlineFonts],
   test: {
-    include: ['src/**/*.test.{ts,tsx}'],
-    environment: 'node',
-    environmentMatchGlobs: [['src/renderer/**/*.test.tsx', 'jsdom']],
+    projects: [
+      { extends: true, test: { name: 'logic', environment: 'node', include: ['src/**/*.test.{ts,tsx}'], exclude: [...configDefaults.exclude, SCREENS] } },
+      { extends: true, test: { name: 'screens', environment: 'jsdom', include: [SCREENS] } }
+    ],
     setupFiles: ['src/renderer/test/setup.ts'],
     coverage: {
       provider: 'v8',

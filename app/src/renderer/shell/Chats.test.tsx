@@ -211,6 +211,53 @@ describe('Delete', () => {
   })
 })
 
+describe('by keyboard', () => {
+  test('the arrow keys move through the rows, and the search leads into them', async () => {
+    const { user } = await showChats()
+    row('Best tech stocks').focus()
+    await user.keyboard('{ArrowDown}')
+    expect(row('Apple and tariffs')).toHaveFocus()
+    await user.keyboard('{End}')
+    expect(row('Visa or Mastercard')).toHaveFocus()
+    await user.keyboard('{Home}')
+    expect(row('Best tech stocks')).toHaveFocus()
+    await user.click(side().getByRole('button', { name: 'Search your chats' }))
+    const field = side().getByRole('textbox', { name: 'Search your chats' })
+    await user.type(field, 'apple')
+    expect(rows()).toEqual(['Apple and tariffs'])
+    await user.keyboard('{ArrowDown}')
+    expect(row('Apple and tariffs')).toHaveFocus()
+    await user.keyboard('{ArrowUp}')
+    expect(field).toHaveFocus()
+    await user.click(side().getByRole('button', { name: 'Clear the search' }))
+    expect(field).toHaveValue('')
+    expect(rows()).toHaveLength(3)
+    await user.type(field, 'visa{Enter}')
+    await waitFor(() => expect(row('Visa or Mastercard')).toHaveAttribute('aria-current', 'page'))
+  })
+
+  test('a right-click or ⇧F10 opens the menu, and ⌘⌫ deletes', async () => {
+    const { user } = await showChats()
+    fireEvent.contextMenu(row('Apple and tariffs'))
+    expect(screen.getByRole('menuitem', { name: /^Rename/ })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    row('Best tech stocks').focus()
+    fireEvent.keyDown(row('Best tech stocks'), { key: 'F10', shiftKey: true })
+    expect(screen.getByRole('menuitem', { name: /^Delete chat/ })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    row('Best tech stocks').focus()
+    fireEvent.keyDown(row('Best tech stocks'), { key: 'Backspace', metaKey: true })
+    await waitFor(() => expect(rows()).toEqual(['Apple and tariffs', 'Visa or Mastercard']))
+  })
+
+  test('Esc on a row closes the search', async () => {
+    const { user } = await showChats()
+    await user.click(side().getByRole('button', { name: 'Search your chats' }))
+    await user.type(side().getByRole('textbox', { name: 'Search your chats' }), 'apple{ArrowDown}{Escape}')
+    expect(side().queryByRole('textbox', { name: 'Search your chats' })).toBeNull()
+  })
+})
+
 test('a refused rename puts the old name back and says why', async () => {
   const { user } = await showChats()
   bridge.renameChat.mockResolvedValueOnce({ ok: false, error: { code: 'X', message: 'That chat is gone.' } } as never)

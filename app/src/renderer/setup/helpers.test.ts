@@ -9,6 +9,7 @@ describe('keyProblem', () => {
   it('tells a rejected key from a service that can’t be reached', () => {
     expect(keyProblem('massive', 'KEY_REJECTED', 'x')).toBe('Massive didn’t accept that key. Check that you copied all of it.')
     expect(keyProblem('fred', 'KEY_REJECTED', 'x')).toBe('FRED didn’t accept that key. Check that you copied all of it.')
+    expect(keyProblem('massive', 'KEY_NOT_SAVED', 'x')).toBe('The key works, but your Mac’s Keychain didn’t save it. Unlock the Keychain, then paste it again.')
     expect(keyProblem('massive', 'SERVICE_UNREACHABLE', 'x')).toBe('Couldn’t reach Massive just now. Try again in a minute.')
   })
 

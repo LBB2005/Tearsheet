@@ -13,8 +13,15 @@ export function keyProblem(service: KeyService, code: string | undefined, _messa
   const name = SERVICE_NAME[service]
   if (code === 'KEY_REJECTED') return `${name} didn’t accept that key. Check that you copied all of it.`
   if (code === 'SERVICE_UNREACHABLE') return `Couldn’t reach ${name} just now. Try again in a minute.`
+  if (code === 'KEY_NOT_SAVED') return `The key works, but your Mac’s Keychain didn’t save it. Unlock the Keychain, then paste it again.`
+  if (code === 'KEY_LOST') return 'Your Mac’s Keychain didn’t save the key, and your old one may be gone too. Unlock the Keychain, then paste a key again.'
   return 'Something went wrong checking the key. Try again.'
 }
+
+// The failures after which a key that was there is certainly still there. Anything else (the engine
+// stopped halfway) can't promise it.
+export const oldKeyKept = (code: string | undefined): boolean => code === 'KEY_REJECTED' || code === 'SERVICE_UNREACHABLE' || code === 'KEY_NOT_SAVED'
+export const OLD_KEY_KEPT = ' Your old key hasn’t changed.'
 
 // The local check before a key is sent: a pasted Terminal line, a link, a home folder path or an
 // email is refused here, so it never reaches the service. Anything else goes to the service's own

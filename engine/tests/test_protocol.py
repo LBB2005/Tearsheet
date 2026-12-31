@@ -285,6 +285,8 @@ def test_every_method_and_error_code_is_declared():
         "NO_REPORT",
         "TAKE_IN_PROGRESS",
         "ASK_IN_PROGRESS",
+        "KEY_NOT_SAVED",
+        "KEY_LOST",
         "ENGINE_ERROR",
     }
     s = schema()

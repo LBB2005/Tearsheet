@@ -384,6 +384,23 @@ describe('Data keys', () => {
     expect(screen.getByLabelText('Your Alpha Vantage key')).toHaveValue('')
   })
 
+  test('a failed Alpha Vantage replacement says the old key hasn’t changed', async () => {
+    const { user } = await openSettings({ author_tools: true, keys: { massive: 'set', fred: 'set', alphavantage: 'set' } })
+    await user.click(topic('Data keys'))
+    await user.click(screen.getByRole('button', { name: 'Replace key: Alpha Vantage' }))
+    const save = () => user.type(screen.getByLabelText('Your Alpha Vantage key'), 'av-1{Enter}')
+    bridge.setKey.mockResolvedValueOnce(fail('Keychain locked', 'KEY_NOT_SAVED'))
+    await save()
+    expect(await screen.findByText('The key wasn’t saved. Try again. Your old key hasn’t changed.')).toBeInTheDocument()
+    // Nothing is promised about the old key when it isn't known.
+    bridge.setKey.mockResolvedValueOnce(fail('The engine stopped.'))
+    await save()
+    expect(await screen.findByText('The key wasn’t saved. Try again.')).toBeInTheDocument()
+    bridge.setKey.mockResolvedValueOnce(fail('x', 'KEY_LOST'))
+    await save()
+    expect(await screen.findByText(/your old one may be gone too/)).toBeInTheDocument()
+  })
+
   test('analyst ratings are off until a source is chosen, and the choice is saved', async () => {
     const { user } = await openSettings()
     await user.click(topic('Data keys'))

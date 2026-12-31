@@ -268,6 +268,8 @@ def error_code(exc: BaseException) -> tuple[str, dict[str, Any]]:
         return "SEC_BLOCKED", {}
     if isinstance(exc, config.SettingMissing):
         return "ENGINE_ERROR", {}
+    if isinstance(exc, config.KeyNotSaved):
+        return ("KEY_LOST" if exc.old_lost else "KEY_NOT_SAVED"), {}
     return "ENGINE_ERROR", {}
 
 
@@ -3487,7 +3489,7 @@ class Server:
     # --- keys and settings -----------------------------------------------------------------------
 
     async def m_set_key(self, p) -> dict[str, Any]:
-        config.set_key(p.service, p.key)  # never echoed or logged
+        config.set_key(p.service, config.clean_key(p.key))  # never echoed or logged
         config.forget_key_refusal(config.Settings(self.db.conn), p.service)
         if p.service == "massive":
             # A new install starts its price download the moment setup saves the key.

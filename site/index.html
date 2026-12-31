@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Only this page's own script and style run, named by their hashes, and its one request goes to
+     GitHub. After changing either, engine/tests/test_site.py prints the new hash. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-KPEi44Rxw5WEGpRrCZ5k2riH6fYUxVb2+GMAr2MYTZY='; style-src 'sha256-4MCsU/TNZfTfEeYlo7wEqCXkP5xeFQ4LfAKxxUYduok='; img-src 'self'; font-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tearsheet: a stock report where every claim links to its source</title>
 <meta name="description" content="A free Mac app. Type an S&amp;P 500 ticker and get one research report where every claim links to its source. Code works out the rating; your own Claude Code or Codex writes the text.">

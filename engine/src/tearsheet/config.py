@@ -11,6 +11,8 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +30,27 @@ log = logging.getLogger(__name__)
 DEFAULT_DATA_DIR = Path.home() / "Library" / "Application Support" / "Tearsheet"
 DEFAULT_BACKUP_DIR = Path.home() / "Tearsheet Backups"
 DATA_DIR_ENV = "TEARSHEET_DATA_DIR"
+
+
+PRIVATE_FOLDER = 0o700
+PRIVATE_FILE = 0o600
+
+
+def make_private(path: Path, mode: int | None = None) -> None:
+    """Take everyone else's access to one file or folder away. Links and other users' files are
+    left alone, and a disk that has no modes (or refuses) never stops the engine."""
+    try:
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            wanted = mode or PRIVATE_FOLDER
+        elif stat.S_ISREG(info.st_mode):
+            wanted = mode or PRIVATE_FILE
+        else:
+            return
+        if info.st_uid == os.getuid() and info.st_mode & 0o077:
+            os.chmod(path, wanted)
+    except OSError as exc:
+        log.warning("%s couldn't be made private (%s)", path.name, type(exc).__name__)
 
 
 @dataclass(frozen=True)
@@ -50,8 +73,23 @@ class Paths:
 
     def ensure(self) -> Paths:
         for folder in (self.data_dir, self.raw, self.logs):
-            folder.mkdir(parents=True, exist_ok=True)
+            folder.mkdir(parents=True, exist_ok=True, mode=PRIVATE_FOLDER)
+        self.make_private()
         return self
+
+    def make_private(self) -> None:
+        """Only this user can open the data folder and what it holds (security review, 30 Dec
+        2026). It runs at every start, so a folder from before this rule is put right too. The
+        folder's own mode is what keeps others out; the files' modes are a second lock."""
+        for folder in (self.data_dir, self.raw, self.logs):
+            make_private(folder, PRIVATE_FOLDER)
+        for folder in (self.data_dir, self.logs):
+            try:
+                entries = list(folder.iterdir())
+            except OSError:
+                continue
+            for entry in entries:
+                make_private(entry)
 
 
 def resolve_data_dir(cli_value: str | os.PathLike[str] | None = None) -> Path:
@@ -93,6 +131,7 @@ def get_key(service: str) -> str | None:
     _check_key_service(service)
     if service in _keychain_said_no:
         return None
+    _use_the_keychain()
     try:
         return keyring.get_password(keychain_service(), service)
     except keyring.errors.KeyringError as exc:
@@ -106,9 +145,76 @@ def key_locked(service: str) -> bool:
     return service in _keychain_said_no
 
 
+class KeyNotSaved(Exception):
+    """The Keychain didn't take a key. The message is for the user and never holds the key.
+    `old_lost`: there was one before, and it couldn't be put back."""
+
+    def __init__(self, message: str, *, old_lost: bool = False):
+        super().__init__(message)
+        self.old_lost = old_lost
+
+
+# The longest thing taken for a key. Real ones are 16 to 40 characters.
+KEY_MAX_CHARS = 512
+EMPTY_KEYRING = "keyring.backends.null.Keyring"
+
+
+def clean_key(value: str) -> str:
+    """A pasted key without the space around it. Raises ValueError, in words that never repeat
+    it, for anything that can't be one: a header or an address can't carry it safely."""
+    key = value.strip()
+    if not key:
+        raise ValueError("Paste your key first.")
+    if len(key) > KEY_MAX_CHARS or not all("!" <= c <= "~" for c in key):
+        raise ValueError("That doesn't look like a key. Copy the key itself, then paste again.")
+    return key
+
+
+def _use_the_keychain() -> None:
+    """Keys go in the macOS Keychain and nowhere else. The keyring library would otherwise follow
+    PYTHON_KEYRING_BACKEND or the user's keyringrc.cfg, which can name a plain text file. Two
+    others are honoured: a backend already chosen (the tests' own), and the library's empty one,
+    which keeps nothing at all, so a hidden test build stays off the real Keychain
+    (docs/test-builds.md)."""
+    if sys.platform == "darwin" and keyring.core._keyring_backend is None:
+        from keyring.backends import macOS, null
+
+        empty = os.environ.get("PYTHON_KEYRING_BACKEND") == EMPTY_KEYRING
+        keyring.set_keyring(null.Keyring() if empty else macOS.Keyring())
+
+
 def set_key(service: str, value: str) -> None:
+    """Save one data key in the Keychain. Raises KeyNotSaved when macOS won't take it, with the
+    key that was there still in place: the library removes the old one before it adds the new
+    one, so a save that fails halfway would lose both."""
     _check_key_service(service)
-    keyring.set_password(keychain_service(), service, value)
+    value = clean_key(value) if value.strip() else ""  # an empty one clears it
+    _use_the_keychain()
+    name = keychain_service()
+    old = get_key(service)
+    try:
+        keyring.set_password(name, service, value)
+    except keyring.errors.KeyringError as exc:
+        log.warning("The Keychain didn't save the %s key (%s)", service, type(exc).__name__)
+        # A locked Keychain refuses before anything is removed. After any other failure, an old key
+        # that couldn't be read can't be put back, so it may be gone.
+        unread = old is None and key_locked(service)
+        lost = unread and not isinstance(exc, keyring.errors.KeyringLocked)
+        try:
+            if old is not None and keyring.get_password(name, service) != old:
+                keyring.set_password(name, service, old)
+        except keyring.errors.KeyringError:
+            lost = True
+        about_old = (
+            "Your old key may need to be pasted again too."
+            if lost
+            else "Your old key is still there."
+        )
+        raise KeyNotSaved(
+            "macOS didn't let Tearsheet save the key in your Keychain. Unlock your Mac's "
+            "Keychain and paste it again." + (f" {about_old}" if old is not None or unread else ""),
+            old_lost=lost,
+        ) from None
     _keychain_said_no.discard(service)
 
 

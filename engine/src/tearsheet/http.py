@@ -40,6 +40,10 @@ EASTERN = ZoneInfo("America/New_York")
 # Query parameters that carry keys. They are removed from every logged or stored address.
 KEY_PARAMS = frozenset({"apikey", "api_key", "key", "token", "access_token"})
 
+# The services that are sent a key. Their answers are never followed to another address, so a key
+# only ever goes to the address asked for; a redirect counts as a failed answer.
+KEYED = frozenset({"massive", "fred", "alphavantage"})
+
 RETRY_WAITS_S = (2, 4, 8)
 RETRY_AFTER_MAX_S = 60
 DATA_TIME_LIMIT_S = 30
@@ -435,6 +439,20 @@ def check_body(service: Service, expect: str, content_type: str, body: bytes) ->
 # --- the client --------------------------------------------------------------------
 
 
+def sent_key(service: Service, params: dict[str, Any] | None) -> str:
+    """The data key a request carries, in its header or its address; "" when it has none."""
+    for name, value in (params or {}).items():
+        if name.lower() in ("api_key", "apikey"):
+            return str(value)
+    return service.headers.get(MASSIVE_AUTH_HEADER, "").removeprefix("Bearer ")
+
+
+def without_key(body: bytes, key: str) -> bytes:
+    """An answer with the key taken out. Real keys are 16 characters or more; a very short
+    string is left alone, as taking it out could change the data."""
+    return body.replace(key.encode(), b"[key]") if len(key) >= 12 else body
+
+
 class HttpClient:
     """One client per run. `requests` and `statuses` hold that run's counts."""
 
@@ -562,7 +580,10 @@ class HttpClient:
                 # The client's time limit is per read; this one is for the whole download, so a
                 # body that trickles in can't hold a run up for ever.
                 response = await asyncio.wait_for(
-                    self._client.get(full_url, headers=svc.headers), DATA_TOTAL_LIMIT_S
+                    self._client.get(
+                        full_url, headers=svc.headers, follow_redirects=service not in KEYED
+                    ),
+                    DATA_TOTAL_LIMIT_S,
                 )
             except (httpx.TransportError, TimeoutError) as exc:
                 if attempt < len(RETRY_WAITS_S):
@@ -599,25 +620,25 @@ class HttpClient:
                     "The run has stopped",
                     status,
                 )
+            # A service that repeats the key in its answer doesn't get it stored or shown.
+            body = without_key(response.content, sent_key(svc, params))
             if status != 200:
-                if refuses_key(service, status, response.content):
+                if refuses_key(service, status, body):
                     self.keys_refused.add(service)
                 raise HTTPFailure(service, full_url, f"HTTP {status}", status)
 
             content_type = response.headers.get("content-type", "")
-            problem = check_body(svc, expect, content_type, response.content)
+            problem = check_body(svc, expect, content_type, body)
             if problem:
-                if refuses_key(service, status, response.content):
+                if refuses_key(service, status, body):
                     self.keys_refused.add(service)
                 raise InvalidResponse(service, full_url, problem, status)
             if service in ("massive", "fred"):
                 self.keys_worked.add(service)
             raw_hash = (
-                self._store.put(response.content, full_url, svc.name, content_type, self.run_id)
-                if save
-                else ""
+                self._store.put(body, full_url, svc.name, content_type, self.run_id) if save else ""
             )
-            return Fetched(full_url, status, content_type, response.content, raw_hash)
+            return Fetched(full_url, status, content_type, body, raw_hash)
 
     # --- article pages (Technical Plan §9) -------------------------------------
 

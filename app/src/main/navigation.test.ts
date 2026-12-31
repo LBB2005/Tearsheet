@@ -67,6 +67,9 @@ describe('navigationAction (design item 47)', () => {
     'http://example.com/',
     'data:text/html,<script>alert(1)</script>',
     'tearsheet://flag/<script>',
+    // A stray % can't be decoded: blocked, never a crash.
+    'tearsheet://flag/%E0%A4%A',
+    'tearsheet://reread/%',
     'tearsheet://reread/not-an-accession',
     'tearsheet://delete/everything',
     'tearsheet://open/',

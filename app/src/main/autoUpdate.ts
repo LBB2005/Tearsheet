@@ -37,6 +37,7 @@ export interface Updater {
   autoDownload: boolean
   autoInstallOnAppQuit: boolean
   allowPrerelease: boolean
+  allowDowngrade: boolean
   checkForUpdates(): Promise<unknown>
 }
 
@@ -51,6 +52,8 @@ export async function checkWithUpdater(load: () => Promise<Updater>, prerelease:
     updater.autoDownload = true
     updater.autoInstallOnAppQuit = true
     updater.allowPrerelease = prerelease
+    // Never an older version, whose fixed holes would come back with it.
+    updater.allowDowngrade = false
     await updater.checkForUpdates()
     return true
   } catch {

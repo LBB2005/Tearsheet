@@ -5,7 +5,7 @@
 // Like the plain stream it replaces, it never throws: a log that can't be opened, written or
 // rotated (a removed or locked logs folder) must never take the main process down.
 
-import { createWriteStream, mkdirSync, openSync, renameSync, rmSync, statSync, type WriteStream } from 'node:fs'
+import { createWriteStream, fchmodSync, mkdirSync, openSync, renameSync, rmSync, statSync, type WriteStream } from 'node:fs'
 import { dirname } from 'node:path'
 
 export const LOG_MAX_BYTES = 5 * 1024 * 1024
@@ -38,7 +38,7 @@ export class RotatingLog {
     readonly kept = LOG_FILES_KEPT
   ) {
     try {
-      mkdirSync(dirname(path), { recursive: true })
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     } catch {
       // The stream below reports the problem to its own error handler.
     }
@@ -70,6 +70,12 @@ export class RotatingLog {
       fd = openSync(this.path, 'a', 0o600)
     } catch {
       fd = undefined
+    }
+    // A log from before this rule becomes the user's only too.
+    try {
+      if (fd !== undefined) fchmodSync(fd, 0o600)
+    } catch {
+      // Best effort: the data folder's own mode keeps others out.
     }
     const stream = createWriteStream(this.path, fd === undefined ? { flags: 'a', mode: 0o600 } : { fd })
     stream.on('error', () => undefined)

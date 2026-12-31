@@ -391,9 +391,8 @@ export function Sidebar(props: SidebarProps) {
           }}
         >
           {selecting && <i className="ck4" aria-hidden="true" />}
-          <b>{c.ticker}</b>
-          {c.official && ICONS.official}
-          {figure && <span className="px">{figure}</span>}
+          {/* The spaces keep the row's parts apart when it is read aloud; a flex row draws none. */}
+          <b>{c.ticker}</b> {c.official && ICONS.official} {figure && <span className="px">{figure}</span>}{' '}
           {c.rating && <span className={`tag4 ${c.rating.toLowerCase()}`}>{c.rating}</span>}
         </button>
         <button className="more4" tabIndex={-1} aria-label={`Options for ${c.ticker}`} aria-haspopup="menu" aria-expanded={shown} onClick={(e) => menuBelow(key, e.currentTarget)}>
@@ -423,9 +422,7 @@ export function Sidebar(props: SidebarProps) {
             openMenu(key, { left: e.clientX, top: e.clientY })
           }}
         >
-          <b>{r.ticker ?? '—'}</b>
-          {r.kept_because === 'official' && ICONS.official}
-          <span className="px">{shortDate(r.created_at)}</span>
+          <b>{r.ticker ?? '—'}</b> {r.kept_because === 'official' && ICONS.official} <span className="px">{shortDate(r.created_at)}</span>{' '}
           {r.rating && <span className={`tag4 ${r.rating.toLowerCase()}`}>{r.rating}</span>}
         </button>
         <button className="more4" tabIndex={-1} aria-label={`Options for the hidden ${r.ticker ?? ''} report`} aria-haspopup="menu" aria-expanded={shown} onClick={(e) => menuBelow(key, e.currentTarget)}>

@@ -11,7 +11,7 @@
 
 import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode, type RefObject } from 'react'
 
-import { keyProblem, keyShape, maskKey, SERVICE_NAME, type KeyService } from './helpers'
+import { keyProblem, keyShape, maskKey, OLD_KEY_KEPT, oldKeyKept, SERVICE_NAME, type KeyService } from './helpers'
 import { Card, CheckIcon, Changes, ExternalIcon, Spinner } from './parts'
 
 export interface KeyText {
@@ -64,10 +64,12 @@ export interface KeyCardProps {
   getKey?: { onOpen?: () => void }
   placeholder?: string
   inputRef?: RefObject<HTMLInputElement>
+  // There is a key already, which a failed replacement leaves as it was; the message says so.
+  replacing?: boolean
   onWorks: (proof: string) => void
 }
 
-export function KeyCard({ service, i, proof, heading, checkOnPaste = false, showCheck = false, getKey, placeholder, inputRef, onWorks }: KeyCardProps) {
+export function KeyCard({ service, i, proof, heading, checkOnPaste = false, showCheck = false, getKey, placeholder, inputRef, replacing = false, onWorks }: KeyCardProps) {
   const [value, setValue] = useState('')
   const [status, setStatus] = useState<Status>(proof ? { kind: 'works', proof } : { kind: 'idle' })
   const own = useRef<HTMLInputElement>(null)
@@ -87,9 +89,11 @@ export function KeyCard({ service, i, proof, heading, checkOnPaste = false, show
   const text = KEY_TEXT[service]
   const checking = status.kind === 'checking'
 
-  const reject = (problem: string, retry = false) => {
+  const reject = (problem: string, { kept = true, retry = false } = {}) => {
     setValue('')
-    setStatus({ kind: 'bad', text: problem, retry })
+    // Kept only for Try again; otherwise the window lets go of it at once.
+    if (!retry) last.current = ''
+    setStatus({ kind: 'bad', text: replacing && kept ? problem + OLD_KEY_KEPT : problem, retry })
     if (!retry) window.setTimeout(() => field.current?.focus(), 0)
   }
 
@@ -110,7 +114,7 @@ export function KeyCard({ service, i, proof, heading, checkOnPaste = false, show
       onWorks(reply.result.proof)
     } else {
       const code = reply.error?.code
-      reject(keyProblem(service, code), code === 'SERVICE_UNREACHABLE')
+      reject(keyProblem(service, code), { kept: oldKeyKept(code), retry: code === 'SERVICE_UNREACHABLE' })
     }
   }
 

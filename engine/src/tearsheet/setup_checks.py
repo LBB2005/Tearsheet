@@ -20,9 +20,10 @@ NAMES = {"massive": "Massive", "fred": "FRED"}
 
 async def check_key(http: HttpClient, service: Literal["massive", "fred"], key: str) -> str:
     """Make one call with `key` and return the proof line. The key is not saved or logged."""
-    key = key.strip()
-    if not key:
-        raise EngineError("KEY_REJECTED", f"Paste your {NAMES[service]} key first.")
+    try:
+        key = config.clean_key(key)
+    except ValueError as exc:
+        raise EngineError("KEY_REJECTED", str(exc)) from None
     try:
         if service == "massive":
             return await _check_massive(http, key)

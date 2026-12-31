@@ -11,7 +11,7 @@ import type { AnalystSource, Keys } from '../../shared/protocol'
 import { ANALYSTS_UNTESTED } from '../../shared/wording'
 import { KEY_TEXT, KeyCard } from '../setup/KeyCard'
 import { at, Changes, ExternalIcon, Spinner } from '../setup/parts'
-import type { KeyService } from '../setup/helpers'
+import { keyProblem, OLD_KEY_KEPT, oldKeyKept, type KeyService } from '../setup/helpers'
 import { Label, PopUp, Standing } from './General'
 
 const KEYS: { service: KeyService | 'alphavantage'; name: string; what: string }[] = [
@@ -99,6 +99,7 @@ function KeyRow({ service, name, what, state, onSaved }: { service: KeyService; 
             heading={null}
             checkOnPaste
             showCheck
+            replacing={state !== 'missing'}
             onWorks={(p) => {
               setProof(p)
               void onSaved()
@@ -166,7 +167,11 @@ function PlainKeyRow({ name, what, state, onSaved }: { name: string; what: strin
     if (reply?.ok) {
       setStatus({ kind: 'saved' })
       void onSaved()
-    } else setStatus({ kind: 'bad', text: 'The key wasn’t saved. Try again.' })
+    } else {
+      const code = reply?.error?.code
+      const problem = code === 'KEY_LOST' ? keyProblem('massive', code) : 'The key wasn’t saved. Try again.'
+      setStatus({ kind: 'bad', text: state !== 'missing' && oldKeyKept(code) ? problem + OLD_KEY_KEPT : problem })
+    }
   }
   const action = open ? (status.kind === 'saved' ? 'Done' : 'Cancel') : state === 'missing' ? 'Add key' : 'Replace key'
   return (

@@ -95,6 +95,9 @@ CI (`.github/workflows/ci.yml`) runs all of the above plus a secret scan. Run th
 
 ## Optional: a pre-commit secret scan
 
+CI also checks the packages for known security holes: `npm audit --audit-level=high` in `app/`, and
+`python3 scripts/audit_python.py` for the engine.
+
 CI scans every push with [gitleaks](https://github.com/gitleaks/gitleaks). To catch a secret before
 it is committed, install gitleaks (`brew install gitleaks`) and turn on the repository's hook:
 

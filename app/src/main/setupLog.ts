@@ -100,8 +100,8 @@ export function createSetupLog(file: string, options: SetupLogOptions = {}): Set
       const line = formatEntry(now(), event, fields, home)
       if (line === null) return
       try {
-        mkdirSync(dirname(file), { recursive: true })
-        appendFileSync(file, `${line}\n`)
+        mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+        appendFileSync(file, `${line}\n`, { mode: 0o600 })
       } catch {
         // kept as best it can be
       }

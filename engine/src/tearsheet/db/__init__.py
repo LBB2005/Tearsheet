@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 
+from tearsheet.config import make_private
+
 # Commands that may run on a database written by a newer engine (opened read-only).
 READ_ONLY_COMMANDS = frozenset({"replay", "export-log"})
 
@@ -164,7 +166,15 @@ def open_database(path: Path) -> Database:
 
     A database newer than this engine opens read-only (see `Database.require_writable`).
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=FOLDER_MODE)
+    # The file is the user's only before SQLite opens it: its -wal and -shm take the same mode.
+    try:
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, FILE_MODE))
+    except FileExistsError:
+        for suffix in ("", "-wal", "-shm"):
+            side = path.with_name(path.name + suffix)
+            if side.exists():
+                make_private(side)
     conn = _configure(sqlite3.connect(path))
     current = conn.execute("PRAGMA user_version").fetchone()[0]
     known = migrations()

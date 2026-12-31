@@ -122,3 +122,21 @@ test('a huge log is read from its end only', () => {
   expect(tail.endsWith('last line')).toBe(true)
   expect(tail.length).toBeLessThan(300_000)
 })
+
+test('a pasted key of any service is never in Copy diagnostics, whatever the log says about it', () => {
+  // Made up, in the shape of each service's keys.
+  const keys = { massive: 'FAKEkey7Qz9Xw3Lm5Rt8Vb2Nc6Hd4Jf1', fred: '0f1e2d3c4b5a69788796a5b4c3d2e1f0', alphavantage: 'FAKE7QZ9XW3LM5RT' }
+  const dir = mkdtempSync(join(tmpdir(), 'tearsheet-key-diagnostics-'))
+  try {
+    for (const [service, key] of Object.entries(keys)) {
+      const log = join(dir, `${service}.log`)
+      const address = { massive: `https://api.massive.com/v2?apiKey=${key}`, fred: `https://api.stlouisfed.org/x?api_key=${key}`, alphavantage: `https://www.alphavantage.co/query?apikey=${key}` }[service]
+      writeFileSync(log, [`GET ${address} accepted`, `GET ${address} HTTP 401 refused`, `ConnectError for ${address}`, `Authorization: Bearer ${key}`, `KeyringLocked "api_key": "${key}"`].join('\n'))
+      const text = scrub(readLogTail(log) ?? '', HOME)
+      expect(text).toContain('[secret]')
+      expect(text.split(key).length - 1).toBe(0)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -76,8 +76,8 @@ export function readSavedSwitch(dataDir: string): SavedSwitch | null {
 export function saveSwitch(dataDir: string, saved: SavedSwitch): boolean {
   const file = join(dataDir, SWITCH_FILE)
   try {
-    mkdirSync(dataDir, { recursive: true })
-    writeFileSync(`${file}.${process.pid}`, `${JSON.stringify(saved)}\n`)
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+    writeFileSync(`${file}.${process.pid}`, `${JSON.stringify(saved)}\n`, { mode: 0o600 })
     renameSync(`${file}.${process.pid}`, file)
     return true
   } catch {

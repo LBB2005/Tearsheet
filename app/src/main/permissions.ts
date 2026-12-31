@@ -12,9 +12,15 @@ export function permissionAllowed(permission: string): boolean {
 }
 
 interface PermissionSession {
+  setPermissionCheckHandler(handler: (webContents: unknown, permission: string) => boolean): void
+  setDevicePermissionHandler(handler: () => boolean): void
   setPermissionRequestHandler(handler: (webContents: unknown, permission: string, callback: (granted: boolean) => void) => void): void
 }
 
 export function guardPermissions(session: PermissionSession): void {
   session.setPermissionRequestHandler((_webContents, permission, callback) => callback(permissionAllowed(permission)))
+  // The questions a page can ask without a request (is reading the clipboard allowed?), and
+  // access to USB and other devices: Electron says yes to the first unless told otherwise.
+  session.setPermissionCheckHandler((_webContents, permission) => permissionAllowed(permission))
+  session.setDevicePermissionHandler(() => false)
 }

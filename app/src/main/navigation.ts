@@ -73,7 +73,13 @@ export function navigationAction(address: string): NavigationAction {
     const what = url.hostname
     if (what === 'open') return openAction(url) ?? { kind: 'blocked', url: address }
     if (what === 'download') return downloadAction(url) ?? { kind: 'blocked', url: address }
-    const value = decodeURIComponent(url.pathname.replace(/^\//, ''))
+    let value: string
+    try {
+      value = decodeURIComponent(url.pathname.replace(/^\//, ''))
+    } catch {
+      // A stray % in the link: blocked, not a crash of the main process.
+      return { kind: 'blocked', url: address }
+    }
     if (what === 'flag' && CLAIM_ID.test(value)) return { kind: 'flag', claimId: value }
     if (what === 'reread' && ACCESSION.test(value)) return { kind: 'reread', accession: value }
     return { kind: 'blocked', url: address }

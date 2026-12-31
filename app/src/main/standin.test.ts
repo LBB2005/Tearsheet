@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 const SOURCE = fileURLToPath(new URL('../../../scripts/test-tools/', import.meta.url))
 const SCRIPTS = ['standin', 'install-claude.sh', 'install-codex.sh']
 const TRAPPED = ['claude', 'codex', 'node', 'bun', 'npm', 'npx', 'curl', 'wget', 'open', 'sh', 'bash', 'zsh', 'env', 'sleep', 'mv', 'cp', 'cat', 'sed', 'awk', 'grep', 'tail', 'touch', 'mkdir', 'chmod', 'dirname', 'basename', 'security', 'plutil', 'python3']
-const SLOW = { timeout: 20_000 }
+const SLOW = 20_000
 
 type Tool = 'claude' | 'codex'
 

@@ -30,6 +30,10 @@ ERROR_CODES = (
     "TAKE_IN_PROGRESS",
     # Ask is answering a question: one at a time.
     "ASK_IN_PROGRESS",
+    # The Keychain didn't take a pasted key; the one it had is still there.
+    "KEY_NOT_SAVED",
+    # As above, but the one it had couldn't be put back.
+    "KEY_LOST",
     "ENGINE_ERROR",
 )
 ENGINE_ERROR_CODE = -32000

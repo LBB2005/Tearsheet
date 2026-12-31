@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, test } from 'vitest'
 
 import type { PredictionSummary } from '../../shared/protocol'
 import { renderApp, win } from '../test/app'
-import { bridge, line, lineItem, linePlan, ok } from '../test/bridge'
+import { bridge, fail, line, lineItem, linePlan, ok } from '../test/bridge'
 
 const side = () => within(screen.getByRole('complementary', { name: 'Sidebar' }))
 const menuOf = (ticker: string) => within(screen.getByRole('menu', { name: `${ticker} options` }))
@@ -70,6 +70,27 @@ describe('on the prediction log', () => {
     fireEvent.contextMenu(row('F'))
     fireEvent.click(menuOf('F').getByRole('menuitem', { name: 'Compare' }))
     await waitFor(() => expect(legend()).toEqual(['S&P 500', 'F']))
+  })
+
+  test('when the watchlists can’t be read, or a change to one fails, it says so and the rest works', async () => {
+    await openLog()
+    bridge.getWatchlist.mockResolvedValueOnce(fail('Busy.'))
+    fireEvent.contextMenu(row('MU'))
+    expect(menuOf('MU').getByRole('menuitem', { name: 'Copy ticker' })).toBeInTheDocument()
+    fireEvent.keyDown(menuOf('MU').getByRole('menuitem', { name: 'Copy ticker' }), { key: 'Escape' })
+    bridge.getWatchlist.mockRejectedValueOnce(new Error('gone'))
+    fireEvent.contextMenu(row('MU'))
+    expect(menuOf('MU').getByRole('menuitem', { name: 'Open report' })).toBeInTheDocument()
+    fireEvent.keyDown(menuOf('MU').getByRole('menuitem', { name: 'Open report' }), { key: 'Escape' })
+    bridge.removeFromWatchlist.mockResolvedValueOnce(fail('The list is busy.'))
+    fireEvent.contextMenu(row('MU'))
+    fireEvent.click(await menuOf('MU').findByRole('menuitemcheckbox', { name: 'Core' }))
+    expect(await screen.findByText('Couldn’t take it out')).toBeInTheDocument()
+    expect(screen.getByText('The list is busy.')).toBeInTheDocument()
+    bridge.openExternal.mockResolvedValueOnce(false)
+    fireEvent.contextMenu(row('MU'))
+    fireEvent.click(menuOf('MU').getByRole('menuitem', { name: 'Open on SEC EDGAR' }))
+    expect(await screen.findByText('Couldn’t open SEC EDGAR')).toBeInTheDocument()
   })
 
   test('⇧F10 in a row opens it below the row, and Open report opens the prediction’s report', async () => {

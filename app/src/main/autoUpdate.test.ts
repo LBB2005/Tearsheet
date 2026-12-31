@@ -24,12 +24,12 @@ describe('which update path a copy uses', () => {
 })
 
 describe('electron-updater', () => {
-  const fake = (check: () => Promise<unknown>): Updater => ({ autoDownload: false, autoInstallOnAppQuit: false, allowPrerelease: false, checkForUpdates: vi.fn(check) })
+  const fake = (check: () => Promise<unknown>): Updater => ({ autoDownload: false, autoInstallOnAppQuit: false, allowPrerelease: false, allowDowngrade: true, checkForUpdates: vi.fn(check) })
 
   test('downloads in the background, installs at quit, and takes betas only on a beta', async () => {
     const updater = fake(async () => null)
     expect(await checkWithUpdater(async () => updater, true)).toBe(true)
-    expect(updater).toMatchObject({ autoDownload: true, autoInstallOnAppQuit: true, allowPrerelease: true })
+    expect(updater).toMatchObject({ autoDownload: true, autoInstallOnAppQuit: true, allowPrerelease: true, allowDowngrade: false })
     expect(updater.checkForUpdates).toHaveBeenCalledTimes(1)
     await checkWithUpdater(async () => updater, false)
     expect(updater.allowPrerelease).toBe(false)

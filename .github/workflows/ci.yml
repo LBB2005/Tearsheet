@@ -1,6 +1,6 @@
 # Continuous integration (design item 52): the engine's lint, offline tests with the coverage
 # bar, and replay of the stored test runs; the app's typecheck, tests with their coverage floor,
-# and generated protocol types; and a secret scan of the whole history.
+# and generated protocol types; known holes in the packages; and a secret scan of the history.
 name: CI
 
 on:
@@ -64,6 +64,27 @@ jobs:
       - name: Build
         working-directory: app
         run: npm run build
+
+  # Known security holes in the packages both halves are built from. A new one can turn this red with
+  # no change here: update the package, or see what is waiting for a fix.
+  audits:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.11.15"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: App packages (high and critical)
+        working-directory: app
+        run: npm audit --audit-level=high
+      - name: Engine packages (any with a fixed version)
+        if: always()
+        run: python3 scripts/audit_python.py
 
   # gitleaks over every commit (CONTRIBUTING.md has the optional pre-commit hook). Known false
   # positives are listed by fingerprint in .gitleaksignore. The binary is pinned and its checksum

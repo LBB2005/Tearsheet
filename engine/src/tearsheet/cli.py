@@ -53,7 +53,11 @@ def cmd_set_key(args: argparse.Namespace) -> int:
     if not value:
         print("No key entered, so nothing was saved.")
         return 1
-    config.set_key(service, value)
+    try:
+        config.set_key(service, value)
+    except config.KeyNotSaved as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     print(
         f"Saved your {label} key in the macOS Keychain "
         f"(service '{config.keychain_service()}', account '{service}')."
