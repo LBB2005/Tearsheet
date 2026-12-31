@@ -7,7 +7,7 @@
 // The AI tools arrive from the main process as tools_changed notes, so nothing here polls. After
 // setup, a safety check under way shows its chip in the toolbar, with Stop the check (CUJ 6).
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import type { MenuCommand } from '../main/menu'
 import type { CallResult, EngineNotification, ToolStatus } from '../preload/api'
@@ -25,7 +25,7 @@ import { runTitle } from './home/run'
 import { RunView } from './home/RunView'
 import { useRun } from './home/useRun'
 import { Mark } from './mark/Mark'
-import { leaveMs, pageEntrance, pageLeaveMs } from './motion'
+import { leaveMs, pageEntrance, pageLeaveMs, reduced } from './motion'
 import { nextCompany, safetyFailed, safetyUnfinished, shortDate, statusLine, type Page } from './nav'
 import { FlagSheet } from './overlays/FlagSheet'
 import { LookUp } from './overlays/LookUp'
@@ -59,6 +59,7 @@ import { Toolbar } from './shell/Toolbar'
 import { UpdateBanner } from './shell/UpdateBanner'
 import { useMarks } from './shell/useMarks'
 import { useWide } from './shell/useWide'
+import { Startup, type StartupState } from './startup/Startup'
 import { StockMenuProvider } from './stock/StockMenu'
 
 // The soft lights behind the window's panes (styles.css .lights).
@@ -70,11 +71,24 @@ const Lights = () => (
   </div>
 )
 
+// The window, under the start-up globe while the engine starts (startup/Startup.tsx). With Reduce
+// motion, or Animations Off, there is no globe.
 export function App() {
+  const [start, setStart] = useState<StartupState>('waiting')
+  const [globe] = useState(() => !reduced())
+  return (
+    <>
+      {globe && <Startup state={start} />}
+      <AppWindow globe={globe} onStart={setStart} />
+    </>
+  )
+}
+
+function AppWindow({ globe, onStart }: { globe: boolean; onStart: (state: StartupState) => void }) {
   const wide = useWide()
   const [page, setPage] = useState<Page>('home')
   // False until the settings say whether to open on setup or on home. Until then the window
-  // shows empty glass, then "Starting Tearsheet…", or why the engine can't start (boot.ts).
+  // shows the start-up globe, then "Starting Tearsheet…", or why the engine can't start (boot.ts).
   const [booted, setBooted] = useState(false)
   const [bootSettings, setBootSettings] = useState<SettingsResult | null>(null)
   const [bootError, setBootError] = useState<string | null>(null)
@@ -265,6 +279,11 @@ export function App() {
       window.clearTimeout(late)
     }
   }, [booted, bootTry, gradeDue])
+
+  // The globe leaves in the same frame the app, or the reason it can't start, comes in.
+  const boot = bootView({ waitedMs: waited, answered: booted, error: bootError, fatal })
+  const start: StartupState = booted ? 'open' : boot.kind === 'failed' ? 'failed' : 'waiting'
+  useLayoutEffect(() => onStart(start), [onStart, start])
 
   // The AI tool reports are written with: the main one (primary_tool), else the first found.
   const tool = tools.find((t) => t.kind === (primaryTool ?? 'claude')) ?? tools.find((t) => t.available) ?? tools[0]
@@ -862,26 +881,25 @@ export function App() {
     .filter(Boolean)
     .join(' ')
 
-  // Until the settings answer: empty glass for a moment, then "Starting Tearsheet…", then why
+  // Until the settings answer: the globe (or empty glass), then "Starting Tearsheet…", then why
   // the engine can't start and what to do. The window is never left blank.
   if (!booted) {
-    const view = bootView({ waitedMs: waited, answered: false, error: bootError, fatal })
     return (
       <div className="win on-setup sbhidden">
         <Lights />
         <div className="mainarea">
           <header className="top bare" />
-          {view.kind === 'starting' && (
-            <div className="boot" role="status">
-              <Mark size={64} />
+          {boot.kind === 'starting' && (
+            <div className={globe ? 'boot low' : 'boot'} role="status">
+              {!globe && <Mark size={64} />}
               <p>Starting Tearsheet…</p>
             </div>
           )}
-          {view.kind === 'failed' && (
+          {boot.kind === 'failed' && (
             <div className="boot" role="alert">
               <Mark size={64} />
               <h1>Tearsheet couldn’t start</h1>
-              <p className="why">{view.message}</p>
+              <p className="why">{boot.message}</p>
               <p>Quit Tearsheet and open it again. If it still doesn’t start, the details are in the engine’s log: logs/engine.log in Tearsheet’s folder in Application Support.</p>
               <button className="primary" onClick={() => setBootTry((n) => n + 1)}>
                 Try again
