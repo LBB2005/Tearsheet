@@ -209,7 +209,10 @@ _AVOIDING = re.compile(
 _SELLING = re.compile(
     r"\b(?:sell|dump|offload|get\s+(?:rid|out)|exit|trim|bail|cash\s+(?:in|out))\b", re.I
 )
-_BUYING = re.compile(r"\b(?:buy|buys|buying|invest\w*|purchase|own|pick|add|get\s+in)\b", re.I)
+_BUYING = re.compile(
+    r"\b(?:(?:buy|buys|buying)(?!\s*-?\s*backs?\b)|invest\w*|purchase|own|pick|add|get\s+in)\b",
+    re.I,
+)
 
 
 def asked_side(question: str) -> str:

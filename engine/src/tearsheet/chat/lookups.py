@@ -11,18 +11,29 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from tearsheet import watchlist
-from tearsheet.chat import history, told
+from tearsheet import methodology, watchlist
+from tearsheet.chat import history, parts, sift, told
 from tearsheet.chat.figures import scale_of, table_like
 from tearsheet.chat.filings import index_url
 from tearsheet.chat.index import Hit, SearchIndex
 from tearsheet.chat.names import Names
 from tearsheet.chat.pack import PASSAGE_CHARS, Block, Figure, Item, Pack, joined
 from tearsheet.chat.restated import Restated
-from tearsheet.chat.stocks import NEAR_DAYS, Stock, plain, read, short, signed, trading_days
+from tearsheet.chat.stocks import (
+    NEAR_DAYS,
+    PARTS,
+    Stock,
+    plain,
+    read,
+    short,
+    signed,
+    trading_days,
+    whose,
+)
 from tearsheet.data.prices import PriceStore, split_factor_after
 from tearsheet.dig.target import NoReport, Target, target
 from tearsheet.render import format_value
@@ -51,6 +62,18 @@ LEVELS = {
     "score_percentile": "Score (percentile of its peer group)",
     "estimate_gap": "Estimated value against today's price",
     "since_report": "Price change since the report",
+}
+# Everything companies can be put in order of or tested on.
+RANKED = {**MEASURES, **LEVELS, **{k: v[0] for k, v in sift.FIGURES.items()}}
+BOTH_ENDS = 12  # up to this many, best to worst is the whole list
+# What each part of the score looks at, by the name the rule file gives it.
+LOOKS_AT = {
+    "profitability": "how much profit it makes from its sales and from the money put into it",
+    "momentum": "how its share price did over the past year, leaving out the last month",
+    "valuation": "how cheap it is against its earnings, sales and cash",
+    "capital_discipline": "whether it adds shares or piles up assets quickly",
+    "balance_sheet": "how much it owes and how easily its profit covers the interest",
+    "earnings_quality": "whether its profit arrives as cash",
 }
 # The measures a report's sentence can quote, as Run.placeholders fills them in, and how a figure
 # it filled in is written.
@@ -88,6 +111,13 @@ MARGINS = {
     "operating_income": "operating margin (operating income over revenue)",
     "net_income": "net margin (net income over revenue)",
 }
+# What a figure worked out from two others was made of, shown beside it.
+MADE_FROM = {
+    "free_cash_flow": ("operating_cash_flow", "capital_spending"),
+    "gross_margin": ("gross_profit", "revenue"),
+    "operating_margin": ("operating_income", "revenue"),
+    "net_margin": ("net_income", "revenue"),
+}
 TRACK_RECORD = "Tearsheet's track record"
 WATCHLIST = "Your watchlist"
 PLURAL = frozenset(
@@ -96,6 +126,225 @@ PLURAL = frozenset(
 # The most companies whose figures are also put in a sentence.
 IN_WORDS = 6
 CHART_DAYS = {"month": 30, "quarter": 91, "year": 365, "three_years": 1095, "all": 40_000}
+
+
+MOST_PERIODS = 11
+
+
+def _kind(item: str) -> str:
+    if item in history.SPLIT_DOWN:
+        return "price"
+    if item in history.SPLIT_UP:
+        return "count"
+    return "percent" if item in history.MARGIN_OF else "amount"
+
+
+def _amount(item: str, value: float) -> str:
+    """A filed figure as it is written: "$94.9 billion", "$2.41", "16.9 million" shares, "24.1%"."""
+    if item in history.SPLIT_UP:
+        return f"{format_value('amount', value).replace('$', '')} shares"
+    text = format_value(_kind(item), value)
+    return text[1:] if text == "-0.0%" else text
+
+
+def _said(label: str) -> str:
+    if label.startswith("P/"):
+        return label
+    return re.sub(r"\s*\(.*?\)$", "", label[:1].lower() + label[1:])
+
+
+def _every(fin: Any, item: str, by: str) -> tuple[str, list[history.Period]]:
+    """An item's periods: its years when the quarters asked for are missing or stopped long ago."""
+    every = history.periods(fin, item, by)
+    if by == "quarter" and item not in history.BALANCES:
+        yearly = history.periods(fin, item, "year")
+        gap = any((b.end - a.end).days > 200 for a, b in pairwise(every[-6:]))
+        if yearly and (not every or gap or every[-1].end < yearly[-1].end):
+            return "year", yearly
+    return by, every
+
+
+def _year_before(every: Sequence[history.Period], p: history.Period) -> history.Period | None:
+    return next((q for q in every if 350 <= (p.end - q.end).days <= 380), None)
+
+
+def _first_of(every: Sequence[history.Period], year: int) -> history.Period | None:
+    """The period a question's year means: the one that ended in it."""
+    return next((p for p in every if p.end.year == year and p is not every[-1]), None)
+
+
+def _changed(
+    item: str, before: history.Period | None, now: history.Period
+) -> tuple[str, str, str, str, Any] | None:
+    """How a figure changed: as a table shows it, in words, what a source adds to the label, and
+    the figure's kind and value. A margin's change is in points, so 10% to 12% is never "20%"."""
+    if before is None:
+        return None
+    if item in history.MARGIN_OF:
+        points = round(now.value * 100, 1) - round(before.value * 100, 1)
+        size = f"{abs(points):.1f} percentage points"
+        sign = "-" if points < -0.05 else ""
+        way = "down" if sign else "up"
+        cell = f"{'−' if sign else '+'}{abs(points):.1f} points"
+        return cell, f"{way} {size}", "", "text", f"{sign}{size}"
+    if before.value <= 0 or now.value <= 0:
+        return None
+    change = now.value / before.value - 1
+    way = "down" if change < 0 else "up"
+    return signed(change), f"{way} {plain(change)}", "", "percent", change
+
+
+def _pays(periods: Sequence[history.Period], paid: dict[date, float], by: str) -> str:
+    """Whether free cash flow was enough for the dividends, in each period shown."""
+    both = [(p.value, paid[p.end]) for p in periods if paid.get(p.end)]
+    if not both or periods[-1].end not in paid:
+        return ""
+    enough = sum(1 for free, out in both if free >= out)
+    said = f" It paid {format_value('amount', both[-1][1])} in dividends in that {by}"
+    if len(both) == 1:
+        return f"{said}, {'less' if enough else 'more'} than that."
+    if enough == len(both):
+        return f"{said}, and free cash flow covered them in each of the {len(both)} {by}s shown."
+    return f"{said}; free cash flow covered them in {enough} of the {len(both)} {by}s shown."
+
+
+def _part(part: parts.Part) -> str:
+    """ "32.9% ($15.7 billion, down 9.4% on a year before)"."""
+    moved = ""
+    if part.change is not None:
+        way = "down" if part.change < 0 else "up"
+        moved = f", {way} {plain(part.change)} on a year before"
+    share = format_value("percent", part.share or 0.0)
+    return f"{share} ({format_value('amount', part.value)}{moved})"
+
+
+def _cover(free: float, paid: float | None) -> list[Figure]:
+    """Free cash flow beside the dividends paid out of it."""
+    if paid is None or paid <= 0:
+        return []
+    out = [Figure("dividends paid", "amount", paid)]
+    if free > 0:
+        out.append(Figure("dividends as a share of free cash flow", "percent", paid / free))
+    out.append(Figure("left after dividends", "amount", free - paid))
+    return out
+
+
+def _overall(
+    item: str, first: history.Period, now: history.Period, by: str
+) -> tuple[str, list[Figure]] | None:
+    """The change over all the periods asked about, and what it comes to a year."""
+    change = _changed(item, first, now)
+    if change is None or first.end >= now.end:
+        return None
+    figures = [Figure("change", change[3], change[4])]
+    years = round((now.end - first.end).days / 365.25)
+    if years >= 2 and change[3] == "percent":
+        each = (now.value / first.value) ** (1 / years) - 1
+        figures.append(Figure("which comes to, a year on average", "percent", each))
+    when = "the balance sheet of" if item in history.BALANCES else f"the {by} ended"
+    return f"From {when} {day(first.end)} to {day(now.end)}", figures
+
+
+def _from_to(
+    name: str,
+    item: str,
+    first: history.Period,
+    now: history.Period,
+    by: str,
+    whole: tuple[str, list[Figure]],
+) -> str:
+    """ "Netflix's revenue rose from $31.6 billion in the year ended … to $45.2 billion in …"."""
+    change = _changed(item, first, now)
+    way = "fell" if change and change[1].startswith("down") else "rose"
+    when = "on" if item in history.BALANCES else f"in the {by} ended"
+    text = (
+        f"**{whose(name)} {_said(history.ITEMS[item])} {way} from {_amount(item, first.value)} {when}"
+        f" {day(first.end)} to {_amount(item, now.value)} {when} {day(now.end)}**"
+    )
+    if change:
+        text += f", {change[1]}"
+    each = whole[1][1:]
+    return text + (f", or {plain(each[0].value)} a year on average." if each else ".")
+
+
+def _ranked(name: str, value: float) -> str:
+    """A measure's value as it is written: "44.7%", "$65.2 billion", "21×"."""
+    if name == "pe":
+        return f"{value:,.1f}×" if value < 9.95 else f"{value:,.0f}×"
+    if name in sift.FIGURES:
+        return format_value(sift.FIGURES[name][1], value)
+    return format_value(measure_kind(name), value)
+
+
+def _within(among: str) -> str:
+    return "on your watchlist" if among == "your watchlist" else f"of {among}"
+
+
+def _figure_unit(name: str) -> str:
+    unit = sift.FIGURES[name][1]
+    return "ratio" if unit == "times" else unit
+
+
+def _merged(tests: Sequence[sift.Test]) -> list[sift.Test]:
+    """The conditions in the order to say them: "made a profit" last."""
+    return sorted(tests, key=lambda t: t.line == 0.0)
+
+
+# How a condition is said of several companies.
+_CONDITIONS = {
+    ("net_income", True): "made a profit",
+    ("net_income", False): "made a loss",
+    ("dividend_yield", True): "pay a dividend",
+    ("sales_growth", True): "grew their sales",
+    ("sales_growth", False): "saw their sales fall",
+    ("profit_growth", True): "grew their profit",
+    ("profit_growth", False): "saw their profit fall",
+    ("net_debt_to_ebitda", False): "have more cash than debt",
+}
+
+
+def _condition(test: sift.Test) -> str:
+    """A condition in words: "grew their sales by more than 10%", "have a P/E under 20×"."""
+    if test.line == 0.0 and (said := _CONDITIONS.get((test.name, test.over))):
+        return said
+    line = re.sub(r"\.0(?=[%×]|\s|$)", "", _ranked(test.name, test.line))
+    if test.over:
+        size = f"at least {line}" if test.equal else f"more than {line}"
+    else:
+        size = f"no more than {line}" if test.equal else f"less than {line}"
+    if test.name in ("sales_growth", "profit_growth") and test.over:
+        return f"grew their {'sales' if test.name == 'sales_growth' else 'profit'} by {size}"
+    if test.name in ("sales_growth", "profit_growth") and test.line < 0:
+        what = "sales" if test.name == "sales_growth" else "profit"
+        return f"saw their {what} fall by {'at least' if test.equal else 'more than'} {_ranked(test.name, -test.line)}".replace(
+            ".0%", "%"
+        )
+    if test.name == "year_change":
+        if test.over == (test.line > 0) and test.line:
+            way = "up" if test.over else "down"
+            size = re.sub(r"\.0(?=%)", "", plain(test.line))
+            return (
+                f"are {way} {'at least' if test.equal else 'more than'} {size} over the past year"
+            )
+        return f"changed by {size} over the past year"
+    if test.name == "market_value":
+        return f"are worth {size}"
+    label = RANKED[test.name]
+    label = label if label[:2].isupper() or label[:2] == "P/" else label[:1].lower() + label[1:]
+    article = ("an " if label[0] in "aeiou" else "a ") if test.name in _COUNTED else ""
+    return f"have {article}{label} of {size}"
+
+
+_COUNTED = frozenset(
+    {"dividend_yield", "pe", "net_margin", "gross_margin", "operating_margin", "return_on_equity"}
+)
+
+
+def _one(meets: str) -> str:
+    """The same said of one company."""
+    text = re.sub(r"\bhave\b", "has", meets)
+    text = re.sub(r"\bpay\b", "pays", re.sub(r"\bare\b", "is", text))
+    return text.replace("their", "its")
 
 
 def measure_kind(name: str) -> str:
@@ -600,7 +849,26 @@ class Lookups:
                 for name, (value, _) in again.items():
                     if by_name.get(name) == run_id:
                         out[cik][name] = (value, out[cik][name][1])
+        if "free_cash_flow_yield" in names:
+            for cik in self._spending_unknown(out):
+                out[cik]["free_cash_flow_yield"] = (None, out[cik]["free_cash_flow_yield"][1])
         return out
+
+    def _spending_unknown(self, found: dict[int, dict[str, Any]]) -> list[int]:
+        """The companies whose saved free cash flow yield has no capital spending taken off, since
+        they file it under a name of their own: it is cash from operations, so it isn't shown."""
+        newest = {}
+        for r in self.conn.execute(
+            "SELECT m.cik, m.inputs_json FROM metrics m JOIN runs u ON u.run_id = m.run_id"
+            " WHERE m.name = 'free_cash_flow_yield' ORDER BY u.started_at, m.rowid"
+        ):
+            newest[r["cik"]] = r["inputs_json"]
+        return [
+            c
+            for c in found
+            if "free_cash_flow_yield" in found[c]
+            and '"capital_spending": null' in str(newest.get(c, ""))
+        ]
 
     def _level(self, cik: int, name: str) -> tuple[float | None, str] | None:
         t = self.target(cik)
@@ -656,7 +924,9 @@ class Lookups:
             mine = stored.get(cik, {})
             values = {n: self._level(cik, n) if n in LEVELS else mine.get(n) for n in wanted}
             if not any(v is not None and v[0] is not None for v in values.values()):
-                self.pack.miss(f"No saved measures for {self.label(cik)}.")
+                which = joined([_said({**MEASURES, **LEVELS}[n]) for n in wanted])
+                left = f": {which}" if len(wanted) <= 3 else ""
+                self.pack.miss(f"No saved measures for {self.label(cik)}{left}.")
                 continue
             kept.append(cik)
             made = max(v[1] for v in values.values() if v is not None)
@@ -698,18 +968,28 @@ class Lookups:
                 words=self._measured(kept, table) if len(kept) <= IN_WORDS else "",
             )
 
-    def _facts_of(self, cik: int) -> Any:
+    def _facts_of(self, cik: int, only: Sequence[str] = ()) -> Any:
         row = self.conn.execute(
             "SELECT financial_class FROM companies WHERE cik = ?", (cik,)
         ).fetchone()
-        return history.facts_of(
+        fin = history.facts_of(
             self.conn,
             self.raw_dir,
             cik,
             today=self.now.date(),
             older=self.names.predecessors.get(cik, ()),
             reit=bool(row and row[0] == "reit"),
+            splits=self.prices_store.splits(cik),
+            only=only,
         )
+        if fin is not None and (not only or "capital_spending" in only):
+            made = history.years(fin, "operating_cash_flow")
+            spent = history.years(fin, "capital_spending")
+            if made and (not spent or spent[-1].end < made[-1].end):
+                told_ = told.capital_spending(self.conn, self.names.with_old([cik]), made)
+                if told_:
+                    fin.from_text["capital_spending"] = told_
+        return fin
 
     def _net_margin(self, cik: int) -> tuple[str, list[Figure]] | None:
         """What is left of sales after every cost, interest and tax: the operating margin's
@@ -830,12 +1110,22 @@ class Lookups:
         return " ".join([f"**{said[0]}**", *said[1:]]) if said else ""
 
     def rank(
-        self, name: str, ciks: Sequence[int], *, highest: bool, count: int, among: str
+        self,
+        name: str,
+        ciks: Sequence[int],
+        *,
+        highest: bool,
+        count: int,
+        among: str,
+        both: bool = False,
     ) -> None:
-        """Companies in order of one measure. Code does the ordering."""
-        label = {**MEASURES, **LEVELS}[name]
+        """Companies in order of one measure, from one end or from both. Code does the ordering."""
+        label = RANKED[name]
         if name in LEVELS:
             found = {c: self._level(c, name) for c in ciks}
+        elif name in sift.FIGURES:
+            read_ = sift.Readings(self).of(name, ciks)
+            found = {c: (r.value, r.when) if r else None for c, r in read_.items()}
         else:
             stored = self._measures([name], ciks)
             found = {c: stored.get(c, {}).get(name) for c in ciks}
@@ -844,52 +1134,434 @@ class Lookups:
             self.pack.miss(f"No saved values of {label.lower()} for {among}.")
             return
         rows.sort(key=lambda r: ((-r[1] if highest else r[1]), r[0]))
-        top = rows[: max(1, min(count, TABLE_ROWS))]
-        kind = measure_kind(name)
+        places = list(enumerate(rows, 1))
+        many = max(1, min(count, TABLE_ROWS))
+        if both and len(places) > BOTH_ENDS:
+            each = max(3, min(many, BOTH_ENDS // 2))
+            top = places[:each] + places[-each:]
+        elif both:
+            top = places
+        else:
+            top = places[:many]
         side = "highest" if highest else "lowest"
-        first, last = min(r[2] for r in top), max(r[2] for r in top)
+        days = [r[2] for _, r in top if r[2]]
+        first, last = min(days, default=""), max(days, default="")
+        means = sift.WHAT_IT_IS.get(name, "")
         lines: list[Any] = [
-            f"{label}, {side} first, among {among}. {len(rows)} of {len(ciks)} have a saved value.",
+            f"{label}, {side} first, among {among}. {len(rows)} of {len(ciks)} have a saved value."
+            f" {means}".strip(),
             *(
-                (f"{self.label(c)}, place {n}, as of {day(d)}", [Figure(label, kind, v)])
-                for n, (c, v, d) in enumerate(top, 1)
+                (
+                    f"{self.label(c)}, place {n} of {len(rows)}{f', as of {day(d)}' if d else ''}",
+                    [Figure(label, "text", _ranked(name, v))],
+                )
+                for n, (c, v, d) in top
             ),
         ]
+        ends = "both ends" if both else side
         item = self.pack.add_figures(
-            f"{label}: {side} among {among}", lines, ciks=[r[0] for r in top], date=last
+            f"{label}: {ends} among {among}", lines, ciks=[r[0] for _, r in top], date=last
+        )
+
+        def said(row: tuple[int, float, str]) -> str:
+            return f"{short(self.names.name(row[0]))} {_ranked(name, row[1])}"
+
+        if both and len(places) > 1:
+            other = "lowest" if highest else "highest"
+            what = re.sub(r"\s*\(.*?\)$", "", label)
+            what = what if what[:2].isupper() or "/" in what else what[:1].lower() + what[1:]
+            (a, x, _), (b, y, _) = rows[0], rows[-1]
+            words = (
+                f"**{short(self.names.name(a))} has the {side} {what} {_within(among)},"
+                f" {_ranked(name, x)}, and {short(self.names.name(b))} the {other},"
+                f" {_ranked(name, y)}.**"
+            )
+        else:
+            words = f"**{label}, {side} first: {joined([said(r) for _, r in top[:3]])}.**"
+        self.pack.add_block(
+            "bars",
+            f"{label}, {side} first"
+            + (", then the other end" if len(top) < len(rows) and both else ""),
+            {
+                "bars": [
+                    {"label": self.names.ticker(c), "value": v, "text": _ranked(name, v)}
+                    for _, (c, v, _d) in top
+                ],
+                "unit": measure_kind(name) if name not in sift.FIGURES else _figure_unit(name),
+                "note": f"Among {among}. {len(rows)} of {len(ciks)} have a saved value."
+                + (
+                    f" As of {day(first)}" + (f" to {day(last)}" if first != last else "") + "."
+                    if first
+                    else ""
+                )
+                + (f" {means}" if means else ""),
+            },
+            [item],
+            words=words,
+        )
+
+    def sifted(self, ciks: Sequence[int], want: sift.Sift, among: str) -> sift.Found:
+        """The companies that meet every condition the question set, each tested by code."""
+        readings = sift.Readings(self)
+        found = sift.sift(self, ciks, want, readings)
+        names = list(dict.fromkeys(t.name for t in want.tests))
+        meets = joined([_condition(t) for t in _merged(want.tests)])
+        if want.rating:
+            rated = f"are rated {want.rating}"
+            meets = f"{meets} and {rated}" if meets else rated
+        found.meets = meets
+        unsure = found.looked - found.known
+        left = (
+            f" {unsure:,} {'has' if unsure == 1 else 'have'} no such figure saved, so"
+            f" {'it is' if unsure == 1 else 'they are'} left out."
+            if unsure
+            else ""
+        )
+        means = " ".join(sift.WHAT_IT_IS[x] for x in names if x in sift.WHAT_IT_IS)
+        head = f"Looked at every one of the {found.looked:,} {among}. {len(found.ciks):,} {meets}."
+        self.pack.searched.append(
+            f"Tested all {found.looked:,} {among} on {joined([RANKED[x].lower() for x in names] or ['their rating'])}."
+        )
+        if not found.ciks:
+            source = self.pack.add_figures(
+                f"{among[0].upper()}{among[1:]} that {meets}", [head + left, means], ciks=()
+            )
+            self.pack.add_block(
+                "table",
+                "What was looked for",
+                {"columns": ["Condition", "How many meet it"], "rows": [[meets, "none"]],
+                 "note": (left.strip() + " " + means).strip()},
+                [source],
+                words=f"**None of the {found.looked:,} {among} {meets}.**{left}",
+            )  # fmt: skip
+            return found
+        shown = found.ciks[:TABLE_ROWS]
+        values = {x: readings.of(x, shown) for x in names}
+        rows, lines = [], []
+        for cik in shown:
+            cells, figures = [], []
+            for x in names:
+                value = values[x][cik]
+                text = "not available" if value is None else _ranked(x, value.value or 0.0)
+                cells.append(text)
+                figures.append(Figure(RANKED[x], "text", text))
+            rating = self.standing(cik).rating or "no rating"
+            when = next((values[x][cik] for x in names if x in sift.FIGURES), None)
+            what = self.label(cik) + (f", as of {day(when.when)}" if when and when.when else "")
+            lines.append((what, [*figures, Figure("Tearsheet's rating", "text", rating)]))
+            rows.append([short(self.names.name(cik)), *cells, rating])
+        cut = f" The first {len(shown)} are shown." if len(shown) < len(found.ciks) else ""
+        source = self.pack.add_figures(
+            f"{among[0].upper()}{among[1:]} that {meets}",
+            [f"{head}{left}{cut} {means}".strip(), *lines],
+            ciks=shown,
+            date=self.now.date().isoformat(),
+        )
+        count = len(found.ciks)
+        words = (
+            f"**{count:,} of the {found.looked:,} {among} {_one(meets) if count == 1 else meets}.**"
+        )
+        if found.order:
+            top = joined(
+                [
+                    f"{short(self.names.name(c))} ({_ranked(found.order, values[found.order][c].value)})"  # type: ignore[union-attr,arg-type]
+                    for c in shown[:3]
+                ]
+            )
+            words += (
+                f" By {_said(RANKED[found.order])}, {top} come{'s' if count == 1 else ''} first."
+                if count > 1
+                else f" It is {top}."
+            )
+        else:
+            words += (
+                f" The highest scores are {joined([short(self.names.name(c)) for c in shown[:3]])}."
+            )
+        self.pack.add_block(
+            "table",
+            f"The {count:,} that {meets}" if count > 1 else f"The one that {_one(meets)}",
+            {
+                "columns": ["Company", *(RANKED[x] for x in names), "Tearsheet's rating"],
+                "rows": rows,
+                "note": f"{left} {cut} {means}".strip().replace("  ", " "),
+            },
+            [source],
+            words=words,
+        )
+        return found
+
+    def method(self) -> None:
+        """How the rating is decided, from the rule files themselves."""
+        rules = methodology.load()
+        weights = rules.weights["factors"]
+        lines_ = rules.rating_lines
+        score = lines_["score_lines"]
+        level = lines_["percentile_lines"]
+        easy, hard = level["low"], level["extreme"]
+        parts_ = [
+            (PARTS[k.replace("_", " ")], v["weight"], LOOKS_AT[k]) for k, v in weights.items()
+        ]
+        steps = [
+            f"A Buy needs a score of {score['buy']} or more out of a hundred against similar companies,"
+            f" and an estimated value, against its price, that beats {easy['buy']}% of them. For a"
+            f" stock whose price swings a lot, that second line rises to as much as {hard['buy']}%.",
+            f"A Sell needs a score of {score['sell']} or less, and an estimated value in the lowest"
+            f" {easy['sell']}% of them (the lowest {hard['sell']}% for the ones that swing most).",
+            "Everything in between is a Hold.",
+            "A red flag holds the rating at Hold whatever the numbers say: accounts that had to be"
+            " corrected, doubt about staying in business, weak controls over the accounts, or a"
+            " large change in the risk section of its yearly filing.",
+        ]
+        source = self.pack.add_figures(
+            "How Tearsheet decides a rating",
+            [
+                "Fixed rules written in code decide every rating, from SEC filings and prices. The"
+                " same numbers always give the same rating.",
+                "AI does not pick the rating or work out any number. It writes the sentences in a"
+                " report, and code checks the figures in them.",
+                "The rating is a view against similar companies over the next 12 months, not a"
+                " promise about the price.",
+                *steps,
+                *(
+                    (f"{name}: {looks}", [Figure("share of the score", "percent", weight)])
+                    for name, weight, looks in parts_
+                ),
+            ],
         )
         self.pack.add_block(
             "bars",
-            f"{label}, {side} first",
+            "What goes into the score",
             {
                 "bars": [
-                    {"label": self.names.ticker(c), "value": v, "text": format_value(kind, v)}
-                    for c, v, _ in top
+                    {"label": name, "value": weight, "text": f"{weight * 100:g}%"}
+                    for name, weight, _ in parts_
                 ],
-                "unit": kind,
-                "note": f"Among {among}. {len(rows)} of {len(ciks)} have a saved value. As of"
-                f" {day(first)}" + (f" to {day(last)}" if first != last else "") + ".",
+                "unit": "percent",
+                "note": "How much each part counts. "
+                + " ".join(f"{name}: {looks}." for name, _, looks in parts_)
+                + " When the whole market is falling and swinging hard, the price trend counts for"
+                " half as much.",
             },
-            [item],
-            words=f"**{label}, {side} first: "
-            + joined(
-                [f"{short(self.names.name(c))} {format_value(kind, v)}" for c, v, _ in top[:3]]
-            )
-            + ".**",
+            [source],
+            words="**Fixed rules in code decide every rating, not AI.** They score each company"
+            f" out of a hundred against similar ones. {steps[0]} {steps[2]}",
         )
 
     # --- 6. filed figures over time -----------------------------------------------------------
 
-    def filed_history(self, cik: int, items: Sequence[str], *, by: str = "quarter") -> None:
+    def together(
+        self, ciks: Sequence[int], item: str, *, by: str, since: int | None = None, grew: bool
+    ) -> None:
+        """One filed figure of a few companies side by side, each for its newest period, with how
+        it changed. `grew` says the question is about the change more than the size."""
+        label = history.ITEMS[item]
+        cover = item == "free_cash_flow"
+        head = [f"{by.capitalize()} ended", label, "On a year before"]
+        head += [f"Since {since}"] * (since is not None) + ["Paid in dividends"] * cover
+        rows, lines, said, shown = [], [], [], []
+        pays: list[tuple[str, bool]] = []
+        for cik in ciks:
+            fin = self._facts_of(cik)
+            every = _every(fin, item, by)[1] if fin is not None else []
+            if not every:
+                rows.append([short(self.names.name(cik))] + ["not available"] * len(head))
+                continue
+            now = every[-1]
+            year = _year_before(every, now)
+            first = _first_of(every, since) if since is not None else None
+            figures = [Figure(label, "text", _amount(item, now.value))]
+            row = [day(now.end), _amount(item, now.value)]
+            changed = []
+            for from_, what in ((year, "against a year before"), (first, f"since {since}")):
+                if what.startswith("since") and since is None:
+                    continue
+                change = _changed(item, from_, now)
+                row.append(change[0] if change else "not available")
+                changed.append(change[1] if change else None)
+                if change:
+                    figures.append(Figure(what + change[2], change[3], change[4]))
+            if first is not None:
+                figures.append(
+                    Figure(
+                        f"in the {by} ended {day(first.end)}", "text", _amount(item, first.value)
+                    )
+                )
+            if cover:
+                paid = {p.end: p.value for p in history.periods(fin, "dividends_paid", by)}
+                figures += _cover(now.value, paid.get(now.end))
+                if paid.get(now.end):
+                    pays.append((short(self.names.name(cik)), now.value >= paid[now.end]))
+                row.append(_amount(item, paid[now.end]) if now.end in paid else "not available")
+            lines.append((f"{self.label(cik)}, the {by} ended {day(now.end)}", figures))
+            rows.append([short(self.names.name(cik)), *row])
+            shown.append(cik)
+            size = changed[-1] if grew else _amount(item, now.value)
+            if size is not None:
+                said.append(f"{short(self.names.name(cik))} {size}")
+        if len(shown) < 2:
+            return
+        source = self.pack.add_figures(
+            f"{label} side by side, as filed",
+            [f"{label}, each for the newest {by} it has filed.", *lines],
+            ciks=shown,
+            date=self.now.date().isoformat(),
+        )
+        about = label
+        if grew:
+            over = f"since {since}" if since is not None else "on a year before"
+            about = f"{label}, {over}"
+        words = f"**{about}: {joined(said)}.**" if said else ""
+        if cover and pays:
+            enough = [n for n, ok in pays if ok]
+            short_ = [n for n, ok in pays if not ok]
+            words += (
+                f" It covers the dividends of {joined(enough)}" if enough else " It covers none"
+            ) + (f", but not those of {joined(short_)}." if enough and short_ else ".")
+        self.pack.add_block(
+            "table",
+            f"{label}, side by side",
+            {
+                "columns": ["Company", *head],
+                "rows": rows,
+                "note": f"Each for its newest {by}, as filed with SEC. "
+                + history.WHAT_IT_IS.get(item, ""),
+            },
+            [source],
+            words=words,
+        )
+
+    def taken_apart(self, cik: int, question: str, *, by: str = "", profit: bool = False) -> bool:
+        """Where a company's sales come from, as its newest filings set them out."""
+        fin = self._facts_of(cik)
+        if fin is None:
+            return False
+        numbers = self.names.with_old([cik])
+        any_ = False
+        for item in ("revenue", "operating_income") if profit else ("revenue",):
+            ways = parts.splits(self.conn, numbers, fin, item=item)
+            for when in ("quarter", "year") if by == "quarter" else ("year", "quarter"):
+                mine = sorted(
+                    (w for w in ways if w.by == when),
+                    key=lambda w: tuple(-x for x in parts.telling(w, question)),
+                )
+                mine = [w for w in mine if parts.telling(w, question)[1] or len(mine) == 1]
+                named = bool(mine) and parts.telling(mine[0], question)[0] > 0
+                for split in mine[: 1 if named or when != "year" or item != "revenue" else 2]:
+                    self._show_parts(cik, split, question)
+                    any_ = True
+        return any_
+
+    def _show_parts(self, cik: int, split: parts.Split, question: str) -> None:
+        name, what = short(self.names.name(cik)), parts.WHOLES[split.of].lower()
+        when = f"the {split.by} ended {day(split.end)}"
+        lines: list[Any] = [
+            (f"All of its {what} in {when}", [Figure("total", "amount", split.total)]),
+        ]
+        if split.ahead:
+            lines.append(
+                f"From the press release of {day(split.filed)}; SEC's own figures don't reach"
+                " that period yet."
+            )
+        whole = all(p.value > 0 or parts._REST.search(p.name) for p in split.parts)
+        for part in split.parts:
+            figures = [Figure("amount", "amount", part.value)]
+            if part.share is not None and whole:
+                figures.append(Figure(f"share of all {what}", "percent", part.share))
+            if part.change is not None:
+                figures.append(Figure("against a year before", "percent", part.change))
+            lines.append((part.name, figures))
+        source = self.pack.add_figures(
+            f"{self.label(cik)}: {what} by part, {when}, from the {split.form} filed"
+            f" {day(split.filed)}",
+            lines,
+            ciks=[cik],
+            date=split.filed,
+            url=split.url,
+        )
+        good = [p for p in split.parts if p.share is not None]
+        asked = [p for p in good if parts.shared(question, p.name)]
+        top = asked[0] if len(asked) == 1 else max(good, key=lambda p: p.value, default=None)
+        words = ""
+        if len(asked) != 1 and whole and len(good) > 1:
+            biggest = sorted(good, key=lambda p: -p.value)[:4]
+            words = (
+                f"**{biggest[0].name} is the biggest part of {whose(name)} {what} in {when}:"
+                f" {_part(biggest[0])}.** Then "
+                + ("come " if len(biggest) > 2 else "comes ")
+                + joined([f"{p.name}, {_part(p)}" for p in biggest[1:]])
+                + "."
+            )
+        elif top is not None and whole and top.share is not None:
+            size = f"{format_value('percent', top.share)}, or {format_value('amount', top.value)}"
+            words = (
+                f"**{top.name} made up {size}, of {whose(name)} {what} in {when}.**"
+                if asked
+                else f"**{top.name} is the biggest part of {whose(name)} {what}: {size}, in {when}.**"
+            )
+            if top.change is not None:
+                way = "down" if top.change < 0 else "up"
+                words += f" That is {way} {plain(top.change)} on a year before."
+            quick = max(
+                (p for p in good if p.change is not None and p.share >= 0.03),  # type: ignore[operator]
+                key=lambda p: p.change or 0,
+                default=None,
+            )
+            if quick is not None and quick is not top and (quick.change or 0) > 0:
+                words += f" {quick.name} grew fastest, by {plain(quick.change or 0)}."
+        self.pack.add_block(
+            "bars",
+            f"{name}: {what} by part, {when}",
+            {
+                "bars": [
+                    {
+                        "label": p.name,
+                        "value": p.value,
+                        "text": format_value("amount", p.value)
+                        + (
+                            f", {format_value('percent', p.share)}"
+                            if p.share is not None and whole
+                            else ""
+                        ),
+                    }
+                    for p in split.parts
+                ],
+                "unit": "amount",
+                "note": f"Of {format_value('amount', split.total)} in all. From the {split.form}"
+                f" filed {day(split.filed)}.",
+            },
+            [source],
+            words=words,
+        )
+
+    def filed_history(
+        self,
+        cik: int,
+        items: Sequence[str],
+        *,
+        by: str = "quarter",
+        since: int | None = None,
+        last: int | None = None,
+    ) -> None:
         fin = self._facts_of(cik)
         if fin is None:
             self.pack.miss(f"No filed figures for {self.label(cik)} are stored.")
             return
         revenue = {p.end: p.value for p in history.periods(fin, "revenue", by)}
+        asked_by = by
         for item in items:
             label = history.ITEMS[item]
             held = item in history.BALANCES
-            periods = history.periods(fin, item, by)[-(9 if by == "quarter" else 6) :]
+            by, every = _every(fin, item, asked_by)
+            if by != asked_by:
+                revenue = {p.end: p.value for p in history.periods(fin, "revenue", by)}
+            if last is not None and by == "year" and len(every) > 1:
+                first = every[max(0, len(every) - 1 - last)]
+            else:
+                first = _first_of(every, since) if since is not None else None
+            periods = every[-(9 if by == "quarter" else 6) :]
+            if first is not None:
+                counted = [p for p in every[-MOST_PERIODS:] if p.end >= first.end]
+                periods = counted if len(counted) > 2 else periods
             if not periods and item == "diluted_eps" and (each := self.per_share(cik)):
                 self.pack.add_figures(
                     f"{self.label(cik)}: earnings per share, from its yearly filing",
@@ -909,44 +1581,60 @@ class Lookups:
             if not periods:
                 self.pack.miss(f"{self.label(cik)} has no filed figure for {label.lower()}.")
                 continue
-            kind = "price" if item == "diluted_eps" else "amount"
+            kind = _kind(item)
+            means = history.WHAT_IT_IS.get(item, "")
             lines: list[Any] = [
                 f"{label} at the end of each {by}, from the balance sheets filed with SEC. Newest"
                 f" last. {history.WHAT_COUNTS[item]}"
                 if held
-                else f"{label} by {by}, as filed with SEC. Newest last."
+                else f"{label} by {by}, as filed with SEC. Newest last. {means}".strip()
             ]
             newer = self._newer_release(cik, periods[-1], by)
             if newer:
                 lines.append(newer)
             points, moved = [], ""
             tax = history.taxed(fin, by) if item == "net_income" else {}
-            parts = history.owed(fin, periods) if item == "total_debt" else {}
-            for p in periods:
-                before = next(
-                    (q for q in periods if 350 <= (p.end - q.end).days <= 380 and q.value > 0), None
+            debts = history.owed(fin, periods) if item == "total_debt" else {}
+            paid = (
+                {p.end: p.value for p in history.periods(fin, "dividends_paid", by)}
+                if item == "free_cash_flow"
+                else {}
+            )
+            behind = [
+                (
+                    _said(history.ITEMS[i]),
+                    {p.end: p.value for p in history.periods(fin, i, by)},
                 )
-                figures = [Figure(label, kind, p.value)]
+                for i in MADE_FROM.get(item, ())
+            ]
+            for p in periods:
+                figures = [Figure(label, "text", _amount(item, p.value))]
                 moved = ""  # the newest period's is the one said
-                if before is not None and p.value > 0:
-                    change = p.value / before.value - 1
-                    moved = f", {'down' if change < 0 else 'up'} {plain(change)} on a year before"
-                    figures.append(Figure("against a year before", "percent", change))
+                if change := _changed(item, _year_before(every, p), p):
+                    moved = f", {change[1]} on a year before"
+                    figures.append(Figure("against a year before" + change[2], *change[3:]))
                 if item in MARGINS and history.of_sales(p.value, revenue.get(p.end)):
                     figures.append(Figure(MARGINS[item], "percent", p.value / revenue[p.end]))
                 if p.end in tax:
                     before_tax, rate = tax[p.end]
                     figures.append(Figure("profit before tax", "amount", before_tax))
                     figures.append(Figure("share of it paid in tax", "percent", rate))
-                if p.end in parts:
-                    figures.append(Figure("of it borrowings", "amount", parts[p.end][0]))
-                    figures.append(Figure("of it finance leases", "amount", parts[p.end][1]))
-                note = " (worked out: the year less its first nine months)" if p.worked_out else ""
+                if p.end in debts:
+                    figures.append(Figure("of it borrowings", "amount", debts[p.end][0]))
+                    figures.append(Figure("of it finance leases", "amount", debts[p.end][1]))
+                figures += [Figure(w, "amount", v[p.end]) for w, v in behind if p.end in v]
+                figures += _cover(p.value, paid.get(p.end))
+                note = f" (worked out: {p.how})" if p.worked_out else ""
                 when = "At" if held else f"{by.capitalize()} ended"
                 lines.append((f"{when} {day(p.end)}{note}", figures))
                 points.append(
-                    {"label": day(p.end), "value": p.value, "text": format_value(kind, p.value)}
+                    {"label": day(p.end), "value": p.value, "text": _amount(item, p.value)}
                 )
+            pays = _pays(periods, paid, by) if paid else ""
+            start = first or (periods[0] if by == "year" and len(periods) > 2 else None)
+            whole = _overall(item, start, periods[-1], by) if start is not None else None
+            if whole is not None:
+                lines.append((whole[0], whole[1]))
             if item == "net_income":
                 lines += self._made_of(fin, by, {p.end for p in periods})
             source = self.pack.add_figures(
@@ -964,16 +1652,25 @@ class Lookups:
                     "unit": kind,
                     "note": f"As filed with SEC. {history.WHAT_COUNTS[item]}"
                     if held
-                    else "As filed with SEC.",
+                    else f"As filed with SEC. {means}".strip(),
                 },
                 [source],
-                words=f"**{short(self.names.name(cik))}'s {label.lower()}"
-                f" {'were' if item in PLURAL else 'was'} {points[-1]['text']}**"
-                f" on {points[-1]['label']}{moved}."
-                if held
-                else f"**{short(self.names.name(cik))}'s {label.lower()}"
-                f" {'were' if item in PLURAL else 'was'} {points[-1]['text']} in the newest {by}"
-                f" filed**, which ended {points[-1]['label']}{moved}.",
+                words=(
+                    _from_to(short(self.names.name(cik)), item, first, periods[-1], by, whole)
+                    if first is not None and whole is not None
+                    else f"**{short(self.names.name(cik))} made a net loss of"
+                    f" {format_value('amount', -periods[-1].value)} in the newest {by} filed**,"
+                    f" which ended {points[-1]['label']}."
+                    if item == "net_income" and periods[-1].value < 0
+                    else f"**{whose(short(self.names.name(cik)))} {_said(label)}"
+                    f" {'were' if item in PLURAL else 'was'} {points[-1]['text']}**"
+                    f" on {points[-1]['label']}{moved}."
+                    if held
+                    else f"**{whose(short(self.names.name(cik)))} {_said(label)}"
+                    f" {'were' if item in PLURAL else 'was'} {points[-1]['text']} in the newest {by}"
+                    f" filed**, which ended {points[-1]['label']}{moved}."
+                )
+                + pays,
             )
         if "total_debt" in items:
             self._new_notes(cik, fin)
@@ -1044,7 +1741,7 @@ class Lookups:
                 else ""
             )
             self.pack.searched.append(
-                f"Looked for {short(self.names.name(cik))}'s reasons in the"
+                f"Looked for {whose(short(self.names.name(cik)))} reasons in the"
                 f" {' and the '.join(x for x in (told_in, newer) if x)}. No older one is saved."
             )
 
@@ -1359,11 +2056,16 @@ class Lookups:
             self.pack.miss("The filing search isn't ready yet.")
             return []
         numbers = self.names.with_old(list(ciks)) if ciks is not None else None
-        parts = [p for s in sections or () for p in FILING_SECTIONS[s]] or None
+        in_ = [p for s in sections or () for p in FILING_SECTIONS[s]] or None
         where = {"ciks": numbers, "forms": forms or None, "since": since, "until": until}
         hits = self.index.search(
-            terms, sections=parts, limit=2 * limit, per_company=per_company, **where
+            terms, sections=in_, limit=2 * limit, per_company=per_company, **where
         )
+        if in_ is not None and len(hits) < limit:
+            # The part it was looked for in comes first; what is said elsewhere fills up.
+            seen = {h.id for h in hits}
+            more = self.index.search(terms, limit=2 * limit, per_company=per_company, **where)
+            hits += [h for h in more if h.id not in seen]
         filings, under = self.index.searched(**where)
         companies = len({self.names.current(c) for c in under})
         said = (

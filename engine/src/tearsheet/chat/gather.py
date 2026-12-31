@@ -6,18 +6,19 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
-from tearsheet.chat import compare, house
+from tearsheet.chat import compare, house, parts
 from tearsheet.chat.index import SearchIndex
 from tearsheet.chat.lookups import LEVELS, SECTIONS, Lookups
 from tearsheet.chat.names import Names
 from tearsheet.chat.pack import Item, Line, Pack, joined
 from tearsheet.chat.plan import ASKS_FOR_PE, MAX_COMPANIES, Plan
-from tearsheet.chat.stocks import Stock
+from tearsheet.chat.stocks import Stock, whose
 
 NOT_COVERED = "{} of the companies Tearsheet covers, which are those in the S&P 500."
 # What to ask when only something not covered was named.
@@ -126,6 +127,17 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
         out.stocks = [look.stock(c) for c in plan.ciks[:SIDE_BY_SIDE]]
     else:
         ciks, among = _screened(plan, look.names, conn)
+        if plan.want:
+            met = look.sifted(ciks, plan.want, among)
+            ciks = met.ciks
+            among = f"{among} that {met.meets}"
+            if not ciks:
+                block = look.pack.blocks[-1]
+                out.before += [
+                    Line("fact", block.words, list(block.source_ids), style="lead"),
+                    *_show(block),
+                ]
+                return out
         side = "" if plan.parts else plan.side
         screen = compare.screen(
             look,
@@ -173,6 +185,8 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
     out.before += _show(
         compare.table(look, out.stocks, items, columns, parts=screen.parts if screen else ())
     )
+    if plan.want and {t.name for t in plan.want.tests} - {"pe", "year_change"}:
+        out.before += _show(look.pack.blocks[0])  # what each met
     year = compare.year_chart(look, out.stocks, items)
     if screen is None:
         out.before += _show(compare.ranges(look, out.stocks, items))
@@ -231,13 +245,15 @@ def gather(
             index = look.index = SearchIndex(db_path, index_path)
             index.catch_up()
         scope, among = scope_of(plan, names, conn)
+        if (
+            len(plan.ciks) in (1, 2)
+            and "segments" not in plan.lookups
+            and _HOW_BIG.search(question)
+        ):
+            _guarded(look, "segments", lambda: _part_named(look, plan, question))
         for name in plan.lookups:
-            try:
-                _run(look, name, plan, scope, among, mode)
-            except Exception:  # noqa: BLE001 - the others can still answer
-                log.exception("a lookup for a question failed: %s", name)
-                pack.miss("Part of this couldn’t be looked up. The reason is in the engine log.")
-        if plan.ciks and "overview" not in plan.lookups:
+            _guarded(look, name, partial(_run, look, name, plan, scope, among, mode))
+        if plan.ciks and "overview" not in plan.lookups and "filter" not in plan.lookups:
             # Always at hand, so an answer about a company is never left without a figure.
             _overview(look, plan.ciks)
         return Gathered(
@@ -252,6 +268,46 @@ def gather(
         if look is not None:
             look.close()
         conn.close()
+
+
+def _guarded(look: Lookups, name: str, run: Callable[[], None]) -> None:
+    try:
+        run()
+    except Exception:  # noqa: BLE001 - the others can still answer
+        log.exception("a lookup for a question failed: %s", name)
+        look.pack.miss("Part of this couldn’t be looked up. The reason is in the engine log.")
+
+
+# About the size of something, which a part of the business can have (AWS, the iPhone).
+_HOW_BIG = re.compile(
+    r"\b(?:sales|revenues?|profits?|income|grow\w*|grew|how\s+(?:much|big|fast|well|is|are|has|have|did)|doing)\b",
+    re.I,
+)
+
+
+def _part_named(look: Lookups, plan: Plan, question: str) -> None:
+    """The split of a company's sales that has a part the question names in full."""
+    text = question
+    for start, end, _ in sorted(look.names.spans(question), reverse=True):
+        text = f"{text[:start]} {text[end:]}"
+    for cik in plan.ciks:
+        fin = look._facts_of(cik)
+        if fin is None:
+            continue
+        ways = parts.splits(look.conn, look.names.with_old([cik]), fin)
+        if any(parts.named_whole(w, text) for w in ways):
+            look.taken_apart(cik, text, by="quarter" if re.search(r"\bquarter", text, re.I) else "")
+
+
+def _those(among: str) -> str:
+    """The companies a scope covers, for "17 of the 60 …"."""
+    if among == "the S&P 500":
+        return "companies in the S&P 500"
+    if among == "your watchlist":
+        return "companies on your watchlist"
+    if among.startswith("S&P 500 "):
+        return f"{among[8:]} in the S&P 500"
+    return among.removeprefix("the ").lstrip("0123456789 ")
 
 
 def _key_figures(look: Lookups, stocks: Sequence[Stock]) -> list[Item]:
@@ -291,6 +347,10 @@ def _plain(look: Lookups, plan: Plan, question: str) -> list[Line]:
     whose = {i.id for i in items}
     shown = [b for b in look.pack.blocks if set(b.source_ids) and set(b.source_ids) <= whose]
     first = _with_words(_asked_for(look, plan)[:MOST_ASKED])
+    if "method" in plan.lookups:
+        first = [house.named_lead(stocks, items, question), *first]
+        for line in first[1:]:
+            line.style = None if line.style == "lead" else line.style
     if "rating_rules" in plan.lookups:
         first += house.changes(stocks, items)
         first += [line for b in shown if b.kind == "ranges" for line in _show(b)]
@@ -361,10 +421,40 @@ def _run(
         look.metrics(ciks[:MAX_COMPANIES], plan.measures or None, inputs=close_up)
     elif name == "rank" and plan.measures:
         covered = list(scope) if scope is not None else _index_members(look, plan.measures[0])
-        look.rank(plan.measures[0], covered, highest=plan.highest, count=plan.count, among=among)
+        look.rank(
+            plan.measures[0],
+            covered,
+            highest=plan.highest,
+            count=plan.count,
+            among=among,
+            both=plan.both,
+        )
+    elif name == "filter":
+        who = list(scope) if scope is not None else _index_members(look, "")
+        look.sifted(who, plan.want, _those(among))
+    elif name == "method":
+        look.method()
+    elif name == "segments":
+        profit = re.search(
+            r"\b(?:los(?:es|ing)\s+money|loss(?:es)?|profits?|profitable|income|earnings)\b",
+            plan.question,
+            re.I,
+        )
+        for cik in few[:FEW]:
+            quarter = re.search(r"\bquarter", plan.question, re.I)
+            if not look.taken_apart(
+                cik, plan.question, by="quarter" if quarter else "", profit=profit is not None
+            ):
+                look.pack.miss(
+                    f"No split of {whose(look.label(cik))} sales that adds up to its filed total"
+                    " was found in its newest filings."
+                )
     elif name == "history":
+        if len(few) > 1:
+            for item in plan.items[:3]:
+                look.together(few, item, by=plan.by, since=plan.start, grew=plan.grew)
         for cik in few:
-            look.filed_history(cik, plan.items, by=plan.by)
+            look.filed_history(cik, plan.items, by=plan.by, since=plan.start, last=plan.last)
         for cik in few if len(few) <= FEW else ():
             look.reasons(cik, plan.items, by=plan.by)
     elif name == "prices" and few:

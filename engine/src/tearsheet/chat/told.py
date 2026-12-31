@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from tearsheet.chat import history
+from tearsheet.chat import history, parts
 from tearsheet.normalize import Financials
 
 # How far the number of shares a profit per share gives may be from the number filed, or from the
@@ -162,3 +162,70 @@ def new_notes(conn: sqlite3.Connection, numbers: Sequence[int], since: date) -> 
             had = out[accession].notes if accession in out else ()
             out[accession] = NewNotes(date.fromisoformat(filed), accession, url, (*had, *kept))
     return sorted(out.values(), key=lambda n: n.filed)
+
+
+# A cash flow statement's lines for what is spent on plant and equipment, as companies that give
+# it a name of their own write them (ConocoPhillips, Verizon). The first kind found is used.
+_CAPEX = (
+    re.compile(r"\bcapital\s+(?:expenditures|spending)\b", re.I),
+    re.compile(
+        r"\b(?:additions?|purchases?)\s+(?:to|of)\s+(?:\w+\s+){0,3}?(?:property|properties|plant|equipment)\b",
+        re.I,
+    ),
+)
+_OPERATING = re.compile(
+    r"\bcash\s+(?:flows?\s+)?(?:provided|generated|from)\b.*\boperating\s+activities$", re.I
+)
+_FINANCING = re.compile(r"\bfinancing\s+activities\b", re.I)
+
+
+def capital_spending(
+    conn: sqlite3.Connection, numbers: Sequence[int], operating: Sequence[history.Period]
+) -> list[history.Period]:
+    """The years' capital spending from the cash flow statement in the newest yearly filing. Its
+    line for cash from operations has to be SEC's own figure, which also says each column's year."""
+    marks = ", ".join("?" * len(numbers))
+    found = conn.execute(
+        f"SELECT accession, filed FROM filing_companies WHERE cik IN ({marks}) AND form = '10-K'"
+        " AND filed IS NOT NULL ORDER BY filed DESC LIMIT 1",
+        tuple(numbers),
+    ).fetchone()
+    if found is None:
+        return []
+    wholes = [(p.start, p.end, p.value, "year") for p in operating]
+    for (text,) in conn.execute(
+        "SELECT text FROM paragraphs WHERE source_id = ? AND text LIKE '%operating activities%'"
+        " AND text LIKE '%financing activities%' ORDER BY rowid",
+        (found[0],),
+    ).fetchall():
+        rows = parts.rows(text)
+        at = next((n for n, (label, _) in enumerate(rows) if _OPERATING.search(label)), None)
+        if at is None:
+            continue
+        made = rows[at][1]
+        years = {n: hit for n, v in enumerate(made) if (hit := parts._match(v, wholes))}
+        if not years or len(years) < len(made):
+            continue
+        after = rows[at + 1 :]
+        end = next((n for n, (x, _) in enumerate(after) if _FINANCING.search(x)), len(after))
+        for words in _CAPEX:
+            spent = [
+                v
+                for label, v in after[:end]
+                if words.search(label) and len(v) == len(made) and all(x <= 0 for x in v)
+            ]
+            if spent:
+                return sorted(
+                    (
+                        history.Period(
+                            whole[0],
+                            whole[1],
+                            -sum(v[n] for v in spent) * scale,
+                            date.fromisoformat(found[1]),
+                            found[0],
+                        )
+                        for n, (whole, scale) in years.items()
+                    ),
+                    key=lambda p: p.end,
+                )
+    return []

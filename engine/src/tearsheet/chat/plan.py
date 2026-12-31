@@ -11,7 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from tearsheet.chat import history
+from tearsheet.chat import history, sift
 from tearsheet.chat.advice import (
     asked_side,
     asks_for_advice,
@@ -20,7 +20,13 @@ from tearsheet.chat.advice import (
     traded,
 )
 from tearsheet.chat.house import OWN
-from tearsheet.chat.lookups import CHART_DAYS, FILING_SECTIONS, FORMS, LEVELS, MEASURES, SECTIONS
+from tearsheet.chat.lookups import (
+    CHART_DAYS,
+    FILING_SECTIONS,
+    FORMS,
+    RANKED,
+    SECTIONS,
+)
 from tearsheet.chat.names import Names
 from tearsheet.chat.stocks import PARTS
 from tearsheet.chat.talk import INVESTING, PLAY
@@ -33,11 +39,14 @@ LOOKUPS = (
     "changes",
     "metrics",
     "rank",
+    "filter",
     "history",
+    "segments",
     "prices",
     "rating_rules",
     "watchlist",
     "track_record",
+    "method",
     "search_filings",
 )
 # "Apple or Nvidia?", and nothing more.
@@ -108,6 +117,16 @@ class Plan:
     sections: list[str] = field(default_factory=list)
     measures: list[str] = field(default_factory=list)
     highest: bool = True
+    # A ranking asked for from both ends ("which is best and which is worst?").
+    both: bool = False
+    # The conditions a list has to meet, read from the question's own words.
+    want: sift.Sift = field(default_factory=sift.Sift)
+    # The year or the number of years a question counts from ("since 2022", "last five years").
+    start: int | None = None
+    last: int | None = None
+    # About how a figure changed more than how big it is.
+    grew: bool = False
+    question: str = ""
     # A list to choose from: the rating it wants, or the score parts it is put in order by.
     side: str = "Buy"
     parts: list[str] = field(default_factory=list)
@@ -139,7 +158,15 @@ class Plan:
 
     def out(self) -> dict[str, Any]:
         """What was looked up, for the saved message."""
-        return {k: v for k, v in vars(self).items() if v not in (None, [], "", False)}
+        out = {
+            k: v
+            for k, v in vars(self).items()
+            if k not in ("want", "question") and v not in (None, [], "", False)
+        }
+        if self.want:
+            out["want"] = [f"{t.name} {'>' if t.over else '<'} {t.line:g}" for t in self.want.tests]
+            out["want"] += [f"rated {self.want.rating}"] if self.want.rating else []
+        return out
 
 
 def _known(values: Sequence[str], allowed: Any, limit: int) -> list[str]:
@@ -229,7 +256,18 @@ def resolve(
         unknown = []
     kind = draft.kind if draft.kind in KINDS and draft.kind != "chat" else "data"
     lookups = _known(draft.lookups, LOOKUPS, MAX_LOOKUPS)
-    if (
+    how = asks_how(question)
+    want = _wanted(question, names, lookups) if not how and not unknown else sift.Sift()
+    several = len(in_play) > 1 and _POINTS_BACK.search(question) is not None
+    if want and (found or (_POINTS_BACK.search(question) and not several)):
+        want = sift.Sift()  # one company's own figures, not a list to test
+    if how:
+        kind = "data"
+        lookups = [*(["rating_rules"] if found else []), "method"]
+    elif want and not asks_for_advice(question):
+        kind = "data"
+        lookups = ["filter", *(["search_filings"] if "search_filings" in lookups else [])]
+    elif (
         asks_for_advice(question)
         or (len(found) > 1 and _ONE_OR_OTHER.match(question))
         or ("screen" in lookups and not found and not unknown)
@@ -245,7 +283,13 @@ def resolve(
     scope = draft.scope if draft.scope in ("named", "watchlist", "sector", "index", "none") else ""
     if scope == "sector" and sector is None:
         scope = "named"
-    if own:
+    if how and not found:
+        scope = "none"
+    elif want and kind == "data" and not several:
+        sector = _sector_in(question, names) or sector
+        listed_ = re.search(r"\bwatch\s?list\b", question, re.I) or scope == "watchlist"
+        scope = "watchlist" if listed_ else "sector" if sector else "index"
+    elif own:
         sector, scope = None, "index"
     elif kind == "advice" and not found:
         sector = sector or _sector_in(question, names)
@@ -256,7 +300,13 @@ def resolve(
         elif scope != "watchlist":
             # "What should I buy?" asks for a list. "Should I buy it?" is about the one before.
             scope = "named" if _POINTS_BACK.search(question) else "index"
-    if not found and not unknown and kind in ("data", "advice") and scope in ("named", "none", ""):
+    if (
+        not found
+        and not unknown
+        and not how
+        and kind in ("data", "advice")
+        and (scope in ("named", "none", "") or (want and several))
+    ):
         # "What about its margins?": the company open on screen, or the ones just talked about.
         found = [shown] if shown is not None else list(in_play)
         if not found and kind == "advice":
@@ -277,8 +327,14 @@ def resolve(
         sector=sector,
         lookups=[x for x in lookups if x != "screen"],
         sections=_known(draft.sections, SECTIONS, 4),
-        measures=_known(draft.measures, {**MEASURES, **LEVELS}, 8),
+        measures=_known(draft.measures, RANKED, 8),
         highest=draft.order != "lowest",
+        both=_BOTH_ENDS.search(question) is not None,
+        want=want,
+        start=_since_year(question),
+        last=_last_years(question),
+        grew=_GREW.search(question) is not None,
+        question=question,
         side=side,
         guessed=guessed,
         own=own,
@@ -293,8 +349,12 @@ def resolve(
         if listed
         else [],
         count=max(1, min(int(draft.count or (5 if listed else 10)), 25)),
-        items=_known(draft.items, history.ITEMS, 4),
-        by=draft.by if draft.by in ("quarter", "year") else "quarter",
+        items=_known(draft.items, history.ITEMS, 5),
+        by="year"
+        if _FULL_YEAR.search(question) and not re.search(r"\bquarter", question, re.I)
+        else draft.by
+        if draft.by in ("quarter", "year")
+        else "quarter",
         span=draft.span if draft.span in CHART_DAYS else "year",
         terms=[t.strip()[:60] for t in draft.search_terms if isinstance(t, str) and t.strip()][
             :MAX_TERMS
@@ -411,6 +471,11 @@ def _complete(plan: Plan, question: str) -> None:
     """Fill what a lookup needs and the planner left out, and drop what can't run."""
     if plan.kind != "data":
         return
+    if "method" in plan.lookups or "filter" in plan.lookups and plan.want:
+        if "search_filings" in plan.lookups and not plan.terms:
+            plan.lookups.remove("search_filings")
+        return
+    plan.lookups = [x for x in plan.lookups if x != "filter"]
     if plan.unknown and not plan.ciks and plan.scope == "named":
         # Only a company nobody here knows: searching every other one would answer another
         # question.
@@ -427,15 +492,170 @@ def _complete(plan: Plan, question: str) -> None:
     if "report_section" in plan.lookups and not plan.sections:
         plan.sections = ["business", "results", "risks"]
     add_balances(plan, question)
+    add_named(plan, question)
+    if plan.ciks and len(plan.ciks) <= 3 and _BY_PART.search(question):
+        if "segments" not in plan.lookups:
+            plan.lookups = ["segments", *plan.lookups][:MAX_LOOKUPS]
+        plan.lookups.sort(key=lambda x: x != "segments")
     if "history" in plan.lookups and not plan.items:
         plan.items = ["revenue", "net_income"]
     if "rank" in plan.lookups and not plan.measures:
         plan.measures = ["score_percentile"]
+    if "metrics" in plan.lookups and plan.measures:
+        # Figures only a ranking works out; a named company's come with its history and overview.
+        plan.measures = [
+            m for m in plan.measures if m not in sift.FIGURES or "rank" in plan.lookups
+        ]
+        if not plan.measures:
+            plan.lookups.remove("metrics")
+            plan.lookups = plan.lookups or ["overview"]
+    if (plan.start or plan.last) and "history" in plan.lookups:
+        years = plan.last or date.today().year - (plan.start or 0)
+        plan.by = "year" if years >= 2 else plan.by
     if plan.scope == "watchlist" and not {"watchlist", "search_filings", "rank"} & set(
         plan.lookups
     ):
         plan.lookups.insert(0, "watchlist")
 
+
+_HOW = re.compile(
+    r"\bhow\s+(?:do|does|did|are|is|can|would)\s+(?:you|it|this|the\s+app|tearsheet|(?:the\s+|your\s+|these\s+|those\s+)?(?:ratings?|scores?))\b"
+    r"(?=.*\b(?:decid\w*|rat(?:e|es|ed|ing|ings)|scor\w+|work(?:ed|s)?\s+(?:it\s+|this\s+|them\s+)?out|calculat\w*|com(?:e|es)\s+up|pick\w*|choos\w*|judg\w*|determin\w*|mak(?:e|es)|made|set|figur\w+|know|tell)\b)"
+    r"(?=.*\b(?:buy|sell|hold|ratings?|scores?|rate|stocks?)\b)"
+    r"|\b(?:is|are)\s+(?:it|this|that|the\s+(?:ratings?|scores?)|your\s+(?:ratings?|scores?)|these|they)\s+(?:all\s+)?(?:just\s+|only\s+|really\s+)?(?:an?\s+)?(?:ai|chatgpt|claude|guess\w*|made\s+up|random)\b"
+    r"|\bwhat\s+(?:makes|counts\s+as|does\s+it\s+take\s+(?:for|to))\b.{0,40}\b(?:a|an|be)\s+(?:a\s+|an\s+)?(?:buy|sell|hold)\b"
+    r"|\b(?:how|what)\b.{0,30}\b(?:rating|score|scoring)\s+(?:system|method|rules?|works?|based\s+on|mean)\b",
+    re.I,
+)
+
+
+def asks_how(question: str) -> bool:
+    """Whether a question is about how ratings are decided, not about what to do."""
+    return _HOW.search(question) is not None and not re.search(
+        r"\b(?:i|we)\s+(?:should|buy|sell)\b|\bshould\s+i\b|\bhow\s+(?:often|many|accurate)\b",
+        question,
+        re.I,
+    )
+
+
+def _wanted(question: str, names: Names, lookups: Sequence[str]) -> sift.Sift:
+    """The conditions a question sets on a list of companies."""
+    a_list = _LISTED.search(question) or _A_LIST.search(question) or _sector_in(question, names)
+    if not a_list or _A_MEANING.search(question) or _HISTORICAL.search(question):
+        return sift.Sift()
+    want = sift.read(question)
+    rated = _RATED.search(question)
+    if want and rated is not None and not _NOT_TODAY.search(question.replace("last", "")):
+        want.rating = (rated.group(1) or rated.group(2)).capitalize()
+    return want
+
+
+# About another time than now or the last full year, which no saved list can answer.
+_HISTORICAL = re.compile(
+    r"\b(?:each|every)\s+year\b|\bfor\s+(?:\w+\s+)?(?:\w+\s+)?years\b|\b(?:last|past)\s+(?:\d+|two|three|four|five|ten|few|several)\s+years\b"
+    r"|\bsince\s+(?:19|20)\d\d\b|\bnext\s+(?:year|quarter)\b|\bin\s+(?:19|20)\d\d\b|\b(?:last|past|latest|this)\s+quarter\b",
+    re.I,
+)
+_BOTH_ENDS = re.compile(
+    r"\b(?:best|highest|strongest|top|most|biggest|cheapest|safest)\b.*\b(?:worst|lowest|weakest|bottom|least|smallest|priciest|riskiest)\b"
+    r"|\b(?:worst|lowest|weakest|bottom|least|smallest)\b.*\b(?:best|highest|strongest|top|most|biggest)\b",
+    re.I,
+)
+_GREW = re.compile(
+    r"\bgr(?:ow\w*|ew)\b|\b(?:faster|fastest|slower|slowest|quicker|quickest)\b|\bincreas\w+|\brais\w+",
+    re.I,
+)
+_NUMBERS = {
+    w: n for n, w in enumerate("one two three four five six seven eight nine ten".split(), 1)
+}
+
+
+def _since_year(question: str) -> int | None:
+    """The year a question counts from: "since 2022", "between 2021 and 2024", "from 2020"."""
+    found = re.search(
+        r"\b(?:since|from|after|starting(?:\s+in)?|between|versus|vs\.?|compared\s+(?:to|with))\s+(?:the\s+)?"
+        r"(?:(?:end|start|beginning)\s+of\s+)?(?:fiscal\s+|fy\s?)?(20[012]\d)\b",
+        question,
+        re.I,
+    )
+    return int(found.group(1)) if found else None
+
+
+def _last_years(question: str) -> int | None:
+    found = re.search(
+        r"\b(?:last|past|previous)\s+(\d{1,2}|"
+        + "|".join(_NUMBERS)
+        + r")\s+(?:fiscal\s+|full\s+)?years?\b"
+        r"|\b(\d{1,2}|" + "|".join(_NUMBERS) + r")\s+years?\s+ago\b",
+        question,
+        re.I,
+    )
+    if found is None:
+        return None
+    said = (found.group(1) or found.group(2)).lower()
+    count = _NUMBERS.get(said) or int(said)
+    return count if 2 <= count <= 10 else None
+
+
+# Figures as filed that a question can name, for when the planner left one out.
+_NAMED: tuple[tuple[str, str], ...] = (
+    ("free_cash_flow", r"free\s+cash\s+flows?(?!\s+yield)|\bfcf\b(?!\s+yield)"),
+    ("buybacks", r"buy-?backs?|b(?:uy|uys|uying|ought)\s+back|repurchas\w+"),
+    ("share_count", r"share\s+counts?|(?:number|amount)\s+of\s+shares|shares\s+outstanding|(?:fewer|more)\s+shares\b"),
+    ("loan_losses", r"bad\s+(?:loans?|debts?)|(?:loan|credit)\s+loss(?:es)?|provisions?\s+for|provisions?\b(?=.*\bloans?\b)|loan\s+provisions?"),
+    ("research_spending", r"r\s?&\s?d\b|research\s+(?:and|&)\s+development|research\s+(?:spend\w*|budget|costs?)|spen\w+\s+(?:\w+\s+){0,2}?(?:on|in)\s+research"),
+    ("gross_margin", r"gross\s+(?:profit\s+)?margins?"),
+    ("gross_profit", r"gross\s+profits?(?!\s+margin)"),
+    ("net_margin", r"net\s+(?:profit\s+)?margins?"),
+)  # fmt: skip
+_A_MARGIN = re.compile(r"(?<!gross\s)(?<!net\s)(?:operating\s+|profit\s+)?\bmargins?\b", re.I)
+
+
+_FULL_YEAR = re.compile(
+    r"\b(?:last|this|past|previous|prior|full|fiscal|each|every|per|a)\s+(?:full\s+|fiscal\s+)?year\b(?!\s+(?:ago|earlier|before))"
+    r"|\b(?:yearly|annual(?:ly)?)\b",
+    re.I,
+)
+_BY_PART = re.compile(
+    r"\b(?:which|what)\s+(?:part|side|half|business|unit|area|bit)s?\s+(?:of|is|are|makes?|loses?|grew|brings?|does)\b"
+    r"|\b(?:segments?|divisions?|business\s+(?:lines?|units?)|breakdown|break\s+down|product\s+lines?|by\s+(?:product|region|country|geograph\w+))\b"
+    r"|\b(?:share|percent(?:age)?|part|portion|proportion|fraction|how\s+much|%|most|majority|half)\s+of\s+(?!all\b)(?:[\w.&'’]+\s+){0,3}?(?:sales|revenues?|profits?|income|business|money)\s+(?:comes?|came|is|are|was|from|does|do|did)\b"
+    r"|\b(?:makes?|made|earns?|gets?)\s+(?:(?:most|all|half|much)\s+of\s+)?(?:its|their|the)\s+money\b"
+    r"|\bwhere\s+(?:does|do|did)\b.{0,40}\b(?:money|sales|revenues?|profits?)\s+come\s+from\b"
+    r"|\b(?:sales|revenues?|profits?|money|income)\s+(?:comes?|came|coming)\s+from\b",
+    re.I,
+)
+
+
+def add_named(plan: Plan, question: str) -> None:
+    """The filed figures the question names, first, whatever the planner chose."""
+    if plan.kind != "data" or not plan.ciks or len(plan.ciks) > SIX or _IN_FILINGS.search(question):
+        return
+    wanted = [i for i, words in _NAMED if re.search(rf"\b(?:{words})", question, re.I)]
+    over_time = plan.start or plan.last or _OVER_TIME.search(question)
+    if _A_MARGIN.search(question) and (
+        over_time or ("history" in plan.lookups and "operating_margin" not in plan.measures)
+    ):
+        wanted.append("operating_margin")
+        if not re.search(r"\boperating\s+(?:income|profits?)\b", question, re.I):
+            plan.items = [i for i in plan.items if i != "operating_income"]
+    if "net_margin" in wanted and not re.search(r"\bnet\s+(?:income|profits?)\b", question, re.I):
+        plan.items = [i for i in plan.items if i != "net_income"]
+    if "free_cash_flow" in wanted:
+        plan.items = [i for i in plan.items if i not in ("operating_cash_flow", "capital_spending")]
+        if len(plan.ciks) > 1:  # "does it cover the dividend?" is said beside each
+            plan.items = [i for i in plan.items if i != "dividends_paid"]
+    if not wanted:
+        return
+    if {"buybacks", "share_count"} & set(wanted) and not re.search(r"\bquarter", question, re.I):
+        plan.by = "year"  # bought in lumps, so a quarter says little
+    if "history" not in plan.lookups:
+        plan.items = []
+        plan.lookups = ["history", *plan.lookups][:MAX_LOOKUPS]
+    plan.items = list(dict.fromkeys([*wanted, *plan.items]))[:5]
+
+
+SIX = 6
 
 _LISTED = re.compile(r"\b(?:stocks?|compan(?:y|ies)|shares|names)\b", re.I)
 _RANKED = re.compile(r"\b(?:best|worst|top|safest|strongest|weakest|riskiest)\b", re.I)

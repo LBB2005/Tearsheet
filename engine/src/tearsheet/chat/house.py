@@ -13,7 +13,7 @@ from tearsheet.chat.advice import asked_side
 from tearsheet.chat.compare import LITTLE_DEBT, Screen, pe_cell
 from tearsheet.chat.lookups import TRACK_RECORD, Lookups, day
 from tearsheet.chat.pack import Item, Line, joined
-from tearsheet.chat.stocks import PARTS, Stock, plain
+from tearsheet.chat.stocks import PARTS, Stock, plain, whose
 from tearsheet.render import format_value
 
 OLD_DAYS = 45
@@ -92,7 +92,7 @@ def opened(line: Line, question: str, stocks: Sequence[Stock], *, own: bool = Fa
         more = "That depends on your own money and plans, which it doesn't know."
     elif _FORECAST.search(question):
         first = (
-            f"Nobody can know where {who}'s price will go, and Tearsheet makes no guess."
+            f"Nobody can know where {whose(who)} price will go, and Tearsheet makes no guess."
             if who
             else "Nobody can know which stock will do best, and Tearsheet makes no guess."
         )
@@ -245,7 +245,7 @@ NEAR = 0.1  # a price this close to the middle of the range is neither
 def _one(s: Stock, side: str, *, valued: bool = False) -> str:
     if valued and s.to_middle is not None:
         looks = "above" if s.to_middle < -NEAR else "below" if s.to_middle > NEAR else "close to"
-        head = f"**{s.name}'s price is {looks} Tearsheet's estimate.**"
+        head = f"**{whose(s.name)} price is {looks} Tearsheet's estimate.**"
         head += f" Its rules rate it a {s.rating}."
     elif side and s.rating == side:
         head = f"**Tearsheet's rules say {side}.**"
@@ -553,7 +553,7 @@ def careful(
             )
     for s in stocks:
         if s.range_fault:
-            say(f"**{s.name}'s price range is left out.** {_up(s.range_fault)}.", of[s.cik])
+            say(f"**{whose(s.name)} price range is left out.** {_up(s.range_fault)}.", of[s.cik])
     wide = [s for s in stocks if s.has_range and s.low and s.high and s.high / s.low >= WIDE]
     if wide:
         s = max(wide, key=lambda s: s.high / s.low)  # type: ignore[operator]

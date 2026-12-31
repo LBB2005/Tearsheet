@@ -48,6 +48,13 @@ def short(name: str) -> str:
     return name
 
 
+def whose(name: str) -> str:
+    """A name with its 's: "Visa's", "Starbucks'", and "Lowe's" as it is."""
+    if name.endswith(("'s", "’s")):
+        return name
+    return f"{name}'" if name.endswith("s") else f"{name}'s"
+
+
 def signed(value: float | None) -> str:
     """A change with its sign: "+4.1%", "−4.1%"."""
     if value is None:

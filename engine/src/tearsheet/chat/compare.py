@@ -9,7 +9,7 @@ from typing import Any
 
 from tearsheet.chat.lookups import Lookups, day
 from tearsheet.chat.pack import Block, Figure, Item, Line, joined
-from tearsheet.chat.stocks import PARTS, Stock, plain, signed
+from tearsheet.chat.stocks import PARTS, Stock, plain, signed, whose
 from tearsheet.render import format_value
 
 SCORE_NOTE = "Score is out of a hundred, against similar companies."
@@ -230,9 +230,7 @@ def dividends(look: Lookups, stocks: Sequence[Stock]) -> tuple[Block, Line] | No
     )
     text = "**The last full year's dividends are below.**"
     if len(yields) == len(stocks) == 1:
-        text = (
-            f"**{yields[0][1]}'s dividend comes to {plain(yields[0][0])} a year at today's price.**"
-        )
+        text = f"**{whose(yields[0][1])} dividend comes to {plain(yields[0][0])} a year at today's price.**"
     elif len(yields) == len(stocks):
         (most, first), *others = sorted(yields, key=lambda y: -y[0])
         rest = joined([f"{plain(rate)} at {name}" for rate, name in others])

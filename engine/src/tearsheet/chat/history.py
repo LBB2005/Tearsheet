@@ -5,15 +5,29 @@ not filed on its own; it is the year less the first nine months, and says so."""
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
 
+from tearsheet.data.prices import split_factor_after
 from tearsheet.data.sec import merge_company_facts
-from tearsheet.normalize import PER_SHARE_ITEMS, Financials, _is_annual, _is_quarter
+from tearsheet.normalize import (
+    AVERAGE,
+    BASIC_SHARES_TAGS,
+    FLOW,
+    PER_SHARE_ITEMS,
+    REIT_REVENUE,
+    Financials,
+    Value,
+    _is_annual,
+    _is_quarter,
+    _refiled,
+    _split_ratio,
+)
 from tearsheet.rawstore import RawStore
 
 FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
@@ -29,8 +43,38 @@ WHAT_COUNTS = {
     "cash": "Cash with the investments that can be sold within a year.",
     "cash_only": "Cash alone, without any investments.",
 }
-# The items that can be asked for, in plain words: filed income and cash-flow lines, and the
-# balances above.
+# Lines the ratings make no use of, so the rules' reader has no name for them. The first tag with
+# the newest figure is read.
+MORE_LINES: dict[str, tuple[str, ...]] = {
+    "gross_profit": ("GrossProfit",),
+    "research_spending": (
+        "ResearchAndDevelopmentExpense",
+        "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost",
+    ),
+    "buybacks": ("PaymentsForRepurchaseOfCommonStock", "PaymentsForRepurchaseOfEquity"),
+    "loan_losses": (
+        "ProvisionForLoanLeaseAndOtherLosses",
+        "ProvisionForLoanAndLeaseLosses",
+        "ProvisionForLoanLossesExpensed",
+        "FinancingReceivableExcludingAccruedInterestCreditLossExpenseReversal",
+        "FinancingReceivableCreditLossExpenseReversal",
+    ),
+    "share_count": (*AVERAGE["diluted_shares"], *BASIC_SHARES_TAGS),
+}
+# Worked out from two filed lines of the same period: a profit over the sales it came from.
+MARGIN_OF = {
+    "gross_margin": "gross_profit",
+    "operating_margin": "operating_income",
+    "net_margin": "net_income",
+}
+# In shares of the day, so a split since a figure was filed has to be allowed for.
+SPLIT_DOWN, SPLIT_UP = frozenset(PER_SHARE_ITEMS), frozenset({"share_count"})
+THREE_FOR_TWO = 0.02
+MOST_FOR_ONE = 20  # above it, a filing's own slip rather than a split
+# Averages: the quarters' don't add up to the year's.
+_NOT_SUMS = SPLIT_DOWN | SPLIT_UP
+# The items that can be asked for, in plain words: filed income and cash-flow lines, those worked
+# out from them, and the balances above.
 ITEMS = {
     "revenue": "Revenue",
     "operating_income": "Operating income",
@@ -41,7 +85,24 @@ ITEMS = {
     "stock_based_pay": "Pay in shares",
     "dividends_paid": "Dividends paid",
     "interest_expense": "Interest expense",
+    "gross_profit": "Gross profit",
+    "research_spending": "Research and development",
+    "free_cash_flow": "Free cash flow",
+    "buybacks": "Spending on buying back its own shares",
+    "share_count": "Share count (the average over the period)",
+    "loan_losses": "Money set aside for bad loans",
+    "gross_margin": "Gross margin",
+    "operating_margin": "Operating margin",
+    "net_margin": "Net margin",
     **BALANCES,
+}
+WHAT_IT_IS = {
+    "free_cash_flow": "Cash from operations less capital spending.",
+    "share_count": "In today's shares, with those that options and the like could add.",
+    "loan_losses": "The filings call it the provision for credit losses.",
+    "gross_margin": "Gross profit over revenue.",
+    "operating_margin": "Operating income over revenue.",
+    "net_margin": "Net income over revenue.",
 }
 
 
@@ -53,9 +114,56 @@ class Period:
     filed: date
     accession: str
     worked_out: bool = False
+    how: str = "the year less its first nine months"
 
 
-def _stored(conn: sqlite3.Connection, raw_dir: Path, cik: int) -> dict[str, Any] | None:
+class Filed(Financials):
+    """The rules' reader with the splits it has no need of: one from before the last few years,
+    and three new shares for two. A share count filed again for the same period shows them."""
+
+    def __init__(self, facts: dict[str, Any], *, as_of: date, **how: Any):
+        super().__init__(facts, as_of=as_of, **how)
+        # Years read from a filing's own statement, for a line the company gives a name of its own.
+        self.from_text: dict[str, list[Period]] = {}
+        # Those already known, as the change between two filings.
+        base = super()._split_factor
+        self._older: list[tuple[date, date, float]] = []
+        named = facts.get("facts", {}).get("us-gaap") or {}
+        told = []
+        for tag in (*AVERAGE["diluted_shares"], *BASIC_SHARES_TAGS):
+            rows = ((named.get(tag) or {}).get("units") or {}).get("shares") or []
+            for first, last, ratio in _refiled(rows, as_of):
+                told.append((first, last, ratio / (base(first, as_of) / base(last, as_of))))
+        # The filings closest together first: a pair further apart can hold two splits.
+        for first, last, ratio in sorted(told, key=lambda x: (x[1] - x[0], x[1])):
+            near = [x for x in self._older if max(first, x[0]) < min(last, x[1])]
+            if near and abs(ratio / math.prod(x[2] for x in near) - 1) <= THREE_FOR_TWO:
+                continue
+            for a, b, size in near:
+                if first <= a and b <= last:
+                    ratio /= size
+            size = 1.5 if abs(ratio / 1.5 - 1) <= THREE_FOR_TWO else _split_ratio(ratio)
+            if size is None or size == 1.0 or not 1 / MOST_FOR_ONE <= size <= MOST_FOR_ONE:
+                continue
+            # Every pair that shows one split holds the day it came in.
+            for n, (a, b, known) in enumerate(self._older):
+                if abs(size / known - 1) <= THREE_FOR_TWO and max(first, a) < min(last, b):
+                    self._older[n] = (max(first, a), min(last, b), known)
+                    break
+            else:
+                self._older.append((first, last, size))
+
+    def _split_factor(self, filed: date, up_to: date) -> float:
+        factor = super()._split_factor(filed, up_to)
+        for first, last, size in self._older:
+            if filed <= first and last <= up_to:
+                factor *= size
+        return factor
+
+
+def _stored(
+    conn: sqlite3.Connection, raw_dir: Path, cik: int, only: frozenset[str] | set[str] = frozenset()
+) -> dict[str, Any] | None:
     row = conn.execute(
         "SELECT raw_hash FROM fetch_log WHERE request_key = ? ORDER BY fetched_at DESC LIMIT 1",
         (FACTS_URL.format(cik=cik),),
@@ -66,7 +174,12 @@ def _stored(conn: sqlite3.Connection, raw_dir: Path, cik: int) -> dict[str, Any]
         found = json.loads(RawStore.read(raw_dir, row[0]))
     except (OSError, ValueError):
         return None
-    return found if isinstance(found, dict) else None
+    if not isinstance(found, dict):
+        return None
+    if only:
+        lines = (found.get("facts") or {}).get("us-gaap") or {}
+        found["facts"] = {"us-gaap": {t: v for t, v in lines.items() if t in only}}
+    return found
 
 
 def facts_of(
@@ -77,18 +190,29 @@ def facts_of(
     today: date,
     older: Sequence[int] = (),
     reit: bool = False,
+    splits: dict[date, float] | None = None,
+    only: Sequence[str] = (),
 ) -> Financials | None:
     """The newest stored company-facts file, read as of today, with the figures the company
-    filed under its older SEC numbers."""
-    facts = _stored(conn, raw_dir, cik)
+    filed under its older SEC numbers. `only` keeps the lines these items are read from, which
+    is quicker when hundreds of companies are read."""
+    kept = {t for i in only for t in (*MORE_LINES.get(i, ()), *FLOW.get(i, ()))}
+    kept |= set(REIT_REVENUE) if "revenue" in only else set()
+    facts = _stored(conn, raw_dir, cik, kept)
     for old in older:
-        before = _stored(conn, raw_dir, old)
+        before = _stored(conn, raw_dir, old, kept)
         if before is not None:
             facts = merge_company_facts(facts, before) if facts is not None else before
     if facts is None:
         return None
+    known = splits or {}
     try:
-        return Financials(facts, as_of=today, reit=reit)
+        return Filed(
+            facts,
+            as_of=today,
+            reit=reit,
+            split_factor=lambda after, up_to: split_factor_after(known, after, up_to=up_to),
+        )
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
 
@@ -97,9 +221,40 @@ def _nine_months(start: date, end: date) -> bool:
     return 260 <= (end - start).days <= 285
 
 
+def _tags(fin: Financials, item: str) -> tuple[str, ...]:
+    return MORE_LINES.get(item) or fin._flow_tags(item)
+
+
 def quarters(fin: Financials, item: str) -> list[Period]:
     """An item's quarters, oldest first, all from one tag: the one with the newest quarter."""
-    return _quarters_of(fin, fin._candidates(fin._flow_tags(item)), item)
+    return _quarters_of(fin, fin._candidates(_tags(fin, item)), item)
+
+
+# Cash flows are filed for the year so far, so a second or third quarter is what that grew by.
+_SO_FAR = (
+    ((165, 195), (80, 100), "the first six months less the first three"),
+    ((250, 285), (165, 195), "the first nine months less the first six"),
+)
+
+
+def _from_the_year_so_far(facts: Sequence[Any], found: dict[date, Period]) -> None:
+    for whole, part, how in _SO_FAR:
+        for f in facts:
+            if f.end in found or not whole[0] <= (f.end - f.start).days <= whole[1]:
+                continue
+            first = next(
+                (
+                    g
+                    for g in facts
+                    if abs((g.start - f.start).days) <= 7
+                    and part[0] <= (g.end - g.start).days <= part[1]
+                ),
+                None,
+            )
+            if first is not None:
+                found[f.end] = Period(
+                    first.end, f.end, f.value - first.value, f.filed, f.accn, True, how
+                )
 
 
 def _quarters_of(fin: Financials, tags: Sequence[str], item: str = "") -> list[Period]:
@@ -111,7 +266,8 @@ def _quarters_of(fin: Financials, tags: Sequence[str], item: str = "") -> list[P
             for f in facts
             if _is_quarter(f.start, f.end)
         }
-        if item not in PER_SHARE_ITEMS:  # quarters' per-share figures don't add up to the year's
+        if item not in _NOT_SUMS:  # quarters' per-share figures don't add up to the year's
+            _from_the_year_so_far(facts, found)
             for year in (f for f in facts if _is_annual(f.start, f.end)):
                 part = next(
                     (
@@ -131,18 +287,38 @@ def _quarters_of(fin: Financials, tags: Sequence[str], item: str = "") -> list[P
     return best
 
 
+def _annual(fin: Financials, item: str) -> list[Value]:
+    """The fiscal years of one tag, oldest first: for the lines above, as the rules' reader does
+    for its own."""
+    if item not in MORE_LINES:
+        return fin.annual(item)
+    best: list[Value] = []
+    for tag in fin._candidates(MORE_LINES[item]):
+        mine = [
+            Value(item, f.value, tag, f.end, f.filed, f.start, f.accn)
+            for f in fin._facts(tag)
+            if f.start and _is_annual(f.start, f.end)
+        ]
+        if mine and (not best or mine[-1].end > best[-1].end):
+            best = mine
+    return best
+
+
 def years(fin: Financials, item: str) -> list[Period]:
     """An item's fiscal years, oldest first. Some companies (Amazon) also file the twelve months
     up to every quarter: those are left out, so no two years overlap."""
+    if told := getattr(fin, "from_text", {}).get(item):
+        return list(told)
+    filed = _annual(fin, item)
     found = [
         Period(v.start, v.end, v.value, v.filed, v.accn)
-        for v in sorted(fin.annual(item), key=lambda v: v.end, reverse=True)
+        for v in sorted(filed, key=lambda v: v.end, reverse=True)
         if v.start
     ]
     if not found:
         return []
     # A fiscal year starts on the day the newest nine months to date were counted from.
-    tag = fin.annual(item)[-1].tag
+    tag = filed[-1].tag
     nine = [f.start for f in fin._facts(tag) if f.start and _nine_months(f.start, f.end)]
     first = next((n for n, y in enumerate(found) if nine and _same_day(y.start, max(nine))), 0)
     kept = [found[first]]
@@ -297,9 +473,72 @@ def balances(fin: Financials, item: str, by: str) -> list[Period]:
 
 
 def periods(fin: Financials, item: str, by: str) -> list[Period]:
+    """An item's quarters or years, oldest first, in today's shares when it is a count of them or
+    a figure for one."""
     if item in BALANCES:
         return balances(fin, item, by)
-    return (quarters if by == "quarter" else years)(fin, item)
+    if item == "free_cash_flow":
+        return _free_cash(fin, by)
+    if item in MARGIN_OF:
+        return _margins(fin, MARGIN_OF[item], by)
+    found = (quarters if by == "quarter" else years)(fin, item)
+    if item in SPLIT_DOWN:
+        return [replace(p, value=p.value / fin._split_factor(p.filed, fin.as_of)) for p in found]
+    if item in SPLIT_UP:
+        return [
+            replace(p, value=p.value * fin._split_factor(p.filed, fin.as_of))
+            for p in _in_scale(fin, found, by)
+        ]
+    return found
+
+
+def _paired(fin: Financials, a: str, b: str, by: str) -> list[tuple[Period, Period]]:
+    """Two items' figures for the same periods, oldest first."""
+    read = quarters if by == "quarter" else years
+    others = {p.end: p for p in read(fin, b)}
+    return [
+        (p, others[p.end])
+        for p in read(fin, a)
+        if p.end in others and abs((others[p.end].start - p.start).days) <= 7
+    ]
+
+
+def _free_cash(fin: Financials, by: str) -> list[Period]:
+    return [
+        replace(made, value=made.value - spent.value, filed=max(made.filed, spent.filed))
+        for made, spent in _paired(fin, "operating_cash_flow", "capital_spending", by)
+    ]
+
+
+def _margins(fin: Financials, profit: str, by: str) -> list[Period]:
+    return [
+        replace(kept, value=kept.value / sold.value, filed=max(kept.filed, sold.filed))
+        for kept, sold in _paired(fin, profit, "revenue", by)
+        if of_sales(kept.value, sold.value)
+    ]
+
+
+def _in_scale(fin: Financials, counts: list[Period], by: str) -> list[Period]:
+    """The share counts that fit the profit for the period and for each share. A few are filed in
+    thousands or millions (McDonald's: 711.1 for 711.1 million), which that shows."""
+    read = quarters if by == "quarter" else years
+    net = {p.end: p.value for p in read(fin, "net_income")}
+    each = {p.end: p for p in read(fin, "diluted_eps")}
+    out = []
+    for p in counts:
+        eps, kept = each.get(p.end), net.get(p.end)
+        if eps is not None and kept and abs(eps.value) >= 0.1:
+            # Filed at different times, the two can be on either side of a split.
+            shares = kept / eps.value * fin._split_factor(eps.filed, fin.as_of)
+            now = p.value * fin._split_factor(p.filed, fin.as_of)
+            scale = next((x for x in (1, 1e3, 1e6) if abs(now * x / shares - 1) <= NEARLY), None)
+            if scale is None:
+                continue
+            p = replace(p, value=p.value * scale)
+        elif p.value < 1e6:
+            continue
+        out.append(p)
+    return out
 
 
 MOST_BALANCES = 12
