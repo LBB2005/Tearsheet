@@ -129,7 +129,7 @@ describe('what is under an answer', () => {
       return text
     }
     expect(said({ check: 'done', left_out: 1 }, { secs: 1 })).toBe('Fast · 1 second · second check done · 1 line left out by the checks')
-    expect(said({ check: 'failed', left_out: 2 }, { secs: 3 })).toBe('Fast · 3 seconds · the second check couldn’t run · 2 lines left out by the checks')
+    expect(said({ check: 'failed', left_out: 2 }, { secs: 3 })).toBe('Fast · 3 seconds · not checked a second time · 2 lines left out by the checks')
     expect(said({ by_ai: false })).toBe('Fast · written by code, no AI')
     expect(said({ kind: 'chat' })).toBe('Fast · general chat, not from your data')
   })
