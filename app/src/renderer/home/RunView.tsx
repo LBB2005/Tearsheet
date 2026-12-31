@@ -84,6 +84,8 @@ export interface RunViewProps {
   // How many reports wait in the line after this one, and this one's place in it ("38 of 238"),
   // when the line has more than the one.
   more?: number
+  // How many of the line's other reports are being written at the same time.
+  beside?: number
   place?: string
   // About how many AI calls this report takes, until the engine has counted them.
   typicalCalls: number
@@ -104,7 +106,7 @@ export interface RunViewProps {
 
 const NONE: CompanyRow[] = []
 
-export function RunView({ run, ready, resuming, safety, tool, buttonOn, onResume, onStartAgain, onRecheck, onOpen, more = 0, place, typicalCalls, official = null, strip, adder, waiting, until = null, reports = NONE }: RunViewProps) {
+export function RunView({ run, ready, resuming, safety, tool, buttonOn, onResume, onStartAgain, onRecheck, onOpen, more = 0, beside = 0, place, typicalCalls, official = null, strip, adder, waiting, until = null, reports = NONE }: RunViewProps) {
   const done = runStep(run, ready) === TOTAL
   const failure = run.failure
   const now = useNow(!done && !failure)
@@ -159,7 +161,7 @@ export function RunView({ run, ready, resuming, safety, tool, buttonOn, onResume
       <div className="hcol">
         <header className="pghead mv" style={at(0)}>
           <h2>New report</h2>
-          <p>{runSub(run, ready, more, until)}</p>
+          <p>{runSub(run, ready, more, until, beside)}</p>
         </header>
         <section className="card rcpt mv" style={at(1)} aria-label="Report progress">
           <header className="rh">

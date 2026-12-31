@@ -894,6 +894,8 @@ export type AiCalls = number;
 export type Runs = number;
 export type LineCodeSeconds = number | null;
 export type Waiting = LineItem[];
+export type LineTogether = LineItem[];
+export type LineSideBySide = number;
 export type Finished1 = LineItem[];
 export type LineUsageResetsAt = string | null;
 export type SlotDayDay = string;
@@ -996,7 +998,7 @@ export type Events = WatchEvent[];
 export type Notify = boolean;
 
 /**
- * App-engine protocol, version 19.
+ * App-engine protocol, version 20.
  */
 export interface TearsheetProtocol {
   [k: string]: unknown;
@@ -3092,6 +3094,8 @@ export interface LineTypical {
 export interface LineState {
   waiting: Waiting;
   writing: LineItem | null;
+  together?: LineTogether;
+  side_by_side?: LineSideBySide;
   finished: Finished1;
   paused: LinePause | null;
   typical?: LineTypical | null;
@@ -3344,4 +3348,4 @@ export interface WatchChanged {
   notify: Notify;
 }
 
-export const PROTOCOL_VERSION = 19
+export const PROTOCOL_VERSION = 20

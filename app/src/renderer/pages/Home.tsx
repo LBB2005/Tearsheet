@@ -124,7 +124,7 @@ export function Home({ companies, tool, fieldRef, buttonOn, refresh, line, busy,
       <div className="hcol">
         <header className="pghead mv" style={at(0)}>
           <h2>New report</h2>
-          <p>{filled ? `${tool.name} writes each report, and a second AI pass checks every claim.` : 'Type or paste tickers. Reports are written one at a time, and the line waits when the usage limit runs out.'}</p>
+          <p>{filled ? `${tool.name} writes each report, and a second AI pass checks every claim.` : 'Type or paste tickers. Reports are written a few at a time, and the line waits when the usage limit runs out.'}</p>
         </header>
         {notice}
         <div className="mv" style={at(2)}>

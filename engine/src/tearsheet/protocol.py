@@ -1548,7 +1548,11 @@ class LineState(Strict):
     """The line now; also the `line_changed` notification."""
 
     waiting: list[LineItem]
+    # The report being written, the first of them; `together` has them all, first started first.
     writing: LineItem | None
+    together: list[LineItem] = Field(default_factory=list, title="LineTogether")
+    # How many the line writes side by side at most, for the time left.
+    side_by_side: int = Field(default=1, title="LineSideBySide")
     # What this line has finished so far, in order, for its Done list.
     finished: list[LineItem]
     paused: LinePause | None

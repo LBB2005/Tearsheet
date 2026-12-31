@@ -20,7 +20,7 @@
 import type { SectionName } from '../../preload/api'
 import type { LineItem, LinePause, LinePlan, LineSkip } from '../../shared/protocol'
 import { ALWAYS_REDONE, allUpToDate, EACH_AT_ITS_TURN } from '../../shared/wording'
-import { aboutLong, callsPerReportOf, joinNames, lineTime, officialNote, perReportOf, plural, slotsOpen, updateSeconds, usualReport, waitsByItself, waitText } from '../home/line'
+import { aboutLong, callsPerReportOf, joinNames, lanes, lineTime, officialNote, perReportOf, plural, slotsOpen, updateSeconds, usualReport, waitsByItself, waitText } from '../home/line'
 import { dayFirstToMonthFirst, localDate, localDay } from '../nav'
 
 // What the confirm asks the line for (useRun.refresh, the engine's add_to_line): a full report, or
@@ -262,7 +262,7 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
         return { ticker: it.ticker, text: at ? fromText(at, now) : '' }
       }),
       lines: [
-        `Written one after another: ${lineTime(n, perReport)} in all, and about ${(n * perFull).toLocaleString('en-US')} AI calls.`,
+        `Written a few at a time: ${lineTime(n, perReport, plan.line.side_by_side)} in all, and about ${(n * perFull).toLocaleString('en-US')} AI calls.`,
         officialNote(items),
         ...(held ?? (opts.busy ? ['They start once the reports before them are done.'] : [])),
         'Your old reports stay.'
@@ -288,6 +288,7 @@ export function refreshText(asked: Refreshing[], plan: LinePlan, opts: { busy: b
       total.seconds += perReport
     }
   }
+  total.seconds /= lanes(items.length, plan.line.side_by_side)
   return {
     ...nothing(),
     title: `Refresh ${n} reports?`,

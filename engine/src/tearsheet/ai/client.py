@@ -14,6 +14,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -423,6 +424,8 @@ class AIClient:
         self.program_version: str | None = None
         self._short_check = short_check
         self._slots = asyncio.Semaphore(parallel)
+        # The calls of every report side by side with this one (`share`); None when it is alone.
+        self._shared_slots: asyncio.Semaphore | None = None
         self._sleep = sleep
         self._clock = clock
         self._started = False
@@ -430,6 +433,12 @@ class AIClient:
         self._gate_lock = asyncio.Lock()
         self._gate = False
         self._blocked = False
+
+    def share(self, slots: asyncio.Semaphore, gate_lock: asyncio.Lock) -> None:
+        """Take each call's turn with the other reports' (`slots`), and run the tool's short
+        check one at a time with them (`gate_lock`): one that passed counts for all of them."""
+        self._shared_slots = slots
+        self._gate_lock = gate_lock
 
     @property
     def budget(self) -> int:
@@ -457,17 +466,21 @@ class AIClient:
                 return
             self.program_version = await self.connector.version()
             await self._check_sign_in()
-            row = self.state.row()
-            if row and row["blocked_reason"] == "lockdown_failed":
-                self._blocked = True
-            elif (
+            self._read_gate()
+            self._started = True
+
+    def _read_gate(self) -> None:
+        """Set the gate from the tool's stored state, which every client of it writes."""
+        row = self.state.row()
+        if row and row["blocked_reason"] == "lockdown_failed":
+            self._blocked = True
+        else:
+            self._gate = (
                 row is None
                 or row["version"] != self.program_version
                 or not row["lockdown_passed"]
-                or row["blocked_reason"]
-            ):
-                self._gate = True
-            self._started = True
+                or bool(row["blocked_reason"])
+            )
 
     async def _check_sign_in(self) -> None:
         start = getattr(self.connector, "start", None)
@@ -504,11 +517,15 @@ class AIClient:
         )
 
     async def _pass_gate(self) -> None:
+        """Before every call. The stored state is read again each time: a report beside this one
+        may have seen the tool try to use a tool, or failed the check, since the last call."""
+        self._read_gate()
         if self._blocked:
             raise self._blocked_error()
         if not self._gate:
             return
         async with self._gate_lock:
+            self._read_gate()  # another report's check may have passed, or failed, meanwhile
             if self._blocked:
                 raise self._blocked_error()
             if not self._gate:
@@ -670,42 +687,46 @@ class AIClient:
         attempt = 0
         async with self._slots:
             while True:
-                await self._pass_gate()
-                if self.sent >= self.budget:
-                    raise AIBudgetExhausted(f"The run's {self.budget} AI calls are used up.")
-                self.sent += 1
-                attempt += 1
-                started = self._clock()
-                answer: RawAnswer | None = None
-                try:
-                    answer = await asyncio.wait_for(self.connector.call(request), self.time_limit_s)
-                    result = self._accept(request, answer)
-                except TimeoutError:
-                    error: AIError = AIUnavailable(
-                        f"No answer within {self.time_limit_s:g} seconds."
-                    )
-                except AIToolUseAttempt:
-                    self._record(request, attempt, started, "tool_use_attempt", answer)
-                    self._gate = True
-                    self.state.mark_tool_use_attempt()
-                    raise
-                except (AIUsageLimit, AIAuthError) as exc:
-                    self._record(request, attempt, started, exc.code.lower(), answer)
-                    self._save_signal(exc)
-                    raise
-                except AISchemaError:
-                    self._record(request, attempt, started, "schema_error", answer)
-                    if retried_schema:
+                # The turn with the other reports' calls is given back during a retry's wait.
+                async with self._shared_slots or nullcontext():
+                    await self._pass_gate()
+                    if self.sent >= self.budget:
+                        raise AIBudgetExhausted(f"The run's {self.budget} AI calls are used up.")
+                    self.sent += 1
+                    attempt += 1
+                    started = self._clock()
+                    answer: RawAnswer | None = None
+                    try:
+                        answer = await asyncio.wait_for(
+                            self.connector.call(request), self.time_limit_s
+                        )
+                        result = self._accept(request, answer)
+                    except TimeoutError:
+                        error: AIError = AIUnavailable(
+                            f"No answer within {self.time_limit_s:g} seconds."
+                        )
+                    except AIToolUseAttempt:
+                        self._record(request, attempt, started, "tool_use_attempt", answer)
+                        self._gate = True
+                        self.state.mark_tool_use_attempt()
                         raise
-                    retried_schema = True
-                    continue
-                except AIUnavailable as exc:
-                    error = exc
-                else:
-                    self._record(request, attempt, started, "ok", answer)
-                    return result
+                    except (AIUsageLimit, AIAuthError) as exc:
+                        self._record(request, attempt, started, exc.code.lower(), answer)
+                        self._save_signal(exc)
+                        raise
+                    except AISchemaError:
+                        self._record(request, attempt, started, "schema_error", answer)
+                        if retried_schema:
+                            raise
+                        retried_schema = True
+                        continue
+                    except AIUnavailable as exc:
+                        error = exc
+                    else:
+                        self._record(request, attempt, started, "ok", answer)
+                        return result
 
-                self._record(request, attempt, started, "unavailable", answer)
+                    self._record(request, attempt, started, "unavailable", answer)
                 if retried_temporary or begun():
                     raise error
                 retried_temporary = True

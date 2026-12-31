@@ -89,6 +89,23 @@ describe('dockUpdate', () => {
       expect(half.bar).toBeLessThan(0.5)
     })
 
+    it('adds up the reports being written side by side', () => {
+      const two = { method: 'line_changed', params: { finished: [], writing: {}, together: [{}, {}], waiting: [{}, {}], paused: null } }
+      let run = dockUpdate(NO_RUN, two, sec(0)).run
+      expect(run.line).toEqual({ done: 0, total: 4 })
+      for (const id of ['r1', 'r2']) {
+        run = dockUpdate(run, progress(id, 'news', 'done'), sec(0)).run
+        run = dockUpdate(run, progress(id, 'extract', 'started'), sec(0)).run
+        run = dockUpdate(run, tally(id, { reads_done: 23, reads_total: 23, now: [] }), sec(1)).run
+      }
+      const upToNarrate = REPORT_STEPS.slice(0, REPORT_STEPS.indexOf('narrate')).reduce((s, k) => s + USUAL[k], 0) / ALL
+      expect(run.bar).toBeCloseTo((2 * upToNarrate) / 4)
+      const first = dockUpdate(run, ready('r1'), sec(2))
+      expect(first.bar).toBeCloseTo((1 + upToNarrate) / 4)
+      expect(Object.keys(first.run.beside)).toEqual(['r2'])
+      expect(first.bounce).toBe(false)
+    })
+
     it('bounces once, when the last report is ready', () => {
       let run = dockUpdate(NO_RUN, line(2, true, 0)).run
       run = dockUpdate(run, progress('r3', 'save', 'started')).run

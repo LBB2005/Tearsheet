@@ -124,9 +124,11 @@ describe('runTitle', () => {
 describe('runSub', () => {
   it('says what is going on, and how many more are on the line', () => {
     const writing = run({ steps: stepsDone(8) })
-    expect(runSub(writing, false, 0, null)).toBe('One report at a time. You can add more while it runs.')
-    expect(runSub(writing, false, 1, null)).toBe('One report at a time. 1 more is on the line after this one.')
-    expect(runSub(writing, false, 1211, null)).toBe('One report at a time. 1,211 more are on the line after this one.')
+    expect(runSub(writing, false, 0, null)).toBe('You can add more while it runs.')
+    expect(runSub(writing, false, 1, null)).toBe('1 more is on the line after this one.')
+    expect(runSub(writing, false, 1211, null)).toBe('1,211 more are on the line after this one.')
+    expect(runSub(writing, false, 1211, null, 3)).toBe('4 reports at a time. 1,211 more are on the line after these.')
+    expect(runSub(writing, false, 0, null, 1)).toBe('2 reports at a time. You can add more while they run.')
     const ready = run({ steps: stepsDone(14), reportId: 'rep-1' })
     expect(runSub(ready, true, 0, null)).toBe('Report written. Add more companies whenever you like.')
     expect(runSub(ready, true, 2, null)).toBe('Report written. 2 more are on the line.')

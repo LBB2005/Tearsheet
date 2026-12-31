@@ -4,7 +4,7 @@
 // tally (protocol Tally), the steps from its progress notes; the times are the app's own clock.
 
 import { about, calls, clock, noteStep, parallelOf, usualTimes, type StepTimes } from '../../shared/pace'
-import type { Tally } from '../../shared/protocol'
+import type { LineItem, Tally } from '../../shared/protocol'
 import { REPORT_STEPS, stepsBehind, type StepStates } from '../../shared/steps'
 
 export interface RunFailure {
@@ -40,6 +40,12 @@ export interface RunState extends RunNotes {
   // When the report was ready, by the app's clock.
   readyAt?: number | null
   failure: RunFailure | null
+}
+
+// One of the line's other reports, being written beside the one the run view shows.
+export interface Beside {
+  item: LineItem
+  run: RunState
 }
 
 export const TOTAL = REPORT_STEPS.length
@@ -275,15 +281,16 @@ export function runTitle(run: RunState, ready: boolean): { title: string; subtit
 }
 
 // The line under the page's heading: what is going on, and how many more wait in the line
-// (`more`). `until` is when a line paused by the usage limit carries on by itself ("2:00 am").
-export function runSub(run: RunState, ready: boolean, more: number, until: string | null): string {
+// (`more`), with `beside` being written at the same time. `until` is when a line paused by the usage limit carries on by itself ("2:00 am").
+export function runSub(run: RunState, ready: boolean, more: number, until: string | null, beside = 0): string {
   const others = `${more.toLocaleString('en-US')} more ${more === 1 ? 'is' : 'are'} on the line`
   if (runStep(run, ready) === TOTAL) return more > 0 ? `Report written. ${others}.` : 'Report written. Add more companies whenever you like.'
   if (run.failure) {
     if (run.failure.code === 'USAGE_LIMIT') return until ? `Paused at the usage limit. The line picks up at ${until}.` : 'Paused at the usage limit.'
     return run.failure.resumable === false ? 'The report stopped.' : 'The report stopped. Nothing gathered so far is lost.'
   }
-  return more > 0 ? `One report at a time. ${others} after this one.` : 'One report at a time. You can add more while it runs.'
+  if (beside > 0) return `${beside + 1} reports at a time.${more > 0 ? ` ${others} after these.` : ' You can add more while they run.'}`
+  return more > 0 ? `${others} after this one.` : 'You can add more while it runs.'
 }
 
 // What a start or a resume refused while past predictions are graded says.

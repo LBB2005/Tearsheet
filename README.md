@@ -83,7 +83,7 @@ Every official prediction, with filters, its due grades, and a chart that compar
 
 ### The report line
 
-Queue a few companies, a whole sector or all of the S&P 500. Tearsheet writes the reports one after another, skips companies with a recent report, and waits for your AI plan's usage limit to reset when it runs low.
+Queue a few companies, a whole sector or all of the S&P 500. Tearsheet writes the reports a few at a time, side by side, skips companies with a recent report, and waits for your AI plan's usage limit to reset when it runs low.
 
 <img src="docs/images/report-line.webp" alt="The home screen with a plan to write 247 reports one after another: about 7 hours, skipping 253 companies that have a report from the last 30 days.">
 

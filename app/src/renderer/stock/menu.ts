@@ -9,6 +9,7 @@
 // is tested on its own; StockMenu.tsx draws it.
 
 import type { CompanyRow, LineState, WatchList, WatchRow } from '../../shared/protocol'
+import { writingNow } from '../home/line'
 import type { MenuEntry } from '../shell/Menu'
 
 // The company, as the surface knows it. `reportId`: the report this row stands for (a prediction's
@@ -127,7 +128,7 @@ export function stockFacts(stock: Stock, companies: CompanyRow[], line: LineStat
   const company = companies.find((c) => stock.cik != null && c.cik === stock.cik) ?? companies.find((c) => c.ticker === stock.ticker)
   const row = watched?.rows.find((r) => (stock.cik != null && r.cik === stock.cik) || r.ticker === stock.ticker)
   const cik = stock.cik ?? company?.cik ?? row?.cik ?? null
-  const inLine = line?.writing?.ticker === stock.ticker ? 'writing' : line?.waiting.some((w) => w.ticker === stock.ticker) ? 'waiting' : null
+  const inLine = writingNow(line).some((w) => w.ticker === stock.ticker) ? 'writing' : line?.waiting.some((w) => w.ticker === stock.ticker) ? 'waiting' : null
   const lists: StockList[] | null = watched
     ? watched.lists.map((l) => ({ list_id: l.list_id, name: l.name, on: (cik !== null && l.ciks.includes(cik)) || (row?.lists.includes(l.list_id) ?? false) }))
     : null

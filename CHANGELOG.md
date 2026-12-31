@@ -33,6 +33,9 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ### Changed
 
+- Several reports at once: the report line writes a few reports side by side, so a long line takes a
+  fraction of the time. Each report makes the same AI calls and checks as before. The page shows
+  every report being written, and a click shows any of them.
 - Analyst ratings are off until you choose a source for them in Settings, Data keys. One choice is
   a helper program of your own on your Mac.
 - The prediction log shows its totals batch by batch as soon as grades exist, with a margin of error

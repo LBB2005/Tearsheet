@@ -91,6 +91,13 @@ describe('a big line', () => {
     expect(lineProgress(state({ typical, waiting }), 240)).toBe('0 of 324 done, about 9 hours left')
     // Writing a 10-call update with one 4-call update waiting: half of 130 s, then 97 s.
     expect(lineProgress(state({ typical, writing: update('W', 10), waiting: [update('A', 4)] }), 240)).toBe('0 of 2 done, about 3 min left')
+    // Several side by side share the time: 4 half done and 8 waiting at 4 minutes each, 4 at once.
+    const four = ['A', 'B', 'C', 'D'].map((t) => item(t, { run_id: t }))
+    const beside = state({ writing: four[0], together: four, side_by_side: 4, waiting: Array.from({ length: 8 }, (_, i) => item(`T${i}`)) })
+    expect(lineProgress(beside, 240)).toBe('0 of 12 done, about 10 min left')
+    expect(linePlace(beside, 'C')).toEqual({ at: 3, total: 12 })
+    expect(lineTime(50, 120, 4)).toBe('about 25 min')
+    expect(lineTime(1, 120, 4)).toBe('about 2 min')
     // An update saved without its calls is timed as the numbers only; a full one as a report.
     expect(lineProgress(state({ waiting: [update('A', null), item('B')] }), 240)).toBe('0 of 2 done, about 5 min left')
   })

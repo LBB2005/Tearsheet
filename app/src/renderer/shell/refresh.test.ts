@@ -127,7 +127,7 @@ describe('refreshText for several companies', () => {
       { ticker: 'JPM', text: 'from Oct 1, 38 days ago' }
     ])
     expect(t.lines).toEqual([
-      `Written one after another: about 15 min in all, and about ${3 * CALLS_PER_REPORT} AI calls.`,
+      `Written a few at a time: about 15 min in all, and about ${3 * CALLS_PER_REPORT} AI calls.`,
       '2 of these will be new official predictions in your log. MSFT was rated in the last 30 days, so it won’t be.',
       'Your old reports stay.'
     ])

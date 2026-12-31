@@ -65,6 +65,7 @@ from tearsheet.wording import ANALYSTS_UNTESTED
 
 if TYPE_CHECKING:
     from tearsheet.batch import Entry, Skip
+    from tearsheet.pipeline import Run
     from tearsheet.section_refresh import Status, UpdatePlan
 
 log = logging.getLogger(__name__)
@@ -216,6 +217,8 @@ BACKFILL_POLL_S = 2.0
 # How often the line looks again while something else runs (a single report, grading, a history
 # download or the safety check): its next report starts once they are done.
 LINE_POLL_S = 1.0
+# How the latest reports ended, kept until the line has taken them in.
+ENDS_KEPT = 50
 # The longest a wait for a usage limit sleeps before it looks at the clock again.
 LINE_SLEEP_S = 60.0
 # When the plan's usage resets, as the AI tool last said (ISO): an internal settings value, so
@@ -445,7 +448,11 @@ class Server:
         # nothing is logged unless a test asks for it.
         self.log_predictions = data_factory is None if log_predictions is None else log_predictions
         self.now = now or (lambda: datetime.now(UTC))
-        self.job: asyncio.Task | None = None
+        # Every report being written, by run id: its job, and its Run once its data is open. Only
+        # the line (batch.py) writes several at once.
+        self.runs: dict[str, asyncio.Task] = {}
+        self.actives: dict[str, Run] = {}
+        self.job: asyncio.Task | None = None  # the report started last
         self.grading_job: asyncio.Task | None = None
         # Full price-history downloads under way, by company.
         self.history_jobs: dict[int, asyncio.Task] = {}
@@ -463,7 +470,10 @@ class Server:
         self._removed_while_adding: set[str] | None = None
         self._massive_limiter = None
         self._sec_limiter = None
-        self.active = None  # the Run in progress
+        # Shared by every report's AI clients: the calls under way in all of them together, and
+        # one lock-down check at a time for each tool, whose pass the others then use.
+        self._ai_slots = asyncio.Semaphore(config.AI_CALLS_IN_PARALLEL_ALL)
+        self._gate_locks: dict[str, asyncio.Lock] = {}
         # The one-time price backfill (Technical Plan §5): on for the live engine; tests with
         # injected data ask for it. Never in a test copy, so it doesn't share the free Massive
         # key's calls a minute with the real app.
@@ -482,8 +492,8 @@ class Server:
         self.watch_every_s: float | None = KEEP_CURRENT_EVERY_S
         # The watchlist's counts as last sent or read, so a check that changes them says so.
         self._watch_counts: dict[str, int] | None = None
-        # How the last run ended (run id, how), for the line (batch.py).
-        self.last_end: tuple[str, dict[str, Any]] | None = None
+        # How the latest runs ended and the plan's usage then, by run id, for the line (batch.py).
+        self.ends: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
         from tearsheet.batch import SETTING, ReportLine
 
         # The line as Tearsheet left it: paused, if anything was waiting.
@@ -510,6 +520,10 @@ class Server:
         self.line_sleep_s = LINE_SLEEP_S
         # The plan's usage as the last run's AI calls said, by run id (batch.py's Reading).
         self.last_usage: tuple[str, dict[str, Any]] | None = None
+        # The reports whose usage Liam has already carried the line on past.
+        self._usage_ok: set[str] = set()
+        # The line's report still finding its company (step 1), before its entry has a run id.
+        self._line_starting: str | None = None
         # The client for the analyst helper on this Mac, with its answers kept in memory. It is
         # asked only while it is the chosen source (data/analyst_sources.py). Tests put a
         # stand-in here; the tests' offline guard keeps the real one from reaching it.
@@ -1054,8 +1068,37 @@ class Server:
 
     # --- runs ------------------------------------------------------------------------------
 
+    @property
+    def active(self) -> Run | None:
+        """The Run in progress, the first of them when the line writes several."""
+        return next(iter(self.actives.values()), None)
+
     def _busy(self) -> bool:
-        return self.job is not None and not self.job.done()
+        return any(not job.done() for job in self.runs.values())
+
+    def _start_run(self, run_id: str, work) -> None:
+        """Start one report's job, kept in `runs` until it is done."""
+        job = asyncio.create_task(work)
+        self.job = self.runs[run_id] = job
+
+        def forget(task: asyncio.Task) -> None:
+            if self.runs.get(run_id) is task:
+                del self.runs[run_id]
+
+        job.add_done_callback(forget)
+
+    def _note_end(self, run_id: str, ended: dict[str, Any], usage: dict[str, Any]) -> None:
+        self.ends[run_id] = (ended, usage)
+        while len(self.ends) > ENDS_KEPT:
+            del self.ends[next(iter(self.ends))]
+
+    def _share_ai(self, *clients) -> None:
+        """Reports side by side share the AI calls' slots and each tool's lock-down check."""
+        for client in clients:
+            share = getattr(client, "share", None)
+            if share is not None:
+                lock = self._gate_locks.setdefault(client.connector.tool, asyncio.Lock())
+                share(self._ai_slots, lock)
 
     def _safety_running(self) -> bool:
         return self.safety_job is not None and not self.safety_job.done()
@@ -1135,7 +1178,7 @@ class Server:
             factory = data_factory or self.data_factory
             async with factory(run_id, self.db.conn, self.rawstore) as data:
                 run, query, resume = make_run(data)
-                self.active = run
+                self.actives[run_id] = run
                 result = await run.run(query, resume=resume)
             ended = {"how": "stopped" if result.status == "stopped" else "ready"}
             ended["report_id"] = result.report_id
@@ -1190,10 +1233,10 @@ class Server:
             # A cancelled run that saved its report anyway still counts as cancelled.
             if run is not None and run.cancel_requested:
                 ended["how"] = "cancelled"
-            self.last_end = (run_id, ended)
             self.last_usage = (run_id, self._usage_of(run))
+            self._note_end(run_id, ended, self.last_usage[1])
             self._note_usage_reset(self.last_usage[1], ended)
-            self.active = None
+            self.actives.pop(run_id, None)
             # A new report means new levels to measure against (its run also stored new closes).
             self._watch_after_report()
             resolved.set()
@@ -1271,10 +1314,11 @@ class Server:
             run.progress = progress
             return run, query, resume
 
-        self.job = asyncio.create_task(
+        self._start_run(
+            run_id,
             self._job(
                 run_id, with_resolve_signal, resolved, outcome, steps, data_factory=data_factory
-            )
+            ),
         )
         if wait_for_resolve:
             await resolved.wait()
@@ -1298,19 +1342,25 @@ class Server:
         return await self._begin_report(p.query, p.tool)
 
     async def _begin_report(
-        self, query: str, tool: str | None, *, update: UpdatePlan | None = None
+        self,
+        query: str,
+        tool: str | None,
+        *,
+        update: UpdatePlan | None = None,
+        run_id: str | None = None,
     ) -> dict[str, Any]:
         """Start a full report, or with `update` an updated version of the company's newest
         report, and answer once step 1 has found the company. The caller has checked that
-        nothing else is running (run_report, or the line)."""
+        nothing it can't run beside is running (run_report, or the line)."""
         from tearsheet.pipeline import Run, new_run_id
 
         if config.test_mode():
             return self._begin_test_copy()
         ai = self.ai_factory(self.db.conn, tool)
         checker = self.checker_factory(self.db.conn, ai) if ai is not None else None
+        self._share_ai(ai, checker)
         now = self.now()
-        run_id = new_run_id(now)
+        run_id = run_id or new_run_id(now)
 
         def make_run(data):
             run = Run(
@@ -1343,28 +1393,34 @@ class Server:
         run_id = new_run_id(self.now())
 
         async def end() -> None:
-            self.last_end = (
-                run_id,
-                {"how": "failed", "code": TEST_COPY, "message": TEST_COPY_MESSAGE},
+            self._note_end(
+                run_id, {"how": "failed", "code": TEST_COPY, "message": TEST_COPY_MESSAGE}, {}
             )
             self.notify(
                 "run_failed",
                 RunFailedNote(run_id=run_id, step=None, message=TEST_COPY_MESSAGE, code=TEST_COPY),
             )
 
-        self.job = asyncio.create_task(end())
+        self._start_run(run_id, end())
         return {"run_id": run_id, "ticker": None, "name": None}
 
     async def m_resume(self, p) -> dict[str, Any]:
-        from tearsheet.pipeline import prepare_resume
-        from tearsheet.replay import ReplayError
-
         self._refuse_during_safety_check()
-        if self._busy():
+        # The report that paused the line resumes beside the line's others, still being written.
+        pause = self.line.paused
+        beside = pause is not None and pause.run_id == p.run_id and not self._other_reports()
+        if self._busy() and not beside:
             raise EngineError("RUN_IN_PROGRESS", "A report is already running.")
         self._refuse_during_take()
         self._refuse_during_grading()
         self._refuse_during_history()
+        return await self._resume_run(p)
+
+    async def _resume_run(self, p) -> dict[str, Any]:
+        """Resume the run; the caller has checked that nothing it can't run beside is going."""
+        from tearsheet.pipeline import prepare_resume
+        from tearsheet.replay import ReplayError
+
         row = self.db.conn.execute(
             "SELECT ai_tool FROM runs WHERE run_id = ?", (p.run_id,)
         ).fetchone()
@@ -1372,6 +1428,7 @@ class Server:
             raise EngineError("NOT_RESUMABLE", f"No run {p.run_id}.")
         ai = self.ai_factory(self.db.conn, row[0]) if row[0] else None
         checker = self.checker_factory(self.db.conn, ai) if ai is not None else None
+        self._share_ai(ai, checker)
         try:
             run, ticker = prepare_resume(
                 self.db.conn,
@@ -1408,12 +1465,16 @@ class Server:
         return run_company(self.db.conn, run_id)
 
     async def m_cancel(self, p) -> dict[str, Any]:
-        if self.active is not None and self.active.run_id == p.run_id:
-            self.active.cancel()
-            return {"ok": True}
-        return {"ok": False}
+        return {"ok": self._cancel_run(p.run_id)}
 
-    # --- the line: several reports, one after another (batch.py) ----------------------------
+    def _cancel_run(self, run_id: str | None) -> bool:
+        run = self.actives.get(run_id) if run_id is not None else None
+        if run is None:
+            return False
+        run.cancel()
+        return True
+
+    # --- the line: several reports, side by side (batch.py) ---------------------------------
 
     def _line_state(self) -> dict[str, Any]:
         """The line, with how long one of Liam's reports usually takes, for its time left, and
@@ -1422,6 +1483,7 @@ class Server:
 
         return {
             **self.line.state(),
+            "side_by_side": config.REPORTS_IN_PARALLEL,
             "typical": typical_report(self.db.conn),
             "usage_resets_at": self._usage_resets_at(),
         }
@@ -1486,10 +1548,26 @@ class Server:
             or self._taking()
         )
 
+    def _other_reports(self) -> bool:
+        """A report that isn't the line's is being written: one started by itself, or one still
+        stopping after Cancel all."""
+        ours = {self._line_starting, *(e.run_id for e in self.line.together)}
+        return any(not job.done() for run_id, job in self.runs.items() if run_id not in ours)
+
+    def _line_blocked(self) -> bool:
+        """Something the line's reports never run beside is under way."""
+        return (
+            self._other_reports()
+            or self._grading()
+            or self._downloading()
+            or self._safety_running()
+            or self._taking()
+        )
+
     async def _run_line(self) -> None:
-        """Write the line's reports one at a time. An error in the line itself (not in a
-        report) used to end this task silently, with a company left showing as being written;
-        now that report is ended and the line pauses with a sentence, for Carry on."""
+        """Write the line's reports. An error in the line itself (not in a report) used to end
+        this task silently, with a company left showing as being written; now its reports are
+        ended and the line pauses with a sentence, for Carry on."""
         try:
             await self._line_loop()
         except asyncio.CancelledError:
@@ -1502,19 +1580,15 @@ class Server:
         from tearsheet.batch import LINE_ERROR, Pause
 
         line = self.line
-        entry = line.writing
-        if entry is not None:
-            if self.job is not None:
-                await asyncio.wait({self.job})
-            ended = (
-                self.last_end[1]
-                if entry.run_id and self.last_end and self.last_end[0] == entry.run_id
-                else {"how": "failed", "code": "ENGINE_ERROR"}
-            )
+        jobs = self._line_jobs()
+        if jobs:
+            await asyncio.wait(jobs)
+        for entry in list(line.together):
+            ended, _ = self._end_of(entry)
             try:
                 line.end(entry, ended, now=self.now())
             except Exception:  # noqa: BLE001
-                line.writing = None
+                line.leave(entry)
         if line.paused is None and line.waiting:
             line.paused = Pause(
                 LINE_ERROR,
@@ -1526,65 +1600,119 @@ class Server:
         except Exception:  # noqa: BLE001
             log.exception("the report line's state couldn't be saved")
 
+    def _line_jobs(self) -> set[asyncio.Task]:
+        """The jobs of the reports the line is writing that haven't ended."""
+        jobs = (self.runs.get(e.run_id) for e in self.line.together if e.run_id)
+        return {job for job in jobs if job is not None and not job.done()}
+
+    def _end_of(self, entry: Entry) -> tuple[dict[str, Any], dict[str, Any]]:
+        """How the entry's run ended, and the plan's usage then."""
+        unseen = ({"how": "failed", "code": "ENGINE_ERROR"}, {})
+        return self.ends.pop(entry.run_id, unseen) if entry.run_id else unseen
+
+    def _settle_line(self) -> None:
+        """Take in the line's reports that have ended."""
+        line, going = self.line, self._line_jobs()
+        for entry in list(line.together):
+            if self.runs.get(entry.run_id) in going:
+                continue
+            ended, usage = self._end_of(entry)
+            line.end(entry, ended, now=self.now())
+            if usage and entry.run_id not in self._usage_ok:
+                line.check_usage(usage, self.now())
+            self._line_changed()
+
+    def _check_usage_now(self) -> None:
+        """The 80% guard before another report starts beside those being written: what their AI
+        calls have said so far, and what the last report to end was told. A report alone starts
+        without it, as each one did when they were written one at a time."""
+        known = [(run_id, self._usage_of(run)) for run_id, run in self.actives.items()]
+        if self.last_usage is not None:
+            known.append(self.last_usage)
+        for run_id, usage in known:
+            if usage and run_id not in self._usage_ok:
+                self.line.check_usage(usage, self.now())
+        if self.line.paused is not None:
+            self._line_changed()
+
+    def _pass_usage(self) -> None:
+        """Carry on: the usage these reports have seen, or will, doesn't pause the line again;
+        a report started after this one's go-ahead does."""
+        self._usage_ok = set(self.actives)
+        if self.last_usage is not None:
+            self._usage_ok.add(self.last_usage[0])
+
     async def _line_loop(self) -> None:
-        """Write the line's reports one at a time, each once nothing else is running."""
+        """Write the line's reports, up to REPORTS_IN_PARALLEL at once. The next one starts as
+        soon as one ends, unless the line is paused or something it can't run beside is going.
+        This task alone starts and ends the line's reports; it looks again every `line_poll_s`,
+        for a line changed meanwhile (Carry on, a Resume, companies added)."""
         line = self.line
         while True:
-            entry = line.writing  # a resumed report, already started
-            round_ = line.round
-            if entry is None:
-                while self._something_running() and line.waiting and line.paused is None:
-                    await asyncio.sleep(self.line_poll_s)
-                if line.writing is not None:
-                    continue
-                if not line.waiting or line.paused is not None:
-                    return
-                entry = line.take_next()
-                self._line_changed()
-                if entry.run_id is not None and await self._resume_in_line(entry):
-                    continue
-                try:
-                    started = await self._begin_report(
-                        entry.ticker, None, update=self._update_plan(entry)
-                    )
-                except Exception as exc:  # noqa: BLE001 - that company is marked stopped
-                    if isinstance(exc, EngineError):
-                        code, data = exc.code, exc.data
-                    else:
-                        log.exception("the line's report on %s didn't start", entry.ticker)
-                        code, data = error_code(exc)
-                    if line.round == round_:
-                        line.end(
-                            entry,
-                            {
-                                "how": "failed",
-                                "code": code,
-                                "message": str(exc),
-                                "connection": no_connection(exc)
-                                or no_connection(exc.__cause__ or exc),
-                                **data,
-                            },
-                            now=self.now(),
-                        )
-                        self._line_changed()
-                    continue
-                if line.round != round_:  # Cancel all while step 1 ran
-                    if self.active is not None and self.active.run_id == started["run_id"]:
-                        self.active.cancel()
-                else:
-                    entry.run_id = started["run_id"]
-                    if started.get("name"):
-                        entry.name = started["name"]
-                    self._line_changed()
-            if self.job is not None:
-                await asyncio.wait({self.job})  # wait, not gather: cancelling this never stops it
+            self._settle_line()
+            jobs = self._line_jobs()
+            more = bool(line.waiting) and line.paused is None
+            if not more and not jobs:
+                return
+            full = len(line.together) >= config.REPORTS_IN_PARALLEL
+            if more and not full and not self._line_blocked():
+                if line.together:
+                    self._check_usage_now()
+                if line.paused is None:
+                    await self._start_next()
+            elif jobs:  # wait, not gather: cancelling this never stops a report
+                await asyncio.wait(
+                    jobs, timeout=self.line_poll_s, return_when=asyncio.FIRST_COMPLETED
+                )
+            else:
+                await asyncio.sleep(self.line_poll_s)
+
+    async def _start_next(self) -> None:
+        """Start the line's next report, and come back once step 1 has found its company. One
+        that couldn't start is marked so."""
+        from tearsheet.pipeline import new_run_id
+
+        line, round_ = self.line, self.line.round
+        entry = line.take_next()
+        self._line_changed()
+        if entry.run_id is not None and await self._resume_in_line(entry):
             if line.round != round_:
-                continue
-            ended = self.last_end[1] if self.last_end and self.last_end[0] == entry.run_id else {}
-            line.end(entry, ended or {"how": "failed", "code": "ENGINE_ERROR"}, now=self.now())
-            if self.last_usage and self.last_usage[0] == entry.run_id:
-                line.check_usage(self.last_usage[1], self.now())
-            self._line_changed()
+                self._cancel_run(entry.run_id)
+            return
+        try:
+            self._line_starting = new_run_id(self.now())
+            started = await self._begin_report(
+                entry.ticker, None, update=self._update_plan(entry), run_id=self._line_starting
+            )
+        except Exception as exc:  # noqa: BLE001 - that company is marked stopped
+            if isinstance(exc, EngineError):
+                code, data = exc.code, exc.data
+            else:
+                log.exception("the line's report on %s didn't start", entry.ticker)
+                code, data = error_code(exc)
+            if line.round == round_:
+                line.end(
+                    entry,
+                    {
+                        "how": "failed",
+                        "code": code,
+                        "message": str(exc),
+                        "connection": no_connection(exc) or no_connection(exc.__cause__ or exc),
+                        **data,
+                    },
+                    now=self.now(),
+                )
+                self._line_changed()
+            return
+        finally:
+            self._line_starting = None
+        if line.round != round_:  # Cancel all while step 1 ran
+            self._cancel_run(started["run_id"])
+            return
+        entry.run_id = started["run_id"]
+        if started.get("name"):
+            entry.name = started["name"]
+        self._line_changed()
 
     @staticmethod
     def _update_plan(entry: Entry) -> UpdatePlan | None:
@@ -1603,18 +1731,19 @@ class Server:
         return UpdatePlan(ticked=ticked, confirmed_at=confirmed)
 
     async def _resume_in_line(self, entry: Entry) -> bool:
-        """The report being written when Tearsheet quit: resumed where it stopped, if its run
-        can be (it was interrupted). Says whether it was; if not, it starts again."""
+        """A report being written when Tearsheet quit, or stopped by the problem that paused the
+        line: resumed where it stopped, if its run can be. Says whether it was; if not, it starts
+        again."""
         from tearsheet.protocol import RunIdParams
 
         row = self.db.conn.execute(
             "SELECT status FROM runs WHERE run_id = ?", (entry.run_id,)
         ).fetchone()
-        if row is None or row[0] != "interrupted":
+        if row is None or row[0] not in ("interrupted", "stopped"):
             entry.run_id = None
             return False
         try:
-            await self.m_resume(RunIdParams(run_id=entry.run_id))
+            await self._resume_run(RunIdParams(run_id=entry.run_id))
         except EngineError as exc:
             log.warning("the line couldn't resume %s: %s", entry.run_id, exc)
             entry.run_id = None
@@ -1929,9 +2058,7 @@ class Server:
             entries = [e for e in entries if e.ticker not in removed]
             # Planned before the SEC check: a company put back in the line meanwhile (Carry
             # on puts back one that couldn't start) isn't added twice.
-            taken = {e.cik for e in self.line.waiting} | (
-                {self.line.writing.cik} if self.line.writing else set()
-            )
+            taken = {e.cik for e in (*self.line.waiting, *self.line.together)}
             skipped += [
                 Skip(e.ticker, f"{e.ticker} is already in the line.", "in_line", e.cik)
                 for e in entries
@@ -1964,17 +2091,43 @@ class Server:
         return self._line_state()
 
     async def m_clear_line(self, p) -> dict[str, Any]:
-        """Cancel all: the report being written stops, and nothing is left waiting."""
-        writing = self.line.writing
+        """Cancel all: the reports being written stop, and nothing is left waiting."""
+        writing = [e.run_id for e in self.line.together]
         self.line.clear()
-        if writing and self.active is not None and self.active.run_id == writing.run_id:
-            self.active.cancel()
+        for run_id in writing:
+            self._cancel_run(run_id)
         self._line_changed()
         return self._line_state()
+
+    async def stop_reports(self) -> None:
+        """The engine is quitting. The line stops first, so it neither counts the stopped reports
+        nor starts the next; it is kept as it is, and comes back paused next time."""
+        from tearsheet.batch import SETTING
+
+        # A report just started, whose entry doesn't have its run yet, is resumed too.
+        if self._line_starting in self.actives:
+            for entry in self.line.together:
+                if entry.run_id is None:
+                    entry.run_id = self._line_starting
+            config.Settings(self.db.conn).set_internal(SETTING, self.line.dumps())
+        # The take line too: it comes back paused next time, its take written again.
+        for task in (self.line_job, self.line_wake, self.take_line_job, self.take_line_wake):
+            if task is not None:
+                task.cancel()
+        reports = list(self.runs.values())
+        for run_id, job in self.runs.items():
+            if run_id not in self.actives:  # its data isn't open yet: nothing to resume
+                job.cancel()
+        for active in list(self.actives.values()):
+            # Interrupted, not cancelled: the line resumes it next time instead of starting
+            # the company again (whose official prediction may already be logged).
+            active.cancel(interrupted=True)
+        await asyncio.gather(*reports, return_exceptions=True)
 
     async def m_carry_on_line(self, p) -> dict[str, Any]:
         """Go on with the companies still waiting, without resuming a stopped report; past the
         weekly 80%, Liam's yes to going on."""
+        self._pass_usage()
         self.line.carry_on(self.now())
         self._line_changed()
         self._kick_line()
@@ -2920,7 +3073,7 @@ class Server:
                     )
                     if line.round == round_:
                         if code in busy:  # something started meanwhile: it waits its turn
-                            line.writing = None
+                            line.leave(entry)
                             line.waiting.insert(0, entry)
                         else:
                             line.end(
@@ -3264,8 +3417,8 @@ class Server:
     async def _grade(self) -> dict[str, Any]:
         from tearsheet import grading
 
-        if self._busy():
-            await asyncio.wait({self.job})  # however the report ends, grading goes on
+        while jobs := {job for job in self.runs.values() if not job.done()}:
+            await asyncio.wait(jobs)  # however the reports end, grading goes on
         if self._downloading():
             # One Massive download at a time: grading waits for a history download too.
             await asyncio.wait({job for job in self.history_jobs.values() if not job.done()})
@@ -3350,10 +3503,8 @@ class Server:
 
     def _watch_queued(self) -> dict[int, str]:
         """The report line's companies: waiting, or being written."""
-        out = {e.cik: "waiting" for e in self.line.waiting}
-        if self.line.writing is not None:
-            out[self.line.writing.cik] = "writing"
-        return out
+        out: dict[int, str] = {e.cik: "waiting" for e in self.line.waiting}
+        return out | {e.cik: "writing" for e in self.line.together}
 
     def _watch_prices_note(self) -> str | None:
         """Why prices aren't being kept current, when they aren't: the background price download
@@ -3863,25 +4014,7 @@ async def serve(paths: config.Paths) -> int:
                     await server.handle(line)
                 except Exception:  # noqa: BLE001 - one bad request mustn't end the engine
                     log.exception("a request couldn't be handled")
-        # The line stops first, so it neither counts the cancelled report nor starts the next;
-        # it is kept as it is, and comes back paused next time.
-        if server.line_job is not None:
-            server.line_job.cancel()
-        if server.line_wake is not None:
-            server.line_wake.cancel()
-        # The take line too: it comes back paused next time, its take written again.
-        for task in (server.take_line_job, server.take_line_wake):
-            if task is not None:
-                task.cancel()
-        if server.active is not None:
-            # Interrupted, not cancelled: the line resumes it next time instead of starting
-            # the company again (whose official prediction may already be logged).
-            server.active.cancel(interrupted=True)
-        if server.job is not None:
-            try:
-                await server.job
-            except Exception:  # noqa: BLE001
-                pass
+        await server.stop_reports()
         # Grading, history downloads, the price backfill and the watchlist's clock stop with the
         # engine; grading and the backfill run again next time the app opens (the backfill
         # reuses what it stored), a cut-short download is asked for again, and the watchlist

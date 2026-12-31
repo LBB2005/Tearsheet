@@ -318,6 +318,15 @@
 .linestrip .more button:focus-visible { outline: var(--focus); }
 /* An updated version in the line: "update" after its ticker, waiting and done. */
 .linestrip :is(.chips, .done) li small { font: var(--fs-xs) var(--ui); font-weight: calc(400 + var(--wt)); color: var(--muted); }
+.linestrip .beside { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.linestrip .beside button { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 56px minmax(0, 1fr) 96px 104px; align-items: center; gap: 12px; padding: 6px 8px; margin: 0 -8px; width: calc(100% + 16px); border-radius: var(--r-sm); cursor: pointer; font-size: var(--fs-md); }
+.linestrip .beside button:hover { background: rgb(var(--ink) / .05); }
+.linestrip .beside button:focus-visible { outline: var(--focus); }
+.linestrip .beside b { font: var(--fs-md) var(--mono); font-weight: calc(600 + var(--wt)); }
+.linestrip .beside span { min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.linestrip .beside i { height: 4px; border-radius: var(--r-pill); background: rgb(var(--ink) / .10); overflow: hidden; }
+.linestrip .beside em { display: block; height: 100%; border-radius: var(--r-pill); background: var(--accent); }
+.linestrip .beside small { color: var(--muted); font-size: var(--fs-sm); text-align: right; white-space: nowrap; }
 .linestrip .done { display: flex; flex-direction: column; }
 .linestrip .done li { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: var(--fs-md); }
 .linestrip .done li b { font: var(--fs-md) var(--mono); font-weight: calc(600 + var(--wt)); min-width: 52px; }

@@ -58,6 +58,12 @@ def fake_list(monkeypatch):
     monkeypatch.setattr(membership, "load_bundled", fake_holdings)
 
 
+@pytest.fixture
+def one_at_a_time(monkeypatch):
+    """The line's rules one report at a time; tests/test_line_together.py has several at once."""
+    monkeypatch.setattr(config, "REPORTS_IN_PARALLEL", 1)
+
+
 def plan(line: ReportLine, queries: list[str], conn, *, n: int = N, existing: str = "full"):
     holdings = fake_holdings(n)
     return line.plan(
@@ -563,7 +569,7 @@ async def _writing(h: Harness) -> dict:
     raise AssertionError("the line's report never started")
 
 
-def test_the_line_writes_each_report_in_turn(tmp_path, fake_list):
+def test_the_line_writes_each_report_in_turn(tmp_path, fake_list, one_at_a_time):
     h = Harness(tmp_path)
 
     async def go():
@@ -628,7 +634,9 @@ def test_a_company_that_isnt_found_at_step_1_is_marked_and_the_line_moves_on(tmp
     h.server.close()
 
 
-def test_a_usage_limit_pauses_the_line_and_resume_carries_on(tmp_path, fake_list, monkeypatch):
+def test_a_usage_limit_pauses_the_line_and_resume_carries_on(
+    tmp_path, fake_list, one_at_a_time, monkeypatch
+):
     from tests.test_replay import LoggedData
 
     monkeypatch.setattr(membership, "MIN_ROWS", 1)
@@ -670,7 +678,7 @@ def test_a_usage_limit_pauses_the_line_and_resume_carries_on(tmp_path, fake_list
     h.server.close()
 
 
-def test_carry_on_goes_past_a_stopped_report(tmp_path, fake_list):
+def test_carry_on_goes_past_a_stopped_report(tmp_path, fake_list, one_at_a_time):
     def limited(request):
         if request.task == "narrate":
             return AIUsageLimit("You've hit your limit. Resets 3am")
@@ -714,7 +722,7 @@ def test_cancel_run_stops_only_the_report_being_written(tmp_path, fake_list):
     h.server.close()
 
 
-def test_cancel_all_stops_the_report_and_empties_the_line(tmp_path, fake_list):
+def test_cancel_all_stops_the_report_and_empties_the_line(tmp_path, fake_list, one_at_a_time):
     h = Harness(tmp_path, delay_s=0.02)
 
     async def go():
@@ -733,6 +741,8 @@ def test_cancel_all_stops_the_report_and_empties_the_line(tmp_path, fake_list):
     assert cleared["result"] == {
         "waiting": [],
         "writing": None,
+        "together": [],
+        "side_by_side": 1,
         "finished": [],
         "paused": None,
         "usage_resets_at": None,
@@ -956,7 +966,7 @@ def test_a_usage_limit_waits_for_the_reset_then_resumes_by_itself(tmp_path, fake
     h.server.close()
 
 
-def test_a_real_problem_still_waits_for_liam(tmp_path, fake_list):
+def test_a_real_problem_still_waits_for_liam(tmp_path, fake_list, one_at_a_time):
     from tearsheet.ai.client import AIAuthError
 
     def signed_out(request):
@@ -980,7 +990,9 @@ def test_a_real_problem_still_waits_for_liam(tmp_path, fake_list):
     h.server.close()
 
 
-def test_past_80_percent_of_the_5_hour_window_the_line_waits_then_goes_on(tmp_path, fake_list):
+def test_past_80_percent_of_the_5_hour_window_the_line_waits_then_goes_on(
+    tmp_path, fake_list, one_at_a_time
+):
     reset = int((NOW + timedelta(hours=1)).timestamp())
     h = Harness(
         tmp_path,
@@ -1017,7 +1029,9 @@ def test_past_80_percent_of_the_5_hour_window_the_line_waits_then_goes_on(tmp_pa
     h.server.close()
 
 
-def test_past_80_percent_of_the_week_the_line_asks_then_doesnt_ask_again(tmp_path, fake_list):
+def test_past_80_percent_of_the_week_the_line_asks_then_doesnt_ask_again(
+    tmp_path, fake_list, one_at_a_time
+):
     reset = int((NOW + timedelta(days=3)).timestamp())
     h = Harness(
         tmp_path,

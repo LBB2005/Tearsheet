@@ -251,7 +251,7 @@ export function Composer({ fieldRef, line, busy, perReport, onStart, onStartLine
     }
   })
   const each = perReportOf(plan.line, perReport)
-  const cost = planCost(items, each, callsPerReportOf(plan.line), plan.line.typical)
+  const cost = planCost(items, each, callsPerReportOf(plan.line), plan.line.typical, plan.line.side_by_side)
   const how = joins(line, busy)
   const choices = whenChoices(plan.line.usage_resets_at, now)
   // A reset that came while the plan was open: usage has reset, so now is the time it meant.

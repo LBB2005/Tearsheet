@@ -1,4 +1,4 @@
-// Pure logic for the line: several reports written one after another (the engine's batch.py,
+// Pure logic for the line: several reports written side by side, a few at a time (the engine's batch.py,
 // Liam's pick of 7 Nov 2026). The home page's field takes several companies separated by commas,
 // new lines or (for tickers) spaces, as many as Liam likes, up to the whole S&P 500 (8 Nov 2026);
 // the engine checks each one and says which would make a new official prediction before anything
@@ -112,16 +112,24 @@ export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 
 // Reports still to come: the one being written and those waiting, with nothing paused.
 export const lineGoing = (line: LineState | null): boolean => line !== null && line.paused === null && (line.writing !== null || line.waiting.length > 0)
 
+// Every report being written now, the one that started first first (takes go one at a time).
+export const writingNow = (line: LineState | null): LineItem[] => (line?.together?.length ? line.together : line?.writing ? [line.writing] : [])
+
+// How many of `reports` go side by side, for how long they all take.
+export const lanes = (reports: number, sideBySide: number | undefined): number => Math.max(1, Math.min(reports, sideBySide ?? 1))
+
 // Whether a run is one of the line's (being written, or finished in this line).
 export function inLine(line: LineState | null, runId: string | null | undefined): boolean {
   if (!line || !runId) return false
-  return line.writing?.run_id === runId || line.finished.some((item) => item.run_id === runId)
+  return writingNow(line).some((item) => item.run_id === runId) || line.finished.some((item) => item.run_id === runId)
 }
 
-// "Report 2 of 5": the one being written, counted with those done and waiting.
-export function linePlace(line: LineState): { at: number; total: number } {
-  const at = line.finished.length + (line.writing ? 1 : 0)
-  return { at, total: line.finished.length + (line.writing ? 1 : 0) + line.waiting.length }
+// "Report 2 of 5": the one being written (`runId`'s, else the first), counted with those done and
+// waiting.
+export function linePlace(line: LineState, runId?: string): { at: number; total: number } {
+  const now = writingNow(line)
+  const mine = Math.max(0, now.findIndex((item) => item.run_id === runId))
+  return { at: line.finished.length + (now.length ? mine + 1 : 0), total: line.finished.length + now.length + line.waiting.length }
 }
 
 // One report's usual time, in seconds: from Liam's own finished runs (the engine's `typical`),
@@ -147,15 +155,16 @@ export function updateSeconds(calls: number, typical: LineTypical | null | undef
   return UPDATE_CODE_SECONDS + calls * SECONDS_PER_CALL
 }
 
-// "37 of 212 done, about 12 hours left": the line's progress, the report being written counted
-// as half done. A full report takes `perReport`; an update its own time (updateSeconds).
+// "37 of 212 done, about 12 hours left": the line's progress, each report being written counted
+// as half done, and the rest shared between those going side by side. A full report takes `perReport`; an update its own time (updateSeconds).
 export function lineProgress(line: LineState, perReport: number): string {
   const { total } = linePlace(line)
   const done = line.finished.length
   const takes = (item: LineItem) => (isUpdate(item) ? updateSeconds(item.calls ?? 0, line.typical) : perReport)
-  const left = line.waiting.reduce((sum, item) => sum + takes(item), 0) + (line.writing ? takes(line.writing) / 2 : 0)
+  const left = line.waiting.reduce((sum, item) => sum + takes(item), 0) + writingNow(line).reduce((sum, item) => sum + takes(item) / 2, 0)
+  const seconds = left / lanes(writingNow(line).length + line.waiting.length, line.side_by_side)
   const head = `${done.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} done`
-  return left > 0 ? `${head}, ${aboutLong(left)} left` : head
+  return seconds > 0 ? `${head}, ${aboutLong(seconds)} left` : head
 }
 
 // The warning before a big line starts: each company's first rated report in 30 days is logged
@@ -269,8 +278,8 @@ export function pausedText(pause: LinePause, now: Date = new Date()): string {
 
 // About how long a number of reports take, by the usual time of one (seconds): minutes for a
 // few, hours for a long line ("about 14 hours"), days past three.
-export function lineTime(reports: number, perReport: number = usualReport()): string {
-  return aboutLong(reports * perReport)
+export function lineTime(reports: number, perReport: number = usualReport(), sideBySide?: number): string {
+  return aboutLong((reports * perReport) / lanes(reports, sideBySide))
 }
 
 export function aboutLong(seconds: number): string {
@@ -300,14 +309,14 @@ export interface PlanCost {
   calls: number
   seconds: number
 }
-export function planCost(items: LineItem[], perReport: number, callsPerReport: number, typical: LineTypical | null | undefined): PlanCost {
+export function planCost(items: LineItem[], perReport: number, callsPerReport: number, typical: LineTypical | null | undefined, sideBySide?: number): PlanCost {
   const updates = items.filter(isUpdate)
   const full = items.length - updates.length
   return {
     updates: updates.length,
     full,
     calls: updates.reduce((sum, item) => sum + (item.calls ?? 0), 0) + full * callsPerReport,
-    seconds: updates.reduce((sum, item) => sum + updateSeconds(item.calls ?? 0, typical), 0) + full * perReport
+    seconds: (updates.reduce((sum, item) => sum + updateSeconds(item.calls ?? 0, typical), 0) + full * perReport) / lanes(items.length, sideBySide)
   }
 }
 
@@ -325,7 +334,7 @@ export function officialCount(items: LineItem[], next?: SlotDay, now: Date = new
 // hours. 3 will be official predictions; the next 20 open Dec 8." Companies SEC's filing list
 // didn't answer for are counted at the end.
 export function planSummary(plan: LinePlan, perReport: number, callsPerReport: number, now: Date = new Date()): string {
-  const { updates, full, calls, seconds } = planCost(plan.items, perReport, callsPerReport, plan.line.typical)
+  const { updates, full, calls, seconds } = planCost(plan.items, perReport, callsPerReport, plan.line.typical, plan.line.side_by_side)
   const upToDate = plan.skipped.filter((s) => s.kind === 'up_to_date').length
   const unchecked = plan.skipped.filter((s) => s.kind === 'unchecked').length
   const out: string[] = []

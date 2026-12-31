@@ -236,6 +236,62 @@ describe('the line being written', () => {
     expect(bridge.getReport).toHaveBeenCalledWith('r-aapl-2', expect.anything())
   })
 
+  test('every report being written shows: one in the card, the others under it, each a click away', async () => {
+    const { user } = await startLine()
+    const two = [NVDA(), MSFT({ run_id: 'run-l2' })]
+    emit('line_changed', line({ writing: two[0], together: two, side_by_side: 4, waiting: [lineItem('AAPL')] }))
+    emit('progress', { run_id: 'run-l2', step_name: 'resolve', state: 'done' })
+    emit('progress', { run_id: 'run-l2', step_name: 'fetch', state: 'started' })
+    const beside = () => within(screen.getByRole('region', { name: 'Also being written' }))
+    expect(receipt().getByText('NVIDIA Corp')).toBeInTheDocument()
+    expect(screen.getByText('2 reports at a time. 1 more is on the line after these.')).toBeInTheDocument()
+    expect(beside().getByRole('button', { name: 'Show the MSFT report' })).toHaveTextContent('Gather the data')
+    expect(beside().getByRole('progressbar', { name: 'MSFT progress' })).toBeInTheDocument()
+
+    // A click swaps them, and neither loses what is known of it.
+    await user.click(beside().getByRole('button', { name: 'Show the MSFT report' }))
+    expect(receipt().getByText('Microsoft Corp')).toBeInTheDocument()
+    expect(receipt().getByText(/^Writing report 2 of 3, started/)).toBeInTheDocument()
+    expect(beside().getByRole('button', { name: 'Show the NVDA report' })).toBeInTheDocument()
+
+    // The one on show finishes: the view moves to the one still being written.
+    emit('report_ready', { run_id: 'run-l2', report_id: 'r-msft-1' })
+    emit('line_changed', line({ finished: [MSFT({ run_id: 'run-l2', outcome: 'ready', report_id: 'r-msft-1' })], writing: two[0], together: [two[0]] }))
+    expect(await receipt().findByText('NVIDIA Corp')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Also being written' })).toBeNull()
+    expect(bridge.getReport).not.toHaveBeenCalled()
+  })
+
+  test('a report beside the one on show that pauses the line takes the view, with Resume', async () => {
+    const { user } = await startLine()
+    const two = [NVDA(), MSFT({ run_id: 'run-l2' })]
+    emit('line_changed', line({ writing: two[0], together: two, waiting: [lineItem('AAPL')] }))
+    const stop = { step: 'narrate', code: 'USAGE_LIMIT', message: 'You’ve hit your limit.', resumable: true }
+    emit('run_failed', { run_id: 'run-l2', ...stop })
+    const paused = { code: 'USAGE_LIMIT', message: 'You’ve hit your limit.', reset_at: null, fix_command: null, run_id: 'run-l2', wait_until: null, used: null }
+    emit('line_changed', line({ finished: [MSFT({ run_id: 'run-l2', outcome: 'stopped' })], writing: two[0], together: [two[0]], waiting: [lineItem('AAPL')], paused }))
+    // The other meets the same limit: the one that paused the line keeps the view.
+    emit('run_failed', { run_id: 'run-l1', ...stop })
+    emit('line_changed', line({ finished: [MSFT({ run_id: 'run-l2', outcome: 'stopped' }), NVDA({ outcome: 'stopped' })], waiting: [lineItem('AAPL')], paused }))
+    expect(receipt().getByText('Microsoft Corp')).toBeInTheDocument()
+    await user.click(receipt().getByRole('button', { name: 'Resume now' }))
+    expect(bridge.resume).toHaveBeenCalledWith('run-l2')
+  })
+
+  test('Cancel all with several being written says so, and none of them opens after', async () => {
+    const { user } = await startLine()
+    const two = [NVDA(), MSFT({ run_id: 'run-l2' })]
+    emit('line_changed', line({ writing: two[0], together: two, waiting: [lineItem('AAPL')] }))
+    await user.click(strip().getByRole('button', { name: 'Cancel all' }))
+    expect(strip().getByRole('group', { name: 'Stop these 2 reports and drop the 1 waiting?' })).toBeInTheDocument()
+    await user.click(strip().getByRole('button', { name: 'Cancel all' }))
+    expect(await screen.findByText(/^The reports being written were stopped/)).toBeInTheDocument()
+    emit('line_changed', line())
+    emit('report_ready', { run_id: 'run-l2', report_id: 'r-msft-1' })
+    expect(win()).toHaveClass('on-home')
+    expect(bridge.getReport).not.toHaveBeenCalled()
+  })
+
   test('× takes a company out of the line, and Cancel all stops it', async () => {
     const { user } = await startLine()
     await user.click(strip().getByRole('button', { name: 'Take MSFT out of the line' }))

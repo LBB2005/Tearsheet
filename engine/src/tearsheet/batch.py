@@ -1,6 +1,7 @@
-"""Several reports, one after another: the line (Liam's pick, 7 Nov 2026).
+"""Several reports from one list: the line (Liam's pick, 7 Nov 2026).
 
-The app hands the engine a list of companies, and the engine writes them one at a time. Each is
+The app hands the engine a list of companies, and the engine writes them side by side, up to
+config.REPORTS_IN_PARALLEL at once (one at a time until 30 Dec 2026). Each is
 an ordinary full report, so its numbers, citations and checks are the same as a single report's,
 and so is the prediction log's rule: a company's first rated report in 30 days is its official
 prediction. `plan` says which companies will make one before anything starts.
@@ -14,7 +15,9 @@ The line is kept in the settings table, so quitting Tearsheet doesn't lose it. W
 again the line is paused, and it starts only when Liam says carry on. A problem that would stop
 every report after it (the plan's usage limit, a sign-out, SEC blocking, the safety check, no AI
 tool) pauses the line, and Resume carries on with the stopped report and then the rest. A problem
-with one company marks that one stopped, and the line moves on.
+with one company marks that one stopped, and the line moves on. The reports beside the one that
+met the problem run to their own end; those the same problem stops too are `held`, and go again
+when the line goes on.
 
 The plan's usage limit is the one pause that ends by itself (Liam, 8 Nov 2026): the line waits
 until the limit resets (`wait_until`, from the reset time the tool gave, or an hour when it gave
@@ -36,7 +39,7 @@ import sqlite3
 import statistics
 from collections import Counter
 from collections.abc import Iterable, Iterator
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -132,9 +135,12 @@ class Entry:
     # When the entry was added to the line (ISO): an update's refresh was confirmed then, so a
     # filing after it is late (section_refresh.UpdatePlan.confirmed_at).
     added_at: str | None = None
+    # Stopped by a problem that paused the line: it is written again (or resumed) when the line
+    # goes on, unless it is the one Liam skips.
+    held: bool = False
 
     def item(self) -> dict[str, Any]:
-        return {k: v for k, v in asdict(self).items() if k not in ("cik", "added_at")}
+        return {k: v for k, v in asdict(self).items() if k not in ("cik", "added_at", "held")}
 
 
 @dataclass
@@ -185,6 +191,12 @@ class Reading:
 def _entry(data: dict[str, Any]) -> Entry:
     names = {f.name for f in fields(Entry)}
     return Entry(**{k: v for k, v in data.items() if k in names})
+
+
+def _again(entry: Entry) -> None:
+    """Clear how the entry ended; its run_id is the caller's to keep or not."""
+    entry.outcome = entry.report_id = entry.code = entry.message = entry.resumable = None
+    entry.held = False
 
 
 def _pause(data: dict[str, Any]) -> Pause:
@@ -540,7 +552,8 @@ def update_estimate(
 @dataclass
 class ReportLine:
     waiting: list[Entry] = field(default_factory=list)
-    writing: Entry | None = None
+    # Every report being written now, the one that started first first (`writing`).
+    together: list[Entry] = field(default_factory=list)
     finished: list[Entry] = field(default_factory=list)
     paused: Pause | None = None
     # Raised by clear(), so a report that ends after Cancel all isn't counted in a new line.
@@ -552,12 +565,17 @@ class ReportLine:
 
     # --- what is in it ----------------------------------------------------------------------
 
+    @property
+    def writing(self) -> Entry | None:
+        """The report being written, the first of them when there are several."""
+        return self.together[0] if self.together else None
+
     def idle(self) -> bool:
         """Nothing waiting, nothing being written and no pause: a new line may start afresh."""
         return not self.waiting and self.writing is None and self.paused is None
 
     def _taken(self) -> set[int]:
-        return {e.cik for e in self.waiting} | ({self.writing.cik} if self.writing else set())
+        return {e.cik for e in (*self.waiting, *self.together)}
 
     def plan(
         self,
@@ -645,8 +663,13 @@ class ReportLine:
     def take_next(self) -> Entry | None:
         if not self.waiting:
             return None
-        self.writing = self.waiting.pop(0)
-        return self.writing
+        entry = self.waiting.pop(0)
+        self.together.append(entry)
+        return entry
+
+    def leave(self, entry: Entry) -> None:
+        """The entry is no longer being written (by identity: two entries may look alike)."""
+        self.together = [e for e in self.together if e is not entry]
 
     def end(self, entry: Entry, how: dict[str, Any], *, now: datetime | None = None) -> None:
         """A report in the line has ended. A problem that would stop the rest pauses the line;
@@ -657,8 +680,7 @@ class ReportLine:
         entry.message = how.get("message")
         # Said by the engine (server._job); a stopped report so far resumes, a failed one doesn't.
         entry.resumable = how.get("resumable", entry.outcome == "stopped")
-        if self.writing is entry:
-            self.writing = None
+        self.leave(entry)
         self.finished.append(entry)
         if entry.outcome == "failed" and how.get("connection"):
             entry.code = OFFLINE
@@ -673,9 +695,18 @@ class ReportLine:
             return
         self.offline_in_a_row = 0
         if entry.outcome in ("stopped", "failed") and entry.code in PAUSE_CODES:
+            entry.held = True
             wait = None
             if entry.code == "USAGE_LIMIT" and now is not None:
                 wait = _wait_until(how.get("reset_at"), now)
+            if self.paused is not None and self.paused.code == entry.code:
+                # A report beside the one that paused the line met the same problem: the pause
+                # stands, until the later of their resets.
+                if wait is not None and (self.paused.wait_until or "") < wait:
+                    # A new Pause, so the server's wait for the old time ends.
+                    reset = how.get("reset_at") or self.paused.reset_at
+                    self.paused = replace(self.paused, wait_until=wait, reset_at=reset)
+                return
             self.paused = Pause(
                 entry.code,
                 entry.message or "The report stopped.",
@@ -722,19 +753,19 @@ class ReportLine:
         line's pause stays."""
         waiting = next((e for e in self.waiting if e.run_id == run_id), None)
         if waiting is not None:
-            self.waiting.remove(waiting)
-            waiting.outcome = waiting.report_id = waiting.code = waiting.message = None
-            waiting.resumable = None
-            self.writing = waiting
+            self.waiting = [e for e in self.waiting if e is not waiting]
+            _again(waiting)
+            self.together.append(waiting)
             return waiting
         if self.paused is None or self.paused.run_id != run_id:
             return None
         entry = next((e for e in reversed(self.finished) if e.run_id == run_id), None)
         if entry is None:
             return None
-        self.finished.remove(entry)
-        entry.outcome = entry.report_id = entry.code = entry.message = entry.resumable = None
-        self.writing = entry
+        self.finished = [e for e in self.finished if e is not entry]
+        _again(entry)
+        self.together.append(entry)
+        self._put_back_held()
         self.paused = None
         return entry
 
@@ -773,35 +804,42 @@ class ReportLine:
         self.paused = None
 
     def _put_back_unstarted(self, pause: Pause) -> None:
-        """The company whose report couldn't start (no AI tool, SEC blocked, sign-in expired),
-        or failed part-way and can't resume, goes back first in the line: going on must write it
-        too, from the start."""
+        """The companies whose reports the pause's problem stopped go back first in the line:
+        going on must write them too. One that can resume keeps its run; one that couldn't start
+        (no AI tool, SEC blocked, sign-in expired), or failed part-way, starts again. The report
+        the pause names is left as it ended: going on past it is how Liam skips it."""
         if pause.code == OFFLINE:
             # Every report that couldn't connect is written again, in its place in the line.
-            again = [e for e in self.finished if e.code == OFFLINE]
-            self.finished = [e for e in self.finished if e.code != OFFLINE]
-            for e in again:
-                e.run_id = e.outcome = e.report_id = e.code = e.message = e.resumable = None
-            self.waiting[:0] = again
+            self._put_back(*(e for e in self.finished if e.code == OFFLINE))
             self.offline_in_a_row = 0
+        for e in self.finished:
+            if pause.run_id is not None and e.run_id == pause.run_id:
+                e.held = False
+        self._put_back_held()
+
+    def _hold_older_builds(self) -> None:
+        """A line saved before entries were `held`: the one report its pause's problem stopped."""
+        pause = self.paused
+        if pause is None or pause.code not in PAUSE_CODES or any(e.held for e in self.finished):
             return
-        if pause.run_id is not None or pause.code not in PAUSE_CODES:
-            return
-        unstarted = next(
-            (
-                e
-                for e in reversed(self.finished)
-                if (e.run_id is None or e.resumable is False) and e.code == pause.code
-            ),
-            None,
-        )
-        if unstarted is not None:
-            self.finished.remove(unstarted)
-            if unstarted.cik in self._taken():
-                return  # already added again (Start again, or Write a report…)
-            unstarted.run_id = unstarted.outcome = unstarted.report_id = unstarted.code = None
-            unstarted.message = unstarted.resumable = None
-            self.waiting.insert(0, unstarted)
+        stopped = next((e for e in reversed(self.finished) if e.code == pause.code), None)
+        if stopped is not None:
+            stopped.held = True
+
+    def _put_back_held(self) -> None:
+        self._put_back(*(e for e in self.finished if e.held))
+
+    def _put_back(self, *entries: Entry) -> None:
+        """Move finished entries to the front of the line, in their order, as if never ended."""
+        gone = {id(e) for e in entries}
+        self.finished = [e for e in self.finished if id(e) not in gone]
+        taken = self._taken()  # one already added again (Start again, or Write a report…) stays out
+        back = [e for e in entries if e.cik not in taken]
+        for e in back:
+            if not (e.held and e.resumable):
+                e.run_id = None
+            _again(e)
+        self.waiting[:0] = back
 
     def wake(self) -> str | None:
         """A pause's wait is over. Gives the stopped report to resume, if there is one; else the
@@ -823,8 +861,8 @@ class ReportLine:
         return len(self.waiting) < before
 
     def clear(self) -> None:
-        """Cancel all: nothing waiting, and the report being written is no longer the line's."""
-        self.waiting, self.writing, self.finished, self.paused = [], None, [], None
+        """Cancel all: nothing waiting, and the reports being written are no longer the line's."""
+        self.waiting, self.together, self.finished, self.paused = [], [], [], None
         self.round += 1
 
     # --- for the app ------------------------------------------------------------------------
@@ -833,6 +871,7 @@ class ReportLine:
         return {
             "waiting": [e.item() for e in self.waiting],
             "writing": self.writing.item() if self.writing else None,
+            "together": [e.item() for e in self.together],
             "finished": [e.item() for e in self.finished],
             "paused": asdict(self.paused) if self.paused else None,
         }
@@ -843,7 +882,9 @@ class ReportLine:
         return json.dumps(
             {
                 "waiting": [asdict(e) for e in self.waiting],
+                # `writing` as well, for a build from before reports ran side by side.
                 "writing": asdict(self.writing) if self.writing else None,
+                "together": [asdict(e) for e in self.together],
                 "finished": [asdict(e) for e in self.finished],
                 "paused": asdict(self.paused) if self.paused else None,
                 "week_ok_until": self.week_ok_until,
@@ -852,8 +893,8 @@ class ReportLine:
 
     @classmethod
     def loads(cls, text: str | None, *, now: datetime | None = None) -> ReportLine:
-        """The line as it was when Tearsheet closed. A report being written then goes first in
-        the line, resumed where it stopped (or started again if its run can't be resumed); a
+        """The line as it was when Tearsheet closed. The reports being written then go first in
+        the line, each resumed where it stopped (or started again if its run can't be resumed); a
         line with anything waiting comes back paused, and a wait for a usage limit to reset
         waits for Liam instead. A line set to start later keeps its time while that is still to
         come (`now`); one whose time passed while Tearsheet was closed waits for Liam, so reports
@@ -865,10 +906,9 @@ class ReportLine:
         if not isinstance(data, dict):
             data = {}
         waiting = [_entry(e) for e in data.get("waiting") or []]
-        writing = data.get("writing")
-        if writing:
-            # Its run_id is kept: an interrupted run is resumed rather than started again.
-            waiting.insert(0, _entry(writing))
+        writing = data.get("together") or ([data["writing"]] if data.get("writing") else [])
+        # Their run_ids are kept: an interrupted run is resumed rather than started again.
+        waiting[:0] = [_entry(e) for e in writing]
         paused = data.get("paused")
         if not waiting and not paused:
             return cls(week_ok_until=data.get("week_ok_until"))
@@ -883,8 +923,9 @@ class ReportLine:
                 n = _plural(len(waiting), "report was", "reports were")
                 kept = Pause(REOPENED, f"{n} set to start while Tearsheet was closed.")
             line.paused = kept
-        elif paused and not writing:
+        elif paused and (not writing or paused.get("code") in PAUSE_CODES):
             line.paused = _pause({**paused, "wait_until": None})
+            line._hold_older_builds()
         else:
             line.paused = Pause(
                 REOPENED,

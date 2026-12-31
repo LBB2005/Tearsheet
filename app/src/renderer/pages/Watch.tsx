@@ -403,7 +403,7 @@ export function Watch({ refresh, focus, onOpenReport, onDig, onNotify, onSubtitl
     })
     setQueueAsk(null)
     if (!r.ok) return onNotify('Couldn’t add to the report line', why(r), 'stop')
-    onNotify(`Added ${queueAsk.tickers.length} to the report line`, 'They’re written one after another; the sidebar shows progress.')
+    onNotify(`Added ${queueAsk.tickers.length} to the report line`, 'They’re written a few at a time; the sidebar shows progress.')
     reload()
   }
 

@@ -604,6 +604,7 @@ def test_a_failed_check_pauses_the_reports_waiting_through_the_existing_block(
     from tearsheet.ai.client import AIClient, ToolState
     from tests.test_pipeline import clean_ai
 
+    monkeypatch.setattr(config, "REPORTS_IN_PARALLEL", 1)
     h = line_harness(tmp_path, monkeypatch)
     h.connector.default = lambda request: answer(LinkList(links=[]))  # never matches the schema
     # The line's report runs on the tool as the check left it (the harness's own AI marks it

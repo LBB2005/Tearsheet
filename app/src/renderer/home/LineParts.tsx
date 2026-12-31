@@ -15,8 +15,11 @@ import { useState } from 'react'
 
 import type { LineItem, LineState } from '../../shared/protocol'
 import { at } from '../setup/parts'
+import { leftText, pace } from '../../shared/pace'
 import { useStockMenu } from '../stock/StockMenu'
 import { ConfirmButton } from './Confirm'
+import type { Beside } from './run'
+import { runStep, STAGES, stageOf } from './run'
 import { HOME_ICONS as I } from './icons'
 import {
   clockTime,
@@ -34,7 +37,8 @@ import {
   USAGE_WEEK,
   waitsByItself,
   waitText,
-  writesAgain
+  writesAgain,
+  writingNow
 } from './line'
 
 // Companies and finished reports shown before the rest are folded.
@@ -69,6 +73,37 @@ function Waiting({ items, onRemove }: { items: LineItem[]; onRemove: (ticker: st
   )
 }
 
+// The line's other reports being written at the same time as the one in the card above, each with
+// its stage, bar and time left. A click shows that one in the card instead.
+export function LineBeside({ runs, onShow }: { runs: Beside[]; onShow: (runId: string) => void }) {
+  if (runs.length === 0) return null
+  const now = Date.now()
+  return (
+    <section className="card linestrip mv" style={at(2)} aria-label="Also being written">
+      <div className="lh">
+        <h3>Also being written</h3>
+      </div>
+      <ul className="beside">
+        {runs.map(({ item, run }) => {
+          const { progress, left } = pace(run.steps, run.times, run.tally, now, run.seen)
+          return (
+            <li key={run.runId}>
+              <button aria-label={`Show the ${item.ticker} report`} title={item.name} onClick={() => onShow(run.runId)}>
+                <b>{item.ticker}</b>
+                <span>{STAGES[stageOf(runStep(run, false))].name}</span>
+                <i role="progressbar" aria-label={`${item.ticker} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
+                  <em style={{ width: `${(progress * 100).toFixed(1)}%` }} />
+                </i>
+                <small>{leftText(left)}</small>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
 export interface LineStripProps {
   line: LineState
   // The run the view shows, so a finished line's list shows only under one of its own reports.
@@ -86,7 +121,8 @@ export interface LineStripProps {
 
 export function LineStrip({ line, runId, perReport, onRemove, onAdd, onCancelAll, onCarryOn, onOpen, onRecheck }: LineStripProps) {
   const [allDone, setAllDone] = useState(false)
-  const ours = line.writing?.run_id === runId || line.finished.some((item) => item.run_id === runId)
+  const writing = writingNow(line).length
+  const ours = writingNow(line).some((item) => item.run_id === runId) || line.finished.some((item) => item.run_id === runId)
   const pause = line.paused !== null && line.paused.code !== REOPENED ? line.paused : null
   const paused = pause !== null
   // A safety pause: carrying on would skip the full check. A stopped or unfinished check paused
@@ -117,7 +153,7 @@ export function LineStrip({ line, runId, perReport, onRemove, onAdd, onCancelAll
             <ConfirmButton
               quiet
               label="Cancel all"
-              question={line.writing ? (n > 0 ? `Stop this report and drop the ${count(n)} waiting?` : 'Stop this report?') : `Drop the ${count(n)} waiting?`}
+              question={writing > 0 ? `Stop ${writing === 1 ? 'this report' : `these ${writing} reports`}${n > 0 ? ` and drop the ${count(n)} waiting` : ''}?` : `Drop the ${count(n)} waiting?`}
               yes="Cancel all"
               no="Keep going"
               onConfirm={onCancelAll}
@@ -129,7 +165,7 @@ export function LineStrip({ line, runId, perReport, onRemove, onAdd, onCancelAll
             {byItself || week ? waitText(pause) : checkPause ? safetyPauseText(pause.code, pause.message) : pausedWhy(line, n)}
           </p>
         )}
-        {n > 0 ? <Waiting items={line.waiting} onRemove={onRemove} /> : <p className="wait">This is the last one.</p>}
+        {n > 0 ? <Waiting items={line.waiting} onRemove={onRemove} /> : <p className="wait">{writing > 1 ? 'These are the last ones.' : 'This is the last one.'}</p>}
         {pause && ((checkPause && onRecheck) || (!safe && n > 0)) && (
           <div className="row">
             {checkPause && onRecheck && (

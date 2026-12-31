@@ -17,10 +17,10 @@ import type { CompanyRow, GradeResult, SearchHit, SettingsResult } from '../shar
 import { bootView, GIVE_UP_AFTER_MS, STARTING_AFTER_MS } from './boot'
 import { forgetOldChartPrefs, setSidebarHidden, sidebarHidden } from './chart/prefs'
 import { HOME_ICONS } from './home/icons'
-import { callsPerReportOf, clockTime, isUpdate, linePlace, pausedText, perReportOf, usualReport, waitsForCheck, waitText, writesAgain } from './home/line'
+import { callsPerReportOf, clockTime, isUpdate, linePlace, writingNow, pausedText, perReportOf, usualReport, waitsForCheck, waitText, writesAgain } from './home/line'
 import { ConfirmButton } from './home/Confirm'
 import { AddMore } from './home/Composer'
-import { LinePaused, LineStrip, LineWaiting } from './home/LineParts'
+import { LinePaused, LineBeside, LineStrip, LineWaiting } from './home/LineParts'
 import { runTitle } from './home/run'
 import { RunView } from './home/RunView'
 import { useRun } from './home/useRun'
@@ -695,7 +695,8 @@ export function App() {
 
   // For the run view: its place in the line, one report's usual time, and when a line paused on
   // this run by the plan's usage limit resumes it by itself.
-  const place = report.line ? linePlace(report.line) : null
+  const place = report.line ? linePlace(report.line, runView?.runId) : null
+  const writing = writingNow(report.line).find((item) => item.run_id === runView?.runId)
   const perReport = perReportOf(report.line, usualReport(usualTimes(runView?.tally ?? null)))
   const resumesAt = runView && report.line?.paused?.run_id === runView.runId ? report.line.paused.wait_until : null
 
@@ -715,8 +716,9 @@ export function App() {
         onRecheck={recheckOrSay}
         onOpen={report.openReady}
         more={report.line?.waiting.length ?? 0}
-        place={runView.runId === report.line?.writing?.run_id && place && place.total > 1 ? `${place.at.toLocaleString('en-US')} of ${place.total.toLocaleString('en-US')}` : undefined}
-        typicalCalls={runView.runId === report.line?.writing?.run_id && isUpdate(report.line.writing) ? (report.line.writing.calls ?? 0) : callsPerReportOf(report.line)}
+        beside={report.beside.length}
+        place={writing && place && place.total > 1 ? `${place.at.toLocaleString('en-US')} of ${place.total.toLocaleString('en-US')}` : undefined}
+        typicalCalls={writing && isUpdate(writing) ? (writing.calls ?? 0) : callsPerReportOf(report.line)}
         official={companies.find((c) => c.report_id === runView.reportId)?.official ?? null}
         waiting={resumesAt ? waitText(report.line!.paused!) : undefined}
         until={resumesAt ? clockTime(resumesAt) : null}
@@ -732,23 +734,26 @@ export function App() {
         }
         strip={
           report.line && (
-            <LineStrip
-              line={report.line}
-              runId={runView.runId}
-              perReport={perReport}
-              onRemove={(ticker) => void report.removeFromLine(ticker)}
-              onAdd={() => {
-                lookUpAdds.current = true
-                setLookUp(true)
-              }}
-              onCancelAll={() => void report.cancelAll()}
-              onCarryOn={() => void report.carryOn()}
-              onOpen={(reportId) => {
-                setOpenReport(reportId)
-                go('report')
-              }}
-              onRecheck={checking ? undefined : recheckOrSay}
-            />
+            <>
+              <LineBeside runs={report.beside} onShow={report.show} />
+              <LineStrip
+                line={report.line}
+                runId={runView.runId}
+                perReport={perReport}
+                onRemove={(ticker) => void report.removeFromLine(ticker)}
+                onAdd={() => {
+                  lookUpAdds.current = true
+                  setLookUp(true)
+                }}
+                onCancelAll={() => void report.cancelAll()}
+                onCarryOn={() => void report.carryOn()}
+                onOpen={(reportId) => {
+                  setOpenReport(reportId)
+                  go('report')
+                }}
+                onRecheck={checking ? undefined : recheckOrSay}
+              />
+            </>
           )
         }
       />

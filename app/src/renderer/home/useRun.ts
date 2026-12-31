@@ -3,9 +3,10 @@
 // notification listener hands each note to `onNote`. The run is named by the company the
 // engine resolved, not by the query typed.
 //
-// The line (home/line.ts) writes several reports one after another. The engine starts each one
-// itself and says so in `line_changed`; the run view then follows it, without leaving the page
-// you're on. A line's report that is ready doesn't open by itself: it shows in the sidebar, and
+// The line (home/line.ts) writes several reports side by side. The engine starts each one itself
+// and says so in `line_changed`; the run view follows one of them, without leaving the page you're
+// on, and the others are listed under it (`beside`), each a click away. When the one it follows is
+// done it moves to the next, and a report that stops the whole line takes its place. A line's report that is ready doesn't open by itself: it shows in the sidebar, and
 // the last one waits on the Done card with the whole line listed under it. While a report is
 // written, starting another adds it to the line.
 //
@@ -29,8 +30,8 @@ import type { ToolKind } from '../../shared/tools'
 import type { SafetyState } from '../setup/state/safety'
 import { refreshNote, type RefreshAsk } from '../shell/refresh'
 import type { Batch } from './compose'
-import { lineGoing, newlyUnstarted, PAUSES, REOPENED, SCHEDULED } from './line'
-import { freshNotes, refusal, withNote, type RunNotes, type RunState } from './run'
+import { lineGoing, newlyUnstarted, PAUSES, REOPENED, SCHEDULED, writingNow } from './line'
+import { freshNotes, refusal, withNote, type Beside, type RunNotes, type RunState } from './run'
 
 // A cancelled run stops at its next step, and the engine says nothing when it has, so for a
 // while afterwards "already running" most likely means the cancelled run is still stopping.
@@ -68,9 +69,16 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
   // The line as the engine last said (line_changed), or null until it has.
   const [line, setLineState] = useState<LineState | null>(null)
   const lineNow = useRef<LineState | null>(null)
-  // Notes for a run not tracked yet: run_report answers once step 1 is done, so the first notes
-  // come before the run is known; and a resume replays from step 1 while its call is answered.
-  const early = useRef<{ runId: string; notes: RunNotes } | null>(null)
+  // Notes for every run the view doesn't show, by run: the line's others; a run not known yet
+  // (run_report answers once step 1 is done, after its first notes); and a resume, which replays
+  // from step 1 while its call is answered.
+  const others = useRef(new Map<string, RunNotes>())
+  const [, setOthers] = useState(0)
+  const takeNotes = (runId: string): RunNotes => {
+    const notes = others.current.get(runId) ?? freshNotes(Date.now())
+    others.current.delete(runId)
+    return notes
+  }
   const resumingId = useRef<string | null>(null)
   const cancelled = useRef(new Set<string>())
   const cancelledAt = useRef(0)
@@ -93,8 +101,7 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
   // for a report you started; the line's later reports leave you where you are.
   const begin = useCallback(
     (started: RunStarted, show = true) => {
-      const notes = early.current?.runId === started.run_id ? early.current.notes : freshNotes(Date.now())
-      early.current = null
+      const notes = takeNotes(started.run_id)
       track({ runId: started.run_id, ticker: started.ticker, name: started.name, ...notes, reportId: null, readyAt: null, failure: null })
       setReadyHold(false)
       if (show) go('home')
@@ -102,23 +109,37 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
     [go, track]
   )
 
-  // A new line from the engine. When it has started its next report, the run view follows it.
+  // Show another of the line's reports in the run view; the one it showed goes on beside it.
+  const show = useCallback(
+    (runId: string) => {
+      const item = writingNow(lineNow.current).find((i) => i.run_id === runId)
+      const r = current.current
+      if (!item || r?.runId === runId) return
+      if (r && !r.reportId && !r.failure) others.current.set(r.runId, { steps: r.steps, times: r.times, tally: r.tally, seen: r.seen, startedAt: r.startedAt })
+      begin({ run_id: runId, ticker: item.ticker, name: item.name }, false)
+    },
+    [begin]
+  )
+
+  // A new line from the engine. When the report the run view follows is done, it follows the next.
   const takeLine = useCallback(
     (next: LineState) => {
       const before = lineNow.current
       lineNow.current = next
       setLineState(next)
       for (const item of newlyUnstarted(before, next)) notify(`${item.ticker} didn’t start`, item.message ?? undefined, 'stop')
-      const writing = next.writing
-      if (!writing?.run_id || cancelled.current.has(writing.run_id)) return
+      for (const item of next.finished) if (item.run_id) others.current.delete(item.run_id)
       const r = current.current
+      const going = writingNow(next).filter((item) => item.run_id && !cancelled.current.has(item.run_id))
+      const writing = going.find((item) => item.run_id === r?.runId) ?? going[0]
+      if (!writing?.run_id) return
+      // The report that paused the line stays, with its box, while the ones beside it finish.
+      if (next.paused && r?.failure && r.runId !== writing.run_id) return
       if (r?.runId === writing.run_id) {
         // The engine resumed the stopped report itself, once the plan's usage limit had reset
         // (batch.py): the run view follows the replay, as after Resume.
         if (r.failure && before?.paused && !next.paused && resumingId.current !== r.runId) {
-          const notes = early.current?.runId === r.runId ? early.current.notes : freshNotes(Date.now())
-          early.current = null
-          track({ ...r, ...notes, reportId: null, readyAt: null, failure: null })
+          track({ ...r, ...takeNotes(r.runId), reportId: null, readyAt: null, failure: null })
           setReadyHold(false)
         }
         return
@@ -143,14 +164,16 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
       const p = note.params as Record<string, never>
       const r = current.current
       const mine = r !== null && r.runId === p.run_id
-      // The line's own report, being written now.
-      const lined = lineNow.current?.writing?.run_id === p.run_id
+      // One of the line's own reports, being written now, and whether others are beside it.
+      const item = writingNow(lineNow.current).find((i) => i.run_id === p.run_id)
+      const lined = item !== undefined
+      const more = writingNow(lineNow.current).length > 1
       if (note.method === 'progress' || note.method === 'run_tally') {
         const at = Date.now()
         if (mine && resumingId.current !== r.runId) track(withNote(r, note.method, p, at))
         else {
-          const had = early.current?.runId === p.run_id ? early.current.notes : freshNotes(at)
-          early.current = { runId: p.run_id, notes: withNote(had, note.method, p, at) }
+          others.current.set(p.run_id, withNote(others.current.get(p.run_id) ?? freshNotes(at), note.method, p, at))
+          if (lined) setOthers((n) => n + 1)
         }
       } else if (note.method === 'line_changed') {
         takeLine(note.params as unknown as LineState)
@@ -174,14 +197,21 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
         // hold ends once the page has changed (above), so the run view stays while it leaves.
         setReadyHold(true)
       } else if (note.method === 'run_failed') {
-        if (!mine) return
-        track({ ...r, failure: { message: p.message, code: p.code, resetAt: p.reset_at, fix: p.fix_command, step: p.step, resumable: p.resumable === true } })
+        // Of the reports beside the one on show, only the first to stop the whole line takes the
+        // view; a problem with just that company is said, and the line goes on.
+        const next = (lineNow.current?.waiting.length ?? 0) > 0 ? ' The next one is starting.' : ''
+        if (!mine && (!lined || cancelled.current.has(p.run_id))) return
+        if (!mine && !PAUSES.has(p.code)) return notify(`${item?.ticker ?? 'A report'} stopped`, `${p.message}${next}`, 'stop')
+        if (!mine && r?.failure) return void others.current.delete(p.run_id)
+        const at: RunState = mine ? r : { runId: p.run_id, ticker: item?.ticker ?? null, name: item?.name ?? null, ...takeNotes(p.run_id), reportId: null, readyAt: null, failure: null }
+        if (!mine && r && !r.reportId) others.current.set(r.runId, { steps: r.steps, times: r.times, tally: r.tally, seen: r.seen, startedAt: r.startedAt })
+        track({ ...at, failure: { message: p.message, code: p.code, resetAt: p.reset_at, fix: p.fix_command, step: p.step, resumable: p.resumable === true } })
         setReadyHold(false)
         if (p.code === 'AUTH_EXPIRED') loadTools(true)
         if (p.code === 'LOCKDOWN_FAILED') onLockdownFailed(p.message)
         // A problem with just this company: the line moves on to the next one.
-        if (lined && !PAUSES.has(p.code) && (lineNow.current?.waiting.length ?? 0) > 0) {
-          notify(`${r.ticker ?? r.name ?? 'The report'} stopped`, `${p.message} The next one is starting.`, 'stop')
+        if (lined && !PAUSES.has(p.code) && (next || more)) {
+          notify(`${at.ticker ?? at.name ?? 'The report'} stopped`, `${p.message}${next}`, 'stop')
           return
         }
         go('home')
@@ -203,8 +233,9 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
         if (ours) track({ ...r, reportId, readyAt: Date.now() })
         // A stopped report so far: the red box stays, with Resume.
         if (ours && r.failure) return
-        const label = (ours ? (r.ticker ?? r.name) : null) ?? now.writing?.ticker ?? 'The report'
+        const label = (ours ? (r.ticker ?? r.name) : null) ?? item?.ticker ?? 'The report'
         if (now.waiting.length > 0 && now.paused === null) return notify(`${label} is ready`, 'It’s in the sidebar. The next one is starting.')
+        if (more) return notify(`${label} is ready`, 'It’s in the sidebar.')
         if (!ours || target.current !== 'home') return notify('The line is done', 'Its reports are in the sidebar.')
         openReport(reportId)
         setReadyHold(true)
@@ -307,15 +338,16 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
   // Cancel all: the report being written stops, and nothing else starts.
   const cancelAll = async () => {
     const r = current.current
+    const writing = writingNow(lineNow.current)
     const reply = await window.tearsheet.clearLine()
     if (!reply.ok) return notify('The line didn’t cancel', reply.error?.message, 'stop')
-    if (r && !r.reportId) {
-      cancelled.current.add(r.runId)
-      cancelledAt.current = Date.now()
-    }
+    for (const item of writing) if (item.run_id) cancelled.current.add(item.run_id)
+    if (r && !r.reportId) cancelled.current.add(r.runId)
+    if (writing.length > 0 || (r && !r.reportId)) cancelledAt.current = Date.now()
+    others.current.clear()
     track(null)
     setReadyHold(false)
-    notify('Cancelled the line', 'The report being written was stopped, and nothing else will start. Finished reports stay in the sidebar.')
+    notify('Cancelled the line', `${writing.length > 1 ? 'The reports being written were' : 'The report being written was'} stopped, and nothing else will start. Finished reports stay in the sidebar.`)
   }
 
   // Carry on with the companies waiting: after Tearsheet opened again, or past a stopped report
@@ -340,7 +372,7 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
     if (!r || resuming) return
     setResuming(true)
     resumingId.current = r.runId
-    early.current = null
+    others.current.delete(r.runId)
     const reply = await window.tearsheet.resume(r.runId)
     resumingId.current = null
     setResuming(false)
@@ -348,16 +380,14 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
     if (reply.ok && reply.result && now && now.runId === r.runId) {
       // The replay's notes that came in while the call was answered (read afresh: they
       // arrived during the await).
-      const buffered = early.current as { runId: string; notes: RunNotes } | null
-      const notes = buffered?.runId === r.runId ? buffered.notes : freshNotes(Date.now())
-      early.current = null
+      const notes = takeNotes(r.runId)
       const { ticker, name } = reply.result
       track({ ...now, ...notes, ticker: ticker ?? now.ticker, name: name ?? now.name, reportId: null, readyAt: null, failure: null })
       setReadyHold(false)
       go('home')
       return
     }
-    early.current = null
+    others.current.delete(r.runId)
     if (!reply.ok) {
       const why = reply.error?.code === 'SAFETY_CHECK_RUNNING' ? 'The safety check is running. Resume the report once it finishes.' : refusal(reply.error?.code, reply.error?.message, false)
       notify('The report didn’t resume', why, 'stop')
@@ -377,7 +407,7 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
     cancelledAt.current = Date.now()
     if (current.current?.runId === r.runId) track(null)
     const label = r.ticker ?? r.name
-    const next = (lineNow.current?.waiting.length ?? 0) > 0 && lineNow.current?.writing?.run_id === r.runId
+    const next = (lineNow.current?.waiting.length ?? 0) > 0 && writingNow(lineNow.current).some((i) => i.run_id === r.runId)
     notify(label ? `Cancelled the ${label} report` : 'Cancelled the report', next ? 'No report was saved. The next one in the line is starting.' : 'No report was saved. Start it again any time.')
   }
 
@@ -429,6 +459,13 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
 
   const view = shownRun ? (run ?? last.current) : null
 
+  // The line's other reports being written, for the list under the run view.
+  const beside: Beside[] = writingNow(line).flatMap((item) => {
+    const id = item.run_id
+    if (!id || id === view?.runId || cancelled.current.has(id)) return []
+    return [{ item, run: { runId: id, ticker: item.ticker, name: item.name, ...(others.current.get(id) ?? freshNotes(Date.now())), reportId: null, failure: null } }]
+  })
+
   return {
     run,
     running,
@@ -437,6 +474,8 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
     swapping,
     resuming,
     line,
+    beside,
+    show,
     onNote,
     start,
     startLine,
