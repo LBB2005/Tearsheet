@@ -1721,7 +1721,7 @@ class Lookups:
             newest = f"in the newest {by} filed**, which ended {day(periods[-1].end)}"
             if stopped:
                 newest = f"in the {by} ended {day(periods[-1].end)}**, the last in SEC's figures"
-                self.pack.miss(
+                lines.append(
                     f"SEC's figures have no {_said(label)} for {self.label(cik)} after"
                     f" {day(periods[-1].end)}. Its newer filings may give it in words."
                 )

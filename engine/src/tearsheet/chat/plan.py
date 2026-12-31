@@ -60,6 +60,10 @@ _POINTS_BACK = re.compile(
     r"|either|both|which\s+(?:one|is|of\s+(?:them|the\s+two)))\b",
     re.I,
 )
+_THEIRS = re.compile(
+    r"(\b(?:stocks|companies|names|shares|which|who|that)\b[^?.;]*?)\b(?:their|its|they|them)\b",
+    re.I,
+)
 # "Is that more than Disney?": the one before belongs in the answer beside the one named.
 _AGAINST_IT = re.compile(
     r"\b(?:is|was|are|were|does|do|did|has|have|how\s+(?:does|do|did|is))\s+(?:that|it|this|they|its)\b.{0,60}?"
@@ -263,9 +267,12 @@ def resolve(
     kind = draft.kind if draft.kind in KINDS and draft.kind != "chat" else "data"
     lookups = _known(draft.lookups, LOOKUPS, MAX_LOOKUPS)
     how = asks_how(question)
-    want = _wanted(question, names, lookups) if not how and not unknown else sift.Sift()
+    wide = draft.scope in ("index", "sector", "watchlist")
+    want = _wanted(question, names, wide) if not how and not unknown else sift.Sift()
     several = len(in_play) > 1 and _POINTS_BACK.search(question) is not None
-    if want and (found or (_POINTS_BACK.search(question) and not several)):
+    # "Stocks that lost half their value": the stocks of the list, not the one before.
+    back = _POINTS_BACK.search(_THEIRS.sub(r"\1", question)) is not None
+    if want and (found or (back and not several)):
         want = sift.Sift()  # one company's own figures, not a list to test
     if how:
         kind = "data"
@@ -548,9 +555,11 @@ def asks_how(question: str) -> bool:
     )
 
 
-def _wanted(question: str, names: Names, lookups: Sequence[str]) -> sift.Sift:
-    """The conditions a question sets on a list of companies."""
-    a_list = _LISTED.search(question) or _A_LIST.search(question) or _sector_in(question, names)
+def _wanted(question: str, names: Names, wide: bool) -> sift.Sift:
+    """The conditions a question sets on a list of companies. `wide` says it was read as one."""
+    a_list = (
+        wide or _LISTED.search(question) or _A_LIST.search(question) or _sector_in(question, names)
+    )
     if not a_list or _A_MEANING.search(question) or _HISTORICAL.search(question):
         return sift.Sift()
     want = sift.read(question)

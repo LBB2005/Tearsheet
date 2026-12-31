@@ -210,7 +210,7 @@ _SELLING = re.compile(
     r"\b(?:sell|dump|offload|get\s+(?:rid|out)|exit|trim|bail|cash\s+(?:in|out))\b", re.I
 )
 _BUYING = re.compile(
-    r"\b(?:(?:buy|buys|buying)(?!\s*-?\s*backs?\b)|invest\w*|purchase|own|pick|add|get\s+in)\b",
+    r"\b(?:(?:buy|buys|buying)(?!\s*-?\s*backs?\b)|invest\w*|purchase|(?<!its\s)(?<!their\s)own|pick|add|get\s+in)\b",
     re.I,
 )
 
