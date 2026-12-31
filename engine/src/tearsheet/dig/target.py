@@ -64,7 +64,7 @@ def target(conn: sqlite3.Connection, cik: int, holdings: membership.Holdings) ->
     since = None
     if close is not None and shown.then is not None:
         factor = split_factor_after(splits, shown.then[0], up_to=close[0])
-        since = round(close[1] * factor / shown.then[1] - 1, 4)
+        since = round(close[1] * factor / shown.then[1] - 1, 6)
     levels_today = None
     if shown.levels is not None:
         at = watchlist._at(shown.levels, splits, close[0]) if close is not None else None

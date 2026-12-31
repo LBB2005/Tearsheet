@@ -853,12 +853,12 @@ def _at(levels: Levels, splits: dict[date, float], day: date) -> dict[str, float
 
 
 def _move(company: _Company, splits: dict[date, float], day: date, close: float) -> float | None:
-    """The move from the close the report was priced at, splits taken out (4 places, as the
+    """The move from the close the report was priced at, splits taken out (6 places, as the
     sidebar's since-report figure)."""
     if company.then is None:
         return None
     factor = split_factor_after(splits, company.then[0], up_to=day)
-    return round(close * factor / company.then[1] - 1, 4)
+    return round(close * factor / company.then[1] - 1, 6)
 
 
 def _ticker(holdings: membership.Holdings, cik: int, stored: dict[int, str], typed: str) -> str:
@@ -1063,7 +1063,7 @@ def page(
             close = price[1]
             bear, base, bull = at["bear"], at["base"], at["bull"]
             if base is not None and close > 0:
-                to_base = round(base / close - 1, 4)
+                to_base = round(base / close - 1, 6)
             if bear is not None and bull is not None:
                 if bull > bear:
                     range_position = round((close - bear) / (bull - bear), 4)

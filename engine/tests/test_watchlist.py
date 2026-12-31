@@ -278,7 +278,7 @@ def test_the_page_works_out_every_number_in_todays_shares(database):
     assert levels["buy_trigger"] == 30.0 and levels["report_price"] == 33.333333
     assert levels["buy_reachable"] is True and levels["sell_reachable"] is False
     assert row["since_report"] == 1.25  # 75 × 3 ÷ 100 − 1
-    assert row["to_base"] == round(36.666667 / 75 - 1, 4)
+    assert row["to_base"] == round(36.666667 / 75 - 1, 6)
     assert row["outside"] == "above" and row["range_position"] > 1
     assert row["trigger_side"] is None
     assert row["queued"] == "waiting" and row["slot_open"] is True

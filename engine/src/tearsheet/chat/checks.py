@@ -460,6 +460,11 @@ _A_YEAR = re.compile(
 _MILLIONS = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+)(?:\.\d+)?\smillion\b")
 
 
+def _in_words(text: str) -> str:
+    """ "0.5×" as "0.5 times" in a sentence."""
+    return re.sub(r"(?<=\d)\s?×(?:\s+times\b)?", " times", text)
+
+
 def _in_billions(text: str) -> str:
     """ "$443,506 million" as "$443.5 billion", the way the rest of an answer says it. Words in
     quotes stay as they were filed."""
@@ -847,7 +852,7 @@ class LineChecks:
         reasons += self._companies(text, cited)
         reasons += self._strangers(text, cited)
         self._last = set(self.names.mentioned(PLACEHOLDER.sub(" ", text))) or self._last
-        return ("" if reasons else _in_billions(_signs(filled))), reasons
+        return ("" if reasons else _in_words(_in_billions(_signs(filled)))), reasons
 
     def _cause(self, text: str, cited: list[Item]) -> list[str]:
         """A reason is only ever a source's: most of its words have to be in one that is cited."""

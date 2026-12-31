@@ -5,10 +5,11 @@ filing saved, and a one-sided reason gets its other side."""
 from __future__ import annotations
 
 import re
+from datetime import date
 
 import pytest
 
-from tearsheet import watchlist
+from tearsheet import companies, watchlist
 from tearsheet.chat.ask import Question
 from tearsheet.chat.checks import Told
 from tearsheet.chat.pack import Figure, Line
@@ -282,6 +283,18 @@ async def test_a_line_put_right_after_the_second_check_may_keep_its_figure(two, 
     assert ai and ai[0].text.startswith("Nvidia's sales rose this year")
 
 
+def test_a_move_is_rounded_once():
+    """678.12 to 712.35 is 5.048%: 5.0%, not 5.05% and then 5.1%."""
+
+    class Closes:
+        latest_close = staticmethod(lambda cik, up_to: (date(2026, 12, 7), 678.12))
+        split_factor = staticmethod(lambda cik, after, up_to: 1.0)
+
+    now = (date(2026, 12, 29), 712.35)
+    move = companies.since_report(Closes(), 1, "", now, priced=date(2026, 12, 7))
+    assert Figure("move", "percent", move).written() == "5.0%"
+
+
 # --- a line that reads right --------------------------------------------------------------------
 
 
@@ -353,6 +366,16 @@ def test_a_name_may_be_a_plural_or_part_of_a_longer_word(checks):
     }
     assert checks.check(good).line
     assert checks.check({**good, "label": "Late 2024"}).line is None
+
+
+def test_so_many_times_keeps_its_unit(checks):
+    checks.pack.add_text(
+        "report", "Apple, report", "Net debt to EBITDA now stands at 0.5×, says Apple.", ciks=[AAPL]
+    )
+    item = checks.pack.items[-1]
+    tag = re.search(r"\{\{fig:[^}|]+", item.shown)[0] + "}}"
+    said = checks.check(line(f"Apple cut its net debt to {tag} EBITDA.", item.id)).line
+    assert said and "0.5 times EBITDA" in said.text
 
 
 def test_the_other_two_is_a_count_code_can_check(checks):

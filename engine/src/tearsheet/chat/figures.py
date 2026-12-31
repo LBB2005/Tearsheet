@@ -22,7 +22,7 @@ _SIZE = r"(?:trillion|billion|million|thousand)"
 _NUMBER = (
     rf"(?<![\w.])(?!\({_DATE})(?P<open>\()?(?P<minus>[-−–])?(?:(?P<cur>\$)\s?)?(?P<open2>\()?"
     r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(?P<close>\))?"
-    rf"(?P<unit>\s?%|\s(?:percent(?:age\ points?)?|per\ cent|basis\ points|bps|cents?|{_SIZE}|times)\b"
+    rf"(?P<unit>\s?%|\s?×|\s(?:percent(?:age\ points?)?|per\ cent|basis\ points|bps|cents?|{_SIZE}|times)\b"
     r"|\s?(?:bn|mn|tn|[BMKT])\b)?(?!\.\d|[\w,]*\d|-?[A-Za-z])"
 )
 # "$3.2B", "$7.5 mn": only after a dollar sign, where the letter can't mean anything else.
@@ -172,7 +172,7 @@ def _written(
     if bracketed and not (cur or unit or "," in num):
         return None
     if unit:
-        return f"{minus}{cur}{num}{unit if unit == '%' else ' ' + unit}"
+        return f"{minus}{cur}{num}{unit if unit in '%×' else ' ' + unit}"
     if not cur and "," not in num and re.fullmatch(r"(?:19|20)\d\d", num):
         return None  # a year is written as it is
     if table:
