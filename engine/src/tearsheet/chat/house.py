@@ -137,15 +137,11 @@ def screen_lead(screen: Screen, items: Sequence[Item]) -> Line:
         by = joined([PARTS[p].lower() for p in screen.parts])
         if screen.only:
             of = f"rate {number(screen.of_only)} a {screen.only}"
-            some = (
-                f"of the {number(screen.chosen)} of those with a score for it"
-                if screen.chosen < screen.of_only
-                else "of those"
-            )
             top = "best average on" if len(screen.parts) > 1 else "best score for"
+            some = " Some have no score for it." if screen.chosen < screen.of_only else ""
             text = (
-                f"**{first.name} comes out on top.** {among}, Tearsheet's rules {of}."
-                f" {first.name} has the {top} {by}, {some}.{then}"
+                f"**{first.name} comes out on top.** {among}, Tearsheet's rules {of}. Of those,"
+                f" {first.name} has the {top} {by}.{then}{some}"
             )
             return Line("fact", text, _ids(items), style="lead")
         top = "the best average on" if len(screen.parts) > 1 else "the best score for"

@@ -281,7 +281,7 @@ async def test_the_count_of_a_rating_is_all_that_have_it(make, database):
     ask.connector.default = lines()
     await ask.run()
     lead = next(x for x in ask.lines if x.style == "lead").text
-    assert "rate two a Buy" in lead and "of the one of those with a score for it" in lead
+    assert "rate two a Buy" in lead and "Some have no score for it." in lead
     table = next(b for b in ask.out()["blocks"] if b["kind"] == "table")
     assert table["columns"][-1] == "Net debt to EBITDA" and "doesn't mean no debt" in table["note"]
 
