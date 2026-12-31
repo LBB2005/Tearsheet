@@ -515,9 +515,43 @@ def balances(fin: Financials, item: str, by: str) -> list[Period]:
         value = fin.latest(item, near=end)
         if value is not None and abs((value.end - end).days) <= WEEKS_OFF:
             found[value.end] = Period(value.end, value.end, value.value, value.filed, value.accn)
+    if item == "cash":
+        found = {d: replace(p, value=p.value - _twice(fin, d, p.value)) for d, p in found.items()}
     if item in ("cash", "cash_only"):
         found = _one_kind_of_cash(fin, found)
     return [found[end] for end in sorted(found)]
+
+
+_WITH_INVESTED = "CashCashEquivalentsAndShortTermInvestments"
+_INVESTED = (
+    "ShortTermInvestments",
+    "MarketableSecuritiesCurrent",
+    "AvailableForSaleSecuritiesDebtSecuritiesCurrent",
+)
+_OTHER_CURRENT = (
+    ("AccountsReceivableNetCurrent", "ReceivablesNetCurrent"),
+    ("InventoryNet",),
+)
+
+
+def _twice(fin: Financials, day: date, both: float) -> float:
+    """Investments counted twice in cash with investments: they can be inside the cash line
+    already (Target's). The filing's own sum of the two says so, or its current assets, which
+    can't be less than what is in them."""
+    cash = both - (invested := _first_on(fin, _INVESTED, day))
+    if not invested or all(
+        abs(_first_on(fin, (tag,), day) - cash) > 1 for tag in (_ALONE, _WITH_HELD, "Cash")
+    ):
+        return 0.0  # they aren't in the figure at all
+    if day in (whole := _cash_on(fin, _WITH_INVESTED)):
+        return invested if abs(whole[day] - cash) <= abs(whole[day] - both) else 0.0
+    current = _first_on(fin, ("AssetsCurrent",), day)
+    rest = sum(_first_on(fin, tags, day) for tags in _OTHER_CURRENT)
+    return invested if current and both + rest > current * 1.001 else 0.0
+
+
+def _first_on(fin: Financials, tags: Sequence[str], day: date) -> float:
+    return next((held[day] for t in tags if day in (held := _cash_on(fin, t))), 0.0)
 
 
 def _one_kind_of_cash(fin: Financials, found: dict[date, Period]) -> dict[date, Period]:

@@ -307,3 +307,22 @@ def test_cash_is_counted_one_way_on_every_date(two, rawstore):
     look.filed_history(AAPL, ["cash_only"], by="year")
     text = look.pack.items[0].text
     assert "20.0%" in text and "together with restricted cash" in text
+
+
+def test_a_list_gives_a_price_and_a_year_their_own_dates(two, rawstore, monkeypatch):
+    filed(rawstore, AAPL, Revenues=[(2025, 40e9), (2026, 50e9)])
+    monkeypatch.setattr(sift.Readings, "_pe", lambda *_: sift.Reading(12.0, "2026-12-01"))
+    look = two()
+    look.sifted([AAPL], sift.read("trading under 20 times earnings that grew their sales"), "ones")
+    text = look.pack.items[0].text
+    assert "priced on 1 Dec 2026, other figures to 30 Sep 2026: P/E: 12" in text
+
+
+@pytest.mark.parametrize(("own_sum", "said"), [(20e9, 20e9), (28e9, 28e9)])
+def test_investments_inside_the_cash_line_are_not_added_again(two, rawstore, own_sum, said):
+    look = two()
+    balance(look, rawstore, CashAndCashEquivalentsAtCarryingValue=(15e9, 20e9),
+            ShortTermInvestments=(6e9, 8e9),
+            CashCashEquivalentsAndShortTermInvestments=(None, own_sum))  # fmt: skip
+    found = history.periods(look._facts_of(AAPL), "cash", "year")
+    assert found[-1].value == said

@@ -1384,8 +1384,25 @@ class Lookups:
                 cells.append(text)
                 figures.append(Figure(RANKED[x], "text", text))
             rating = self.standing(cik).rating or "no rating"
-            when = next((values[x][cik] for x in names if x in sift.FIGURES), None)
-            what = self.label(cik) + (f", as of {day(when.when)}" if when and when.when else "")
+            what = self.label(cik)
+            priced, yearly = (
+                next(
+                    (
+                        r.when
+                        for x in names
+                        if x in sift.FIGURES
+                        and (x in sift.AT_A_PRICE) is by_price
+                        and (r := values[x][cik])
+                        and r.when
+                    ),
+                    "",
+                )
+                for by_price in (True, False)
+            )
+            if priced and yearly:
+                what += f", priced on {day(priced)}, other figures to {day(yearly)}"
+            elif priced or yearly:
+                what += f", as of {day(priced or yearly)}"
             lines.append((what, [*figures, Figure("Tearsheet's rating", "text", rating)]))
             rows.append([short(self.names.name(cik)), *cells, rating])
         cut = f" The first {len(shown)} are shown." if len(shown) < len(found.ciks) else ""

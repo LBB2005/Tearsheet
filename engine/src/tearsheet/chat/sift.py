@@ -285,6 +285,10 @@ def _line(name: str, number: str, unit: str) -> float | None:
     return value if unit in ("", "x", "times") else None  # a P/E, or debt in times EBITDA
 
 
+# Figures as of a price's day; the rest are for a year that ended before it.
+AT_A_PRICE = frozenset({"dividend_yield", "pe", "market_value", "year_change"})
+
+
 @dataclass(frozen=True)
 class Reading:
     """A company's figure, and the day it is as of or the end of the year it is for."""
