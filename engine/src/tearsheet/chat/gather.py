@@ -64,7 +64,7 @@ class House:
         sides = self.sides.get(cik, {})
         for stance in ("negative", "positive"):
             if stance in sides and not house.gives(stance, text):
-                if _threes(sides[stance].text) & _threes(text):
+                if _same(sides[stance], text):
                     return None  # the same thing in other words
                 return sides[stance]
         return None
@@ -79,6 +79,27 @@ class Gathered:
     # The tables and charts looked up for this question.
     asked: set[str] = field(default_factory=set)
     follow: list[str] = field(default_factory=list)
+
+
+# Words two sentences about a company share whatever they say.
+_SAID_BY_ALL = frozenset(
+    "about against also company earnings from growth have higher income into lower margin more most"
+    " operating over period profit quarter reported results revenue sales scores strong than that"
+    " their them they this which with year years".split()
+)
+
+
+def _same(side: Line, text: str) -> bool:
+    """Whether a report's sentence says what a reason has said already: three words in a row, or
+    three of the words that are particular to it."""
+
+    def telling(said: str) -> set[str]:
+        return {w for w in re.findall(r"[a-z]+", said.casefold()) if len(w) >= 4} - _SAID_BY_ALL
+
+    named = telling(side.label or "")
+    return bool(_threes(side.text) & _threes(text)) or (
+        len((telling(side.text) & telling(text)) - named) >= 3
+    )
 
 
 def _threes(text: str) -> set[tuple[str, ...]]:

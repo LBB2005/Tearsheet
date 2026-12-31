@@ -588,9 +588,10 @@ def _wanted(question: str, names: Names, wide: bool) -> sift.Sift:
     want = sift.read(question)
     if _of_the_past(question, want):
         # What can be tested still is, and the answer says what was left out of it.
-        parts = sift.clauses(question)
+        every = sift.clauses(question)
+        parts = _about_companies(every)
         past = [p for p in parts if _of_the_past(p, sift.read(p))]
-        if not past:
+        if not past and len(parts) == len(every):
             return sift.Sift()
         want = sift.read(" and ".join(p for p in parts if p not in past))
         want.untested = " and ".join(_AS_A_LIST.sub("", p) for p in past)
@@ -622,6 +623,14 @@ def _of_the_past(question: str, want: sift.Sift) -> bool:
     if _HISTORICAL.search(rest):
         return True
     return (row or years) > 1 and not any(sift.split_name(t.name)[1] > 1 for t in want.tests)
+
+
+# "I retire next year": what someone says of their own life sets no condition on companies.
+_OF_ONESELF = re.compile(r"^\s*(?:i|i['’]\w+|we|my|our)\b", re.I)
+
+
+def _about_companies(parts: list[str]) -> list[str]:
+    return [p for p in parts if not _OF_ONESELF.match(p) or _LISTED.search(p) or _A_LIST.search(p)]
 
 
 # About another time than now or the last full year, which no saved list can answer.
@@ -739,6 +748,19 @@ _BY_PART = re.compile(
     r"|\b(?:sales|revenues?|profits?|money|income)\s+(?:comes?|came|coming)\s+from\b",
     re.I,
 )
+
+
+def figures_in(text: str) -> list[str]:
+    """The filed figures (history.ITEMS) a piece of text names, at most three."""
+    wanted = [i for i, words in _NAMED if re.search(rf"\b(?:{words})", text, re.I)]
+    for lookup, items, words in _FIGURES:
+        if lookup == "history" and re.search(rf"\b(?:{words})", text, re.I):
+            wanted += items
+    if _A_MARGIN.search(text):
+        wanted.append("operating_margin")
+    if re.search(r"\b(?:debt|borrowings?)\b", text, re.I):
+        wanted.append("total_debt")
+    return list(dict.fromkeys(wanted))[:3]
 
 
 def add_named(plan: Plan, question: str) -> None:

@@ -64,6 +64,8 @@ _LOSS = re.compile(
     r"\b(?:loss|losses|lost|loses|losing|t(?:ook|akes?|aken|aking)\s+(?:away|off)|wip(?:es?|ed|ing)\s+(?:out|off)|burn(?:s|ed|t|ing)?|outflows?|shortfalls?|deficits?)\b",
     re.I,
 )
+# "Charges of -$823 million": a charge is a charge, whatever sign its table gives it.
+_A_CHARGE = re.compile(r"\b(?:charges?|costs?|expenses?|write-?downs?|impairments?)\s+of\s+$", re.I)
 _FELL = re.compile(
     rf"\b(?:{_FALLS}|dip(?:s|ped)?|drops?|declines?|decreases?|slides?|shed|cut|reduced|trimmed"
     r"|shrunk|worse)\b",
@@ -142,7 +144,7 @@ def _signs(text: str) -> str:
         # "Fell 4.9% in 2021, -59.7% in 2022 and -78.9% in 2023": one verb for them all.
         if done[0] >= 0 and _NEXT_IN_LIST.fullmatch(before[done[0] :]):
             return True
-        if _lost(before) or _FELL_AFTER.match(after):
+        if _lost(before) or _FELL_AFTER.match(after) or _A_CHARGE.search(before):
             return True
         fell = list(_FELL.finditer(before))
         between = before[fell[-1].end() :] if fell else ""

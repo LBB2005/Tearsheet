@@ -191,7 +191,25 @@ def _changed(
         return None
     change = now.value / before.value - 1
     way = "down" if change < 0 else "up"
+    if now.how == told.IN_WORDS:
+        # "$2,388 million" may be half a million out either way: a decimal that could be wrong
+        # isn't given.
+        half = _rounded_to(now.value) / 2
+        if len({plain((now.value + by) / before.value - 1) for by in (-half, half)}) > 1:
+            rough = f"about {abs(round(change * 100))}%"
+            sign = "-" if change < 0 else ""
+            return f"{sign or '+'}{rough}", f"{way} {rough}", "", "text", f"{sign}{rough}"
     return signed(change), f"{way} {plain(change)}", "", "percent", change
+
+
+def _rounded_to(value: float) -> float:
+    """The place a figure given in words was rounded at: 2,388,000,000 at the millions."""
+    if abs(value) < 1000:
+        return 0.01
+    unit = 1
+    while unit < 10**9 and round(value) % (unit * 10) == 0:
+        unit *= 10
+    return float(unit)
 
 
 def _pays(periods: Sequence[history.Period], paid: dict[date, float], by: str) -> str:
@@ -368,6 +386,11 @@ def _condition(test: sift.Test) -> str:
         return f"{did} in every one of the last {sift.SPANS[years]} years"
     if years > 1:
         return f"{_condition(replace(test, name=base))} over the last {sift.SPANS[years]} years"
+    if test.name == "share_change" and not test.over:
+        if not test.line:
+            return "cut their share count"
+        size = re.sub(r"\.0(?=%)", "", _ranked(test.name, -test.line))
+        return f"cut their share count by {'at least' if test.equal else 'more than'} {size}"
     if test.line == 0.0 and (said := _CONDITIONS.get((test.name, test.over))):
         return said
     line = re.sub(r"\.0(?=[%×]|\s|$)", "", _ranked(test.name, test.line))
@@ -588,6 +611,14 @@ _CAUSE = re.compile(
     r"|repurchased)\b",
     re.I,
 )
+# "NINE MONTHS ENDED SEPTEMBER 30, 2026 COMPARED WITH …", a heading in a quarterly report.
+_PERIOD_HEAD = re.compile(
+    r"(?P<months>(?:three|six|nine)\s+months\s+ended\s+\w+\s+\d{1,2},?\s+20\d\d)\b.{0,80}\bcompared\b",
+    re.I,
+)
+_SAYS_WHEN = re.compile(r"\b(?:months?|quarters?|year|fiscal|20\d\d)\b", re.I)
+# A table whose cells were saved run together ("net(219)(611)"): no one can read it.
+_RUN_TOGETHER = re.compile(r"[A-Za-z]\(\d[\d,]*\)\(?\d")
 # A sentence about the figure itself, not one that only uses its word ("sales and marketing costs").
 _WAY = r"(?:\s+\w+){0,3}?\s+(?:increas|decreas|gr[eo]w|declin|rose|fell)"
 _ITSELF = {
@@ -609,10 +640,10 @@ _DRIVERS: dict[str, str] = {
     "sales": rf"(?<!cost of )\b(?:revenues?|net\s+sales|sales)\b(?!\s+(?:and\s+(?!revenues?)|costs?|expenses?)\b){_ON}\b{_MOVED}",
     "gross": rf"\b(?:gross\s+(?:margin|profit)|costs?\s+of\s+(?:sales|revenues?|goods|products))\b{_ON}\b{_MOVED}",
     "margin": rf"\boperating\s+margin\b{_ON}\b{_MOVED}|\b{_MOVED}\w*\s+(?:\w+\s+){{0,3}}?operating\s+margin",
-    "operating": rf"\boperating\s+(?:income|loss|profit|earnings)\b{_ON}\b{_MOVED}",
+    "operating": rf"\b(?:operating\s+(?:income|loss|profit|earnings)|(?:income|loss)\s+from\s+operations)\b{_ON}\b{_MOVED}",
     "goods": rf"\bcosts?\s+of\s+(?:sales|revenues?|goods|products)\b{_ON}\b{_MOVED}",
     "charges": rf"\b(?:impairments?|restructuring)\b{_ON}\$\s?\d|\$\s?\d[\d.,]*\s+(?:million|billion){_ON}\b(?:impairments?|restructuring)\b",
-    "costs": rf"\b(?:operating|administrative|overhead)\s+expenses?\b{_ON}\b{_MOVED}",
+    "costs": rf"\b(?:(?:operating|administrative|overhead)\s+expenses?|costs\s+and\s+expenses)\b{_ON}\b{_MOVED}",
     "net": rf"\bnet\s+(?:income|loss|earnings)\b(?!\s+(?:per|for)\b){_ON}\b{_MOVED}|\b{_MOVED}\w*\s+(?:in\s+)?net\s+(?:income|loss|earnings)\b",
     "loans": rf"\bprovision\s+for\s+(?:credit|loan)\s+losses\b{_ON}\b{_MOVED}",
     "tax": rf"\b(?:effective\s+(?:income\s+)?tax\s+rate|income\s+tax(?:es)?(?:\s+expense)?)\b{_ON}\b{_MOVED}",
@@ -647,7 +678,7 @@ DRIVERS_EACH = 5
 _WHOLE = re.compile(
     r"\b(?:consolidated|total|overall|company(?:['’]s|-wide)?|companywide|inc\.?|our|net)\s+"
     r"(?:net\s+|gross\s+|operating\s+|effective\s+)?(?:revenues?|sales|margin|profit|income|loss|tax|expenses?)\b"
-    r"|^\W*(?:net\s+(?:sales|revenues?|income|loss)|revenues?|costs?\s+of\s+(?:sales|revenues?|goods|products)|gross\s+(?:margin|profit)|operating\s+(?:income|margin|loss|expenses?)|effective\s+tax)\b",
+    r"|^\W*(?:(?:income|loss)\s+from\s+operations|net\s+(?:sales|revenues?|income|loss)|revenues?|costs?\s+of\s+(?:sales|revenues?|goods|products)|gross\s+(?:margin|profit)|operating\s+(?:income|margin|loss|expenses?)|effective\s+tax)\b",
     re.I,
 )
 READ_ON, READ_ON_CHARS = 3, 1100
@@ -2526,6 +2557,22 @@ class Lookups:
             )
         return hits
 
+    def _part_of(self, hit: Hit) -> str:
+        """The months a passage is about, from the heading over it, when it doesn't say: a
+        quarterly report tells of the quarter and then of the year so far in the same words."""
+        if _SAYS_WHEN.search(hit.text):
+            return ""
+        rows = self.conn.execute(
+            "SELECT text FROM paragraphs WHERE source_id = ? AND section = ? AND ordinal < ?"
+            " AND length(text) <= 200 ORDER BY ordinal DESC LIMIT 80",
+            (hit.accession, hit.section, hit.ordinal),
+        )
+        for (text,) in rows:
+            if found := _PERIOD_HEAD.match(text.strip()):
+                words = found["months"].split()
+                return " ".join([*(w.lower() for w in words[:3]), *(w.title() for w in words[3:])])
+        return ""
+
     def add_passage(self, hit: Hit, *, read_on: bool = False) -> tuple[Item, Block] | None:
         """One passage, with what it opens when it is a heading or a table's first line. None
         when nothing comes after it, or what does is shown already. With `read_on`, a short one
@@ -2573,15 +2620,20 @@ class Lookups:
                 after.append((id_, text))
                 room -= len(text)
         whole = "\n".join([hit.text, *(text for _, text in after)])
-        if table_like(whole) and "$" not in whole and scale_of(whole, before)[0] is None:
+        if _RUN_TOGETHER.search(whole) or (
+            table_like(whole) and "$" not in whole and scale_of(whole, before)[0] is None
+        ):
             return None  # a table's row by itself: nobody can tell what its numbers are
         self._shown_passages.update([hit.id, *(id_ for id_, _ in after)])
         title = f"{self.label(cik)}: {hit.form or 'filing'}" + (
             f" filed {day(hit.filed)}" if hit.filed else ""
         )
+        title = f"{title}, {hit.section}"
+        if months := self._part_of(hit):
+            title = f"{title}, from the part on the {months}"
         item = self.pack.add_text(
             "passage",
-            f"{title}, {hit.section}",
+            title,
             hit.text,
             before=before,
             after=[text for _, text in after],

@@ -34,6 +34,7 @@ FIGURES: dict[str, tuple[str, str]] = {
     "pe": ("P/E", "times"),
     "year_change": ("Share price over the past year", "percent"),
     "market_value": ("Market value", "amount"),
+    "share_change": ("Share count change", "percent"),
 }
 WHAT_IT_IS = {
     "sales_growth": "Sales growth is the newest full year filed against the year before.",
@@ -52,6 +53,8 @@ WHAT_IT_IS = {
     " made a loss has none.",
     "year_change": "The share price change is over the past year.",
     "market_value": "Market value is all the shares at the newest saved price.",
+    "share_change": "Share count change is the average number of shares in the newest full year"
+    " filed against the year before; below nothing means fewer shares.",
     "net_debt_to_ebitda": "Net debt to EBITDA is debt less cash against yearly earnings before"
     " interest, tax and write-downs.",
 }
@@ -65,16 +68,29 @@ _FILED = {
     "gross_margin": ("gross_profit", "revenue"),
     "free_cash_flow": ("operating_cash_flow", "capital_spending"),
     "research_spending": ("research_spending",),
+    "share_change": ("share_count",),
 }
 # The same over several years ("raised sales over the last three years"): `sales_growth_3`.
 SPANS = {n: w for n, w in enumerate("two three four five six seven eight nine ten".split(), 2)}
 for _n, _w in SPANS.items():
-    for _name, _label in (("sales_growth", "Sales growth"), ("profit_growth", "Profit growth")):
+    for _name, _label in (
+        ("sales_growth", "Sales growth"),
+        ("profit_growth", "Profit growth"),
+        ("share_change", "Share count change"),
+    ):
         FIGURES[f"{_name}_{_n}"] = (f"{_label} over {_w} years", "percent")
         _FILED[f"{_name}_{_n}"] = _FILED[_name]
         WHAT_IT_IS[f"{_name}_{_n}"] = (
             f"{_label} is the newest full year filed against the one {_w} years before."
         )
+# "Cut its share count by 20% or more", "bought back its shares".
+_FEWER = re.compile(
+    r"\b(?:cut(?:s|ting)?|reduc(?:e|es|ed|ing)|shr[au]nk|shrink(?:s|ing)?|lower(?:ed|ing)?)\s+"
+    r"(?:(?:its|their|the)\s+)?(?:share\s+counts?|(?:number\s+of\s+)?shares(?:\s+outstanding)?)"
+    r"(?:\s+by\s+(?P<over>more\s+than\s+|over\s+|at\s+least\s+)?(?P<num>\d+(?:\.\d+)?)\s*(?:%|percent\b)"
+    r"(?:\s+or\s+more)?)?",
+    re.I,
+)
 # "Every year for the last five years": how many years in a row, to the newest one filed, a thing
 # has held. The number in the name is how many are asked for.
 RUNS = {
@@ -238,7 +254,7 @@ _SIZES = {"billion": 1e9, "bn": 1e9, "b": 1e9, "million": 1e6, "mn": 1e6, "m": 1
           "trillion": 1e12, "tn": 1e12, "t": 1e12}  # fmt: skip
 _PERCENTS = {
     "sales_growth", "profit_growth", "net_margin", "gross_margin", "operating_margin", "dividend_yield",
-    "year_change", "return_on_equity", "return_on_invested_capital",
+    "year_change", "return_on_equity", "return_on_invested_capital", "share_change",
 }  # fmt: skip
 _AMOUNTS = {"revenue", "net_income", "free_cash_flow", "market_value", "research_spending"}
 
@@ -265,6 +281,11 @@ def read(question: str) -> Sift:
             taken.add((test.name, test.over))
             out.tests.append(test)
 
+    if fewer := _FEWER.search(rest):
+        least = fewer["num"] is None or (fewer["over"] or "").split() != ["more", "than"]
+        size = -float(fewer["num"] or 0) / 100
+        add(Test("share_change", False, size or 0.0, bool(size) and least))
+        rest = _blank(rest, fewer)
     for name, words in _NAMED:
         between = r"(?:\s+(?!and\b|but\b|or\b|with\b)[\w'’]+){0,4}?\s*"
         for pattern in (
@@ -302,7 +323,7 @@ def read(question: str) -> Sift:
     if years > 1:
         out.tests = [
             replace(t, name=f"{t.name}_{years}")
-            if t.name in ("sales_growth", "profit_growth")
+            if t.name in ("sales_growth", "profit_growth", "share_change")
             else t
             for t in out.tests
         ]
@@ -407,11 +428,20 @@ class Readings:
 
     def _yearly(self, cik: int, item: str, wanted: Sequence[str]) -> list[history.Period]:
         if (cik, item) not in self._years:
+            shares = item == "share_count"
+            # Its scale is told by the profit and the profit for each share.
+            if shares:
+                wanted = [item, "net_income", "diluted_eps"]
             key = (cik, tuple(wanted))
             if key not in self._fins:
                 self._fins = {key: self.look._facts_of(cik, only=wanted)}  # the last one only
             fin = self._fins[key]
-            every = history.years(fin, item) if fin is not None else []
+            if fin is None:
+                every = []
+            elif shares:  # in today's shares, and whole ones
+                every = history.periods(fin, item, "year")
+            else:
+                every = history.years(fin, item)
             if every and self.look.now.date() - every[-1].end > STALE:
                 every = []
             self._years[(cik, item)] = every
@@ -452,6 +482,9 @@ class Readings:
         if count == len(ways) and count < asked:
             return None
         return Reading(float(count * ways[0]), every[-1].end.isoformat())
+
+    def _share_change(self, cik: int) -> Reading | None:
+        return self._growth(cik, "share_count")
 
     def _sales_growth(self, cik: int) -> Reading | None:
         return self._growth(cik, "revenue")

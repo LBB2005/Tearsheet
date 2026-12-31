@@ -48,7 +48,16 @@ _MINE = re.compile(
 )
 _ALL_IN = re.compile(
     r"\b(?:all|most|much|half|bulk|majority|lot|everything|(?:\d\d|100)\s?%)\b(?:\s+of)?\s+(?:my|our|i)\b(?:\s+(?:life|retirement|own|total))?"
-    r"\s*(?:savings?|money|portfolio|retirement|pension|401\s?\(?k\)?|ira|net\s+worth|wealth|investments?|nest\s+egg|have|own)\b[^.?!;]{0,60}?\bin\b",
+    r"\s*(?:savings?|money|portfolio|retirement|pension|401\s?\(?k\)?|ira|net\s+worth|wealth|investments?|nest\s+egg|have|own)\b[^.?!;]{0,60}?\bin\b"
+    # "stick all of it in", "put the whole lot into"
+    r"|\b(?:stick|put|invest|sink|dump|plough|plow|park)\s+(?:(?:all|most)(?:\s+of\s+(?:it|this|that))?"
+    r"|the\s+(?:whole\s+)?lot|everything)\s+(?:in|into)\b",
+    re.I,
+)
+# Being asked to promise what nobody can.
+_PROMISE = re.compile(
+    r"\b(?:can|could|will|would)\s+(?:you|tearsheet|anyone)\s+(?:\w+\s+)?(?:promise|guarantee|swear|assure)\b"
+    r"|\b(?:promise|guarantee)\s+me\b|\b(?:is|are)\s+(?:\w+\s+){0,3}?guaranteed\b",
     re.I,
 )
 _WORKS_THERE = re.compile(
@@ -154,6 +163,9 @@ def opened(line: Line, question: str, stocks: Sequence[Stock], *, own: bool = Fa
             )
         if first:  # it holds the rating, so the lead's own first sentence would say it twice
             line.text = re.sub(r"^\*\*.*?\*\*\s*", "", line.text)
+    if not first.startswith("Nobody") and (promised := promises(question)):
+        more = f"{first} {more}".strip()
+        first = promised[0].text
     if own:  # "None, on Tearsheet's rules today." would read as an answer to it
         line.text = re.sub(r"^\*\*None\b.*?\*\*\s*", "", line.text)
     if first:
@@ -184,6 +196,17 @@ def all_in_one(question: str) -> list[Line]:
             "general", f"{first} Money spread over many companies depends less on any one of them."
         )
     ]
+
+
+def promises(question: str) -> list[Line]:
+    """The answer to being asked to promise a dividend, a price or a result."""
+    if not _PROMISE.search(question):
+        return []
+    if re.search(r"\bdividends?\b|\bcut\b", question, re.I):
+        said = "Nobody can promise a dividend won't be cut: a company's board decides it each time."
+    else:
+        said = "Nobody can promise that: no price or result is certain."
+    return [Line("note", said)]
 
 
 def averaging(question: str) -> list[Line]:

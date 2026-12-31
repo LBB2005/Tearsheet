@@ -41,7 +41,11 @@ def years(values, *, start=2024, filed_in="10-30", restated=None):
 def doc(**tags):
     out = facts_doc("Test", [])
     out["facts"]["us-gaap"] = {
-        tag: {"units": {"USD/shares" if "PerShare" in tag else "USD": rows}}
+        tag: {
+            "units": {
+                "shares" if "Shares" in tag else "USD/shares" if "PerShare" in tag else "USD": rows
+            }
+        }
         for tag, rows in tags.items()
     }
     return out

@@ -16,8 +16,8 @@ from pydantic import Field
 
 from tearsheet.ai.client import AIBudgetExhausted, AIClient, AISchemaError, Source
 from tearsheet.ai.schemas import Strict
+from tearsheet.chat import again, talk
 from tearsheet.chat import plan as planning
-from tearsheet.chat import talk
 from tearsheet.chat.checks import (
     _SENTENCE,
     NOT_FOUND,
@@ -157,6 +157,8 @@ class Ask:
         if self.trouble is None and not nothing and (found.house is None or self._slots):
             try:
                 await self._write()
+                if self.plan.kind in ("data", "advice"):
+                    await self._look_again()
                 if self.question.mode == "depth" and self.plan.kind not in ("general", "chat"):
                     await self._second_check()
             except asyncio.CancelledError:
@@ -644,6 +646,81 @@ class Ask:
             on_object,
         )
         self.left_out += [why[0] for n, (_, why) in failed.items() if n not in done]
+
+    # --- the second look ------------------------------------------------------------------------
+
+    async def _look_again(self) -> None:
+        """Before the reader is told something isn't there: search for that very thing once more
+        (again.py), and have the line written again from what turns up."""
+        gaps = {n: x for n, x in enumerate(self.lines, 1) if again.says_not_there(x)}
+        if not gaps:
+            return
+        from tearsheet.ai.client import AIAuthError, AIToolUseAttempt
+
+        try:
+            self.events.step("look", "Looking again for what wasn’t there")
+            new = await asyncio.to_thread(
+                again.look_again,
+                self.db_path,
+                self.raw_dir,
+                self.pack,
+                self.question.text,
+                self.plan.ciks,
+                list(gaps.values()),
+                now=self.now,
+                index_path=self.index_path,
+            )
+            if new:
+                await self._write_again(gaps, {i.id for i in new})
+        except (asyncio.CancelledError, AIToolUseAttempt, AIAuthError):
+            raise
+        except Exception as exc:  # noqa: BLE001 - the answer stands as it was written
+            log.warning("the second look failed: %s", exc)
+
+    async def _write_again(self, gaps: dict[int, Line], fresh: set[str]) -> None:
+        import json
+
+        rows = "\n".join(
+            json.dumps(
+                {"n": n, "t": x.style or "text", "label": x.label, "text": x.text},
+                ensure_ascii=False,
+            )
+            for n, x in gaps.items()
+        )
+        # What a line said before doesn't count against what it says now.
+        self._told = Told(self.question.text)
+        for n, line in enumerate(self.lines, 1):
+            if n not in gaps and line.kind != "gap":
+                self._told.add(line)
+        done: set[int] = set()
+
+        def on_object(raw: Any) -> None:
+            n = raw.get("n") if isinstance(raw, dict) else None
+            if n not in gaps or n in done or raw.get("t") in ("keep", "drop"):
+                return
+            line, _ = self._read(raw, last=True)
+            # Only a line that rests on something newly found takes the old one's place.
+            if line is None or line.kind != "fact" or not fresh & set(line.sources):
+                return
+            done.add(n)
+            old = self.lines[n - 1]
+            if old.kind == "fact":
+                line.style = old.style
+            line.label = old.label or line.label
+            self._put(n, line)
+
+        await self._call(
+            self._instructions(
+                "You have answered this already, and these lines of yours say something isn't"
+                " there. Code has looked again, and what it found is among the sources. Where they"
+                ' answer a line, write it again with the same "n", in the same shape: say what'
+                ' they give and cite them. Where they don\'t, write {"n": its number, "t":'
+                ' "keep"}. Write nothing else.\n'
+                f"{rows}"
+            ),
+            self._sources(fresh | {s for x in gaps.values() for s in x.sources}),
+            on_object,
+        )
 
     # --- 4. the second check (In depth) ---------------------------------------------------------
 

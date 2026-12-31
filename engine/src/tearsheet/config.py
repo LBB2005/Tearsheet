@@ -142,9 +142,9 @@ def refused_keys(settings: Settings) -> list[str]:
 CALL_BUDGET = 60
 # A Dig deeper take: its draft, the skeptic, one rewrite and its re-check, with room for retries.
 TAKE_CALL_BUDGET = 8
-# One question in Ask (chat/): what to look up and the answer, or with the second check, one
-# rewrite and its re-check, each with room for one retry.
-ASK_CALL_BUDGET = {"fast": 3, "depth": 8}
+# One question in Ask (chat/): what to look up and the answer, the lines sent back and the second
+# look (chat/again.py), and with the second check, its rewrite and re-check, with room to retry.
+ASK_CALL_BUDGET = {"fast": 4, "depth": 9}
 ASK_TIME_LIMIT_S = {"fast": 120, "depth": 300}
 ASK_RETRY_WAIT_S = 3
 # 5 at a time (was 3): the same calls, finishing about a minute sooner per report (7 Nov 2026).
