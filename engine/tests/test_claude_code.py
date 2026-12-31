@@ -423,3 +423,38 @@ def test_version_runs_the_program(tmp_path):
     program.chmod(0o700)
     c = ClaudeCodeConnector(program, environ={"PATH": "/usr/bin:/bin"})
     assert asyncio.run(c.version()) == "2.1.317 (Claude Code)"
+
+
+def test_a_slow_start_is_a_temporary_error_and_the_call_is_tried_again(tmp_path):
+    """The SDK raises a bare Exception when Claude Code doesn't answer in time (a busy Mac)."""
+    from tearsheet.ai.client import AIClient, AIUnavailable, ToolState
+    from tearsheet.db import open_database
+
+    slow = {"left": 1, "message": "Control request timeout: initialize"}
+
+    async def before(options):
+        if slow["left"]:
+            slow["left"] -= 1
+            raise Exception(slow["message"])
+
+    stub = StubSDK(None)
+    stub.before = before
+    state = ToolState(open_database(tmp_path / "t.sqlite").conn, "claude")
+    state.record_check(version="1.0", model_ids=[], form="full", passed=True)
+    tool = connector(tmp_path, stub)
+
+    async def version():
+        return "1.0"
+
+    tool.version = version  # there is no real program here to ask
+    client = AIClient(tool, state, retry_wait_s=0)
+    assert asyncio.run(client._send(request())) == GOOD
+    assert client.sent == 2  # both count toward the run's budget
+
+    slow["left"] = 9
+    with pytest.raises(AIUnavailable):
+        asyncio.run(client._send(request()))
+    assert client.sent == 4
+    slow["message"] = "something else"
+    with pytest.raises(Exception, match="something else"):
+        asyncio.run(connector(tmp_path, stub).call(request()))

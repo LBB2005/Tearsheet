@@ -501,6 +501,12 @@ class ClaudeCodeConnector:
             collected.errors.append(f"{exc} {getattr(exc, 'stderr', '') or ''}")
         except ClaudeSDKError as exc:
             collected.errors.append(str(exc))
+        except Exception as exc:
+            # The SDK raises a bare Exception when Claude Code is slow to start (a busy Mac): a
+            # temporary error, so the call is tried again like any other that times out.
+            if not str(exc).startswith("Control request timeout"):
+                raise
+            collected.errors.append(str(exc))
         return collected.finish(stderr)
 
     @staticmethod

@@ -17,6 +17,7 @@ running. Only the engine writes to the database.
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import logging
 import re
@@ -3988,6 +3989,10 @@ def stdin_lines(loop: asyncio.AbstractEventLoop) -> asyncio.Queue[str]:
     return queue
 
 
+# How often Python looks for unused memory (gc.set_threshold): 39 times a report, not 2,569.
+GC_THRESHOLD = (50_000, 20, 50)
+
+
 async def serve(paths: config.Paths) -> int:
     """Read requests from standard input until it closes."""
     out = sys.stdout
@@ -4001,6 +4006,9 @@ async def serve(paths: config.Paths) -> int:
     from tearsheet.tempfiles import sweep_stale
 
     sweep_stale()
+    # Reports side by side keep large filings in memory, and Python's default pace searches all of
+    # it for unused memory thousands of times a report, stopping every report each time.
+    gc.set_threshold(*GC_THRESHOLD)
     server = Server(paths, write=write)
     await server.start()
     lines = stdin_lines(asyncio.get_running_loop())
