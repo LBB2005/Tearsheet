@@ -6,6 +6,8 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0-beta] - 2026-12-31
+
 ### Added
 
 - A new start: dots gather into a globe, become the Tearsheet icon's sheet, and fly past as the app
@@ -268,7 +270,8 @@ to click **Open Anyway** the first time.
   filings and web pages is fenced so it can't pose as instructions.
 - An online off switch for the Install button, for copies already handed out.
 
-[Unreleased]: https://github.com/LBB2005/Tearsheet/compare/v0.3.1-beta...HEAD
+[Unreleased]: https://github.com/LBB2005/Tearsheet/compare/v0.4.0-beta...HEAD
+[0.4.0-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.3.1-beta...v0.4.0-beta
 [0.3.1-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.3.0-beta...v0.3.1-beta
 [0.3.0-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.2.2-beta...v0.3.0-beta
 [0.2.2-beta]: https://github.com/LBB2005/Tearsheet/compare/v0.2.1-beta...v0.2.2-beta
