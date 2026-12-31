@@ -15,8 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from tearsheet import watchlist
-from tearsheet.chat import history
+from tearsheet.chat import history, told
 from tearsheet.chat.figures import scale_of, table_like
+from tearsheet.chat.filings import index_url
 from tearsheet.chat.index import Hit, SearchIndex
 from tearsheet.chat.names import Names
 from tearsheet.chat.pack import PASSAGE_CHARS, Block, Figure, Item, Pack, joined
@@ -727,6 +728,57 @@ class Lookups:
             ],
         )
 
+    def per_share(self, cik: int) -> told.PerShare | None:
+        """The last full year's profit per share, from the words of the newest yearly filing."""
+        fin, closes = self._facts_of(cik), self.prices_store.closes(cik)
+        if fin is None or not closes:
+            return None
+        on, splits = closes[-1][0], self.prices_store.splits(cik)
+        return told.yearly_per_share(
+            self.conn,
+            fin,
+            self.names.with_old([cik]),
+            on=on,
+            factor=lambda then: split_factor_after(splits, then, up_to=on),
+        )
+
+    def _new_notes(self, cik: int, fin: Any) -> None:
+        """Notes sold since the newest balance sheet, which its total debt doesn't hold yet."""
+        held = history.periods(fin, "total_debt", "quarter")
+        if not held:
+            return
+        for sold in told.new_notes(self.conn, self.names.with_old([cik]), held[-1].end):
+            rows = [[n.name, told.money(n.currency, n.amount)] for n in sold.notes]
+            total = told.money(sold.notes[0].currency, sold.total) if sold.total else None
+            lines: list[Any] = [
+                f"New notes sold, from the 8-K filed {day(sold.filed)}. They are not in the total"
+                f" debt of {day(held[-1].end)}."
+            ]
+            lines += [(name, [Figure("amount", "text", amount)]) for name, amount in rows]
+            if total and len(rows) > 1:
+                rows.append(["In all", total])
+                lines.append(("All of these notes together", [Figure("amount", "text", total)]))
+            item = self.pack.add_figures(
+                f"{self.label(cik)}: new notes in the 8-K filed {day(sold.filed)}",
+                lines,
+                ciks=[cik],
+                date=sold.filed.isoformat(),
+                url=sold.url,
+            )
+            name = short(self.names.name(cik))
+            self.pack.add_block(
+                "table",
+                f"{name}: new notes, filed {day(sold.filed)}",
+                {
+                    "columns": ["Notes", "Amount"],
+                    "rows": rows,
+                    "note": f"Not in the total debt of {day(held[-1].end)}.",
+                },
+                [item],
+                words=f"{name} said on {day(sold.filed)} that it had sold new notes"
+                + (f" of {total} in all." if total else "."),
+            )
+
     def debt_load(self, stocks: Sequence[Stock]) -> tuple[list[str], list[Item]]:
         """Each company's net debt against its yearly earnings, as written in a table, and the
         source that holds them."""
@@ -838,6 +890,22 @@ class Lookups:
             label = history.ITEMS[item]
             held = item in history.BALANCES
             periods = history.periods(fin, item, by)[-(9 if by == "quarter" else 6) :]
+            if not periods and item == "diluted_eps" and (each := self.per_share(cik)):
+                self.pack.add_figures(
+                    f"{self.label(cik)}: earnings per share, from its yearly filing",
+                    [
+                        (
+                            f"The year ended {day(each.year)}, from the yearly filing of"
+                            f" {day(each.filed)}",
+                            [Figure(label, "price", each.value)],
+                        ),
+                        "No other year or quarter is in SEC's figures for this company.",
+                    ],
+                    ciks=[cik],
+                    date=each.filed.isoformat(),
+                    url=index_url(cik, each.accession),
+                )
+                continue
             if not periods:
                 self.pack.miss(f"{self.label(cik)} has no filed figure for {label.lower()}.")
                 continue
@@ -907,6 +975,8 @@ class Lookups:
                 f" {'were' if item in PLURAL else 'was'} {points[-1]['text']} in the newest {by}"
                 f" filed**, which ended {points[-1]['label']}{moved}.",
             )
+        if "total_debt" in items:
+            self._new_notes(cik, fin)
 
     @staticmethod
     def _made_of(fin: Any, by: str, shown: set[date]) -> list[Any]:

@@ -277,7 +277,7 @@ async def test_the_count_of_a_rating_is_all_that_have_it(make, database):
     parts = {"profitability": 60, "momentum": 40}
     add_company(database.conn, AAPL, "AAPL", rating="Buy", score=60)
     add_company(database.conn, NVDA, "NVDA", rating="Buy", score=90, parts=parts)
-    ask = make("Which companies are rated Buy and have hardly any debt?", [])
+    ask = make("Which companies are rated Buy and have low debt?", [])
     ask.connector.default = lines()
     await ask.run()
     lead = next(x for x in ask.lines if x.style == "lead").text

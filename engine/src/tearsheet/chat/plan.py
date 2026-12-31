@@ -113,6 +113,8 @@ class Plan:
     parts: list[str] = field(default_factory=list)
     # The one rating a list keeps to: "Buy" for "Which companies are rated Buy?".
     only: str = ""
+    # A list that has to leave out any company with real debt, not only score well for low debt.
+    hardly_any_debt: bool = False
     # What a buying question says it turns on, beyond the rating.
     dividend: bool = False
     # A list whose companies the question's own words settle, so no planning call is needed.
@@ -281,6 +283,7 @@ def resolve(
         guessed=guessed,
         own=own,
         only=only if listed else "",
+        hardly_any_debt=listed and _HARDLY_ANY_DEBT.search(question) is not None,
         dividend=kind == "advice" and bool(found) and _DIVIDEND.search(question) is not None,
         sure=own or listed and (scope == "watchlist" or sector is not None or bool(only)),
         parts=(
@@ -315,6 +318,12 @@ _PART_WORDS = {
 }
 
 
+# "Low debt" is a matter of degree, which the score part says; these are not.
+_HARDLY_ANY_DEBT = re.compile(
+    r"\b(?:(?:little|no|zero|minimal|(?:hardly|barely|scarcely)\s+any|almost\s+no|not\s+much"
+    r"|without\s+(?:much\s+|any\s+)?)\s*debt|debt[\s-]free)\b",
+    re.I,
+)
 _DIVIDEND = re.compile(r"\bdividends?\b", re.I)
 _RATED = re.compile(
     r"\b(?:rated?|rating(?:\s+(?:of|is))?)\s+(?:as\s+)?(?:an?\s+)?(buy|hold|sell)s?\b(?!\s+(?:mean|(?:or|and)\s+(?:buy|hold|sell))\b)"

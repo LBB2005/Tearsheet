@@ -128,7 +128,14 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
         ciks, among = _screened(plan, look.names, conn)
         side = "" if plan.parts else plan.side
         screen = compare.screen(
-            look, ciks, among, side=side, parts=plan.parts, count=plan.count, only=plan.only
+            look,
+            ciks,
+            among,
+            side=side,
+            parts=plan.parts,
+            count=plan.count,
+            only=plan.only,
+            hardly_any_debt=plan.hardly_any_debt,
         )
         out.stocks = screen.picks
         look.pack.searched.append(

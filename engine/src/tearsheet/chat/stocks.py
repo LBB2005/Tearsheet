@@ -101,6 +101,9 @@ class Stock:
     margin: float | None = None
     eps: float | None = None
     measured: str | None = None
+    # Set when the profit per share is the last full year's, from the words of its yearly filing.
+    eps_year: date | None = None
+    eps_filed: date | None = None
 
     @property
     def has_range(self) -> bool:
@@ -169,6 +172,8 @@ def read(look: Lookups, cik: int, *, whole: bool = True) -> Stock:
     _prices(look, out)
     if whole:
         _measures(look, out)
+        if out.eps is None and out.price_day is not None and (each := look.per_share(cik)):
+            out.eps, out.eps_year, out.eps_filed = each.value, each.year, each.filed
     _report(look, out)
     return out
 

@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from datetime import date
 
 from tearsheet.chat.advice import asked_side
-from tearsheet.chat.compare import Screen, pe_cell
+from tearsheet.chat.compare import LITTLE_DEBT, Screen, pe_cell
 from tearsheet.chat.lookups import TRACK_RECORD, Lookups, day
 from tearsheet.chat.pack import Item, Line, joined
 from tearsheet.chat.stocks import PARTS, Stock, plain
@@ -118,6 +118,8 @@ def opened(line: Line, question: str, stocks: Sequence[Stock], *, own: bool = Fa
 
 def screen_lead(screen: Screen, items: Sequence[Item]) -> Line:
     picks, among = screen.picks, f"Of the {screen.rated} {screen.among} with a rating"
+    if screen.owes_little is not None:
+        return _owes_little(screen, items, among)
     if not picks:
         return Line(
             "note",
@@ -179,6 +181,28 @@ def screen_lead(screen: Screen, items: Sequence[Item]) -> Line:
         f" {best} of them.{then}"
     )
     return Line("fact", text, _ids(items), style="lead")
+
+
+def _owes_little(screen: Screen, items: Sequence[Item], among: str) -> Line:
+    """The lead of a list that leaves out every company with real debt."""
+    limit = f"net debt of no more than {LITTLE_DEBT:.0f} times yearly earnings (EBITDA)"
+    left = "Companies with no such figure saved, such as banks, are left out."
+    of = f"Tearsheet's rules rate {number(screen.of_only)} a {screen.only}" if screen.only else ""
+    if not screen.picks:
+        text = f"**None, on the figures saved here.** {among}, "
+        text += (
+            f"{of}, and none of those has {limit}. {left}" if of else f"none has {limit}. {left}"
+        )
+        return Line("note", text, style="lead")
+    first, rest = screen.picks[0], [s.name for s in screen.picks[1:]]
+    count = screen.owes_little or 0
+    has = f"{number(count)} {'has' if count == 1 else 'have'} {limit}"
+    by = joined([PARTS[p].lower() for p in screen.parts])
+    top = "best average on" if len(screen.parts) > 1 else "best score for"
+    text = f"**{first.name} comes out on top.** {among}, {f'{of}. Of those, {has}' if of else has}."
+    if rest:
+        text += f" {first.name} has the {top} {by} of them. Then {'come' if len(rest) > 1 else 'comes'} {joined(rest)}."
+    return Line("fact", f"{text} {left}", _ids(items), style="lead")
 
 
 def _held(stock: Stock) -> str:

@@ -115,6 +115,14 @@ def source(look: Lookups, stock: Stock) -> Item:
             Figure("Price against its yearly profit per share (P/E)", "text",
                    f"{stock.pe_number()} times")
         )  # fmt: skip
+        if stock.eps_year and stock.eps_filed:
+            lines.append(
+                (
+                    f"That profit per share is for the year ended {day(stock.eps_year)}, from the"
+                    f" yearly filing of {day(stock.eps_filed)}",
+                    [Figure("diluted earnings per share", "price", stock.eps)],
+                )
+            )
     if stock.has_range:
         assert stock.to_middle is not None
         way = "below" if stock.to_middle < 0 else "above"
@@ -274,6 +282,8 @@ def table(
         notes.append(DEBT_NOTE)
     if parts and any(s.parts_moved for s in stocks):
         notes.append(MOVED_NOTE)
+    if "pe" in columns and (yearly := [s.name for s in stocks if s.pe and s.eps_year]):
+        notes.append(f"P/E on the last full year's profit for {joined(yearly)}.")
     notes.append(closing(stocks))
     return look.pack.add_block(
         "table",
@@ -378,6 +388,8 @@ class Screen:
     parts: list[str] = field(default_factory=list)
     only: str = ""  # the one rating kept to, when it is by score parts
     of_only: int = 0  # how many have that rating, with those parts or without
+    # How many of them owe next to nothing, when that was asked for.
+    owes_little: int | None = None
     covered: int = 0
     rated: int = 0
     chosen: int = 0  # how many are rated that way
@@ -389,6 +401,19 @@ class Screen:
     down: list[Stock] = field(default_factory=list)
 
 
+# Net debt over a year's EBITDA at or under this is "hardly any debt".
+LITTLE_DEBT = 1.0
+
+
+def _owes_little(look: Lookups, ciks: Sequence[int]) -> dict[int, bool]:
+    name = "net_debt_to_ebitda"
+    found = look._measures([name], ciks) if ciks else {}
+    return {
+        cik: (value := by_name.get(name, (None, ""))[0]) is not None and value <= LITTLE_DEBT
+        for cik, by_name in found.items()
+    }
+
+
 def screen(
     look: Lookups,
     ciks: Sequence[int],
@@ -398,8 +423,10 @@ def screen(
     parts: Sequence[str],
     count: int,
     only: str = "",
+    hardly_any_debt: bool = False,
 ) -> Screen:
-    """`only` keeps a list put in order by score parts to the companies with that rating."""
+    """`only` keeps a list put in order by score parts to the companies with that rating, and
+    `hardly_any_debt` one to those whose debt itself is small."""
     out = Screen(among, side, list(parts), covered=len(ciks))
     look.restated.wait_for_many(len(ciks))
     stocks = [look.standing(c) for c in ciks]
@@ -418,6 +445,10 @@ def screen(
         else:  # nothing has that rating, which is the answer
             out.parts, out.side = [], only
             low = only == "Sell"
+    if out.parts and hardly_any_debt:
+        little = _owes_little(look, [s.cik for s in rated])
+        rated = [s for s in rated if little.get(s.cik)]
+        out.owes_little = len(rated)
     if out.parts:
         whole = [s for s in rated if all(p in s.parts for p in out.parts)]
         whole.sort(key=lambda s: (-sum(s.parts[p] for p in out.parts), *by_score(s)))
