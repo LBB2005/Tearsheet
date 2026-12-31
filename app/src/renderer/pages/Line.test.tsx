@@ -278,6 +278,18 @@ describe('the line being written', () => {
     expect(bridge.resume).toHaveBeenCalledWith('run-l2')
   })
 
+  test('a last report that failed before the line named it stops the view too', async () => {
+    await startLine()
+    emit('run_failed', { run_id: 'run-l2', step: null, code: 'ENGINE_ERROR', message: 'A filing couldn’t be read.' })
+    const ready = NVDA({ outcome: 'ready', report_id: 'r-aapl-2' })
+    emit('report_ready', { run_id: 'run-l1', report_id: 'r-aapl-2' })
+    emit('line_changed', line({ finished: [ready], writing: MSFT({ run_id: 'run-l2' }), together: [MSFT({ run_id: 'run-l2' })] }))
+    expect(await receipt().findByText('Microsoft Corp')).toBeInTheDocument()
+    emit('line_changed', line({ finished: [ready, MSFT({ run_id: 'run-l2', outcome: 'failed', code: 'ENGINE_ERROR', message: 'A filing couldn’t be read.' })] }))
+    expect(await receipt().findByText('A filing couldn’t be read.', { exact: false })).toBeInTheDocument()
+    expect(receipt().queryByText(/^Writing report/)).toBeNull()
+  })
+
   test('Cancel all with several being written says so, and none of them opens after', async () => {
     const { user } = await startLine()
     const two = [NVDA(), MSFT({ run_id: 'run-l2' })]

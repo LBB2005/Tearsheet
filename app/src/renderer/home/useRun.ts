@@ -132,7 +132,13 @@ export function useRun({ page, target, go, notify, loadCompanies, loadTools, ope
       const r = current.current
       const going = writingNow(next).filter((item) => item.run_id && !cancelled.current.has(item.run_id))
       const writing = going.find((item) => item.run_id === r?.runId) ?? going[0]
-      if (!writing?.run_id) return
+      if (!writing?.run_id) {
+        // One that failed at once: its note came before the line named it, so the line says it.
+        const over = next.finished.find((item) => item.run_id === r?.runId && item.outcome === 'failed')
+        if (over && r && !r.reportId && !r.failure)
+          track({ ...r, failure: { message: over.message ?? '', code: over.code ?? 'ENGINE_ERROR', resetAt: null, fix: null, step: null, resumable: false } })
+        return
+      }
       // The report that paused the line stays, with its box, while the ones beside it finish.
       if (next.paused && r?.failure && r.runId !== writing.run_id) return
       if (r?.runId === writing.run_id) {
