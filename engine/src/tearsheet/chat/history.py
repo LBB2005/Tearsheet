@@ -37,11 +37,27 @@ BALANCES = {
     "total_debt": "Total debt",
     "cash": "Cash and short-term investments",
     "cash_only": "Cash and cash equivalents",
+    "goodwill": "Goodwill",
+    "inventory": "Inventory",
+    "total_assets": "Total assets",
 }
+STOPPED = 370  # days with no figure on any balance sheet: one filed yearly is never this old
+_FINISHED = ("InventoryFinishedGoodsNetOfReserves", "InventoryFinishedGoods")
+_UNFINISHED = (
+    "InventoryRawMaterialsNetOfReserves", "InventoryRawMaterials", "InventoryWorkInProcessNetOfReserves",
+    "InventoryWorkInProcess", "InventoryRawMaterialsAndSuppliesNetOfReserves",
+    "InventoryRawMaterialsAndSupplies", "InventoryPartsAndComponentsNetOfReserves",
+    "OtherInventoryNetOfReserves", "OtherInventorySupplies",
+)  # fmt: skip
+# Those read straight from one line of the balance sheet.
+ONE_LINE = {"goodwill": "Goodwill", "inventory": "InventoryNet", "total_assets": "Assets"}
 WHAT_COUNTS = {
     "total_debt": "Borrowings and finance leases together; operating leases are not in it.",
     "cash": "Cash with the investments that can be sold within a year.",
     "cash_only": "Cash alone, without any investments.",
+    "goodwill": "What was paid for companies it bought, above the value of what they owned.",
+    "inventory": "Goods made or bought and not yet sold, with the materials for them.",
+    "total_assets": "Everything it owns or is owed, at the value in its accounts.",
 }
 # Lines the ratings make no use of, so the rules' reader has no name for them. The first tag with
 # the newest figure is read.
@@ -511,6 +527,23 @@ def balances(fin: Financials, item: str, by: str) -> list[Period]:
     read = quarters if by == "quarter" else years
     ends = [p.end for p in read(fin, "revenue") or read(fin, "net_income")]
     found: dict[date, Period] = {}
+    if item in ONE_LINE:
+        filed = {f.end: f for f in fin._facts(ONE_LINE[item]) if not f.start}
+        if item == "inventory":
+            # A company that buys its goods ready to sell can file them as finished (Nike). Beside
+            # a line for materials or work under way they are only a part of the whole.
+            some = {d for t in _UNFINISHED for d in _cash_on(fin, t)}
+            for f in (f for t in _FINISHED for f in fin._facts(t)):
+                if not f.start and f.end not in some:
+                    filed.setdefault(f.end, f)
+        for end in ends[-MOST_BALANCES:]:
+            near = min(filed, key=lambda d: abs((d - end).days), default=None)
+            if near is not None and abs((near - end).days) <= WEEKS_OFF:
+                f = filed[near]
+                found[near] = Period(near, near, f.value, f.filed, f.accn)
+        if not found or (ends[-1] - max(found)).days > STOPPED:
+            return []
+        return [found[end] for end in sorted(found)]
     for end in ends[-MOST_BALANCES:]:
         value = fin.latest(item, near=end)
         if value is not None and abs((value.end - end).days) <= WEEKS_OFF:

@@ -61,7 +61,7 @@ _TAG_BEFORE_A_FALL = re.compile(r"\{\{([^}]+)\}\}\s+(?:lower|less|below|down)\b"
 # the minus goes. It stays after "fell to", or once the sentence has moved to what can be either.
 _MINUS = re.compile(r"(?<![\w.])[-−](?=\$?\d)")
 _LOSS = re.compile(
-    r"\b(?:loss|losses|lost|loses|losing|burn(?:s|ed|t|ing)?|outflows?|shortfalls?|deficits?)\b",
+    r"\b(?:loss|losses|lost|loses|losing|t(?:ook|akes?|aken|aking)\s+(?:away|off)|wip(?:es?|ed|ing)\s+(?:out|off)|burn(?:s|ed|t|ing)?|outflows?|shortfalls?|deficits?)\b",
     re.I,
 )
 _FELL = re.compile(
@@ -553,6 +553,12 @@ def _stems(text: str) -> set[str]:
     return {w[:5] for w in words if w not in _COMMON}
 
 
+def _opening(sentence: str) -> set[tuple[str, ...]]:
+    """A sentence's first six words, when they already say something."""
+    words = re.findall(r"[a-z&'’]+", PLACEHOLDER.sub(" ", sentence).casefold())[:6]
+    return {tuple(words)} if len(words) == 6 and len(_stems(" ".join(words))) >= 3 else set()
+
+
 class Told:
     """What an answer has said already, so no line says it again."""
 
@@ -560,6 +566,7 @@ class Told:
         self.question = question
         self._figures: set[str] = set()
         self._sentences: list[set[str]] = []
+        self._openings: set[tuple[str, ...]] = set()
         self._not_there: set[str] = set()  # words of a sentence that said a thing isn't there
 
     def add(self, line: Line) -> None:
@@ -567,6 +574,7 @@ class Told:
             return
         self._figures |= figures_in(line.text)
         for sentence in _SENTENCE.split(line.text.replace("**", "")):
+            self._openings |= _opening(sentence)
             if len(words := _stems(sentence)) >= 4:
                 self._sentences.append(words)
             if _NOT_THERE.search(sentence):
@@ -596,6 +604,10 @@ class Told:
                 f"said already in the answer: {', '.join(sorted(twice))}. Say something new, without"
                 " that figure"
             ]
+        if not last and any(
+            _opening(s) & self._openings for s in _SENTENCE.split(line.text) if not figures_in(s)
+        ):
+            return ["a line before it opens in the same words. Say only what is new, or drop it"]
         if same:
             return ["said already in the answer in other words. Say something new, or drop it"]
         return []

@@ -438,16 +438,53 @@ _POINTER = re.compile(
 _SENTENCE_END = re.compile(r"[a-z\d)”\"][.!?](?=\s|$)")
 _BULLET = re.compile(r"^\s*(?:[•▪●◦‣·*]|[-–—]\s|\(?[a-z0-9]{1,3}\)\s)", re.I)
 _ENDS = re.compile(r"[.!?;,][”\"')\]]*(?:\(\w{1,3}\))?$")
+_MONTHS = r"\b(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)[a-z]*"
+_YEAR = re.compile(r"(?:19|20)\d\d[,.]?")
 _PAGE_MARK = re.compile(r"^\s*(?:\d{1,4}|[A-Z][A-Z\s,.&'’()-]{3,90}|table\s+of\s+contents)\s*$")
 OPENING_CHARS = 250  # a heading or a line that opens something is never longer
 MOST_AFTER = 12
+
+
+def _table_top(text: str) -> bool:
+    """Whether it stops at a table's heading row: years and the names of its columns, before the
+    first of its numbers."""
+    last = text.rsplit("\n", 1)[-1]
+    numbers = re.findall(r"\d[\d,.]*", re.sub(rf"{_MONTHS}\.?\s+\d{{1,2}},?", " ", last))
+    return len(numbers) >= 2 and not _ENDS.search(last) and all(_YEAR.fullmatch(n) for n in numbers)
+
+
+def _made_and_lost(
+    split: parts.Split, asked: Sequence[parts.Part], name: str, what: str, when: str
+) -> str:
+    """What each part of a business made or lost, the one asked about first."""
+
+    def verb(p: parts.Part) -> str:
+        head_office = parts._REST.search(p.name) or parts.shared(p.name, name)
+        return "made" if p.value > 0 else "cost" if head_office else "lost"
+
+    def did(p: parts.Part) -> str:
+        return f"{p.name} {verb(p)} {format_value('amount', abs(p.value))}"
+
+    made = sorted((p for p in split.parts if p.value > 0), key=lambda p: -p.value)
+    lost = sorted((p for p in split.parts if p.value < 0), key=lambda p: p.value)
+    if len(asked) == 1:
+        rest = [p for p in (*made[:1], *lost) if p is not asked[0]]
+        return f"**{did(asked[0])} in {when}.**" + (
+            f" {joined([did(p) for p in rest])}." if rest else ""
+        )
+    if not made:
+        return f"**Every part of {name} made a loss in {when}:** {joined([did(p) for p in lost])}."
+    return (
+        f"**{made[0].name} made the most of {whose(name)} {what} in {when}:"
+        f" {format_value('amount', made[0].value)}.** {joined([did(p) for p in lost])}."
+    )
 
 
 def _opens(text: str) -> bool:
     """Whether a passage only leads into what comes after it: "The following table shows:", or a
     heading. On its own it would be a quote with nothing in it."""
     text = text.strip()
-    if text.endswith(":"):
+    if text.endswith(":") or _table_top(text):
         return True
     return len(text) <= OPENING_CHARS and not _ENDS.search(text) and not table_like(text)
 
@@ -1612,7 +1649,7 @@ class Lookups:
             return False
         numbers = self.names.with_old([cik])
         any_ = False
-        for item in ("revenue", "operating_income") if profit else ("revenue",):
+        for item in ("operating_income", "revenue") if profit else ("revenue",):
             ways = parts.splits(self.conn, numbers, fin, item=item)
             place = parts.about_places(question)
             if not (
@@ -1623,6 +1660,14 @@ class Lookups:
             if place:  # a split by product would answer another question
                 best = max([1, *(parts.placed(w, question) for w in ways)])
                 ways = [w for w in ways if parts.placed(w, question) == best]
+            elif profit:  # nor does one by country say what part makes money
+                ways = [w for w in ways if not parts.by_place(w)]
+            if profit and item != "revenue" and not ways:
+                self.pack.miss(
+                    f"No split of {whose(self.label(cik))} profit by part that adds up to its filed"
+                    " total was found. A part's own profit or loss may still be in the filings'"
+                    " words."
+                )
             for when in ("quarter", "year") if by == "quarter" else ("year", "quarter"):
                 mine = sorted(
                     (w for w in ways if w.by == when),
@@ -1678,6 +1723,10 @@ class Lookups:
             url=split.url,
         )
         asked = [p for p in good if parts.shared(question, p.name)]
+        # The company's own name in a part's ("Alphabet-level activities") names no part.
+        asked_of = [
+            p for p in split.parts if parts.shared(question, p.name) - parts.shared(name, name)
+        ]
         top = asked[0] if len(asked) == 1 else max(good, key=lambda p: p.value, default=None)
         words = ""
         if own is not None:
@@ -1686,6 +1735,8 @@ class Lookups:
                 f" {'the ' if re.match(r'u', own.name, re.I) else ''}{own.name} in {when}**, or"
                 f" {format_value('amount', rest)}."
             )
+        elif not whole and split.of != "revenue":
+            words = _made_and_lost(split, asked_of, name, what, when)
         elif len(asked) != 1 and whole and len(good) > 1:
             biggest = sorted(good, key=lambda p: -p.value)[:4]
             words = (
@@ -1784,7 +1835,12 @@ class Lookups:
                 )
                 continue
             if not periods:
-                self.pack.miss(f"{self.label(cik)} has no filed figure for {label.lower()}.")
+                self.pack.miss(
+                    f"{self.label(cik)} files no one figure for {label.lower()} that Tearsheet can"
+                    " read."
+                    if item in history.ONE_LINE
+                    else f"{self.label(cik)} has no filed figure for {label.lower()}."
+                )
                 continue
             kind = _kind(item)
             means = history.WHAT_IT_IS.get(item, "")
@@ -2359,6 +2415,9 @@ class Lookups:
             seen = {h.id for h in hits}
             more = self.index.search(terms, limit=2 * limit, per_company=per_company, **where)
             hits += [h for h in more if h.id not in seen]
+        # What an auditor did to check a figure is said in the same words by them all.
+        if not any("audit" in t.casefold() for t in terms):
+            hits.sort(key=lambda h: "auditor" in h.section)
         # The notes to the accounts aren't among the saved passages. For a few companies they
         # are read too, and the best of them come first: amounts are set out nowhere else.
         for cik in (ciks or ())[:3] if not forms or {"10-K", "10-Q"} & set(forms) else ():

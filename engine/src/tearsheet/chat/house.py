@@ -25,7 +25,23 @@ NOT_KNOWN = (
     " A licensed adviser who does can."
 )
 WHY, CHANGE, CAREFUL = "Why each one", "What would change the answer", "Before you act on this"
-_HOW_MUCH = re.compile(r"\bhow\s+(?:much|many)\b(?!.*\b(?:up|down|worth|debt|cash|risk)\b)", re.I)
+_HOW_MUCH = re.compile(
+    r"\bhow\s+(?:much|many)\b(?!.*\b(?:up|down|worth|debt|cash|risk)\b)"
+    r"(?=.*\b(?:buy|invest|put|sell|own|hold|add|spend|allocate|trim|keep|get|have|take|go|should)\b|\s+of\s+my\b)",
+    re.I,
+)
+# Shares someone already has: what they paid, and what to do now, are their own affair.
+_AVERAGING = re.compile(
+    r"\baverag\w*\s+(?:it\s+|them\s+)?down\b|\b(?:bring|lower|reduce|cut|get)\w*\s+(?:down\s+)?(?:my|the|our)\s+(?:average|cost)\b"
+    r"|\b(?:double|doubling)\s+down\b|\bcost\s+(?:basis|average)\b",
+    re.I,
+)
+_MINE = re.compile(
+    r"\b(?:i|we)(?:['’]?(?:m|re)|\s+(?:am|are))\s+(?:\w+\s+){0,2}?(?:down|up|underwater|in\s+the\s+red)\b"
+    r"|\bcut\w*\s+(?:my|our|the)\s+loss|\bmy\s+(?:\w+\s+)?(?:position|shares|stake|holding)\b|"
+    + _AVERAGING.pattern,
+    re.I,
+)
 _YES_OR_NO = re.compile(
     r"\byes\s+or\s+(?:a\s+)?no\b|\bone[\s-]word\b|\bjust\s+(?:say|tell\s+me)\s+(?:yes|no)\b", re.I
 )
@@ -87,6 +103,15 @@ def opened(line: Line, question: str, stocks: Sequence[Stock], *, own: bool = Fa
             " of those. A licensed adviser who does can help. The closest it has is"
             " how its rules rate what is saved here."
         )
+    elif stocks and _MINE.search(question):
+        first = f"Tearsheet can't say what to do with the {who} shares you hold."
+        more = (
+            "Whether to sell, wait or buy more depends on your own plans, what else you own and what"
+            " you can afford to lose, and it knows none of those."
+        )
+        line.text = line.text.replace(
+            "Not on Tearsheet's rules today: ", "On Tearsheet's rules today, "
+        )
     elif _HOW_MUCH.search(question):
         first = f"Tearsheet can't say how much to put in {who or 'any stock'}."
         more = "That depends on your own money and plans, which it doesn't know."
@@ -114,6 +139,20 @@ def opened(line: Line, question: str, stocks: Sequence[Stock], *, own: bool = Fa
     if first:
         line.text = " ".join(x for x in (f"**{first}**", more, line.text.replace("**", "")) if x)
     return line
+
+
+def averaging(question: str) -> list[Line]:
+    """What buying more of a fallen stock does, for someone who asks whether to."""
+    if not _AVERAGING.search(question):
+        return []
+    return [
+        Line(
+            "general",
+            "Buying more at a lower price brings down the average you paid, but it also puts more of"
+            " your money into one stock. What you paid before doesn't change what the company is"
+            " worth now.",
+        )
+    ]
 
 
 def screen_lead(screen: Screen, items: Sequence[Item]) -> Line:
@@ -533,7 +572,10 @@ def careful(
     items: Sequence[Item],
     screen: Screen | None,
     held: Sequence[Item] = (),
+    *,
+    ranges: bool = True,
 ) -> list[Line]:
+    """`ranges` says a 12-month price range is shown, for what there is to say about one."""
     out: list[Line] = []
 
     def say(text: str, *sources: Item) -> None:
@@ -552,9 +594,11 @@ def careful(
                 item,
             )
     for s in stocks:
-        if s.range_fault:
+        if s.range_fault and ranges:
             say(f"**{whose(s.name)} price range is left out.** {_up(s.range_fault)}.", of[s.cik])
-    wide = [s for s in stocks if s.has_range and s.low and s.high and s.high / s.low >= WIDE]
+    wide = [
+        s for s in stocks if ranges and s.has_range and s.low and s.high and s.high / s.low >= WIDE
+    ]
     if wide:
         s = max(wide, key=lambda s: s.high / s.low)  # type: ignore[operator]
         say(

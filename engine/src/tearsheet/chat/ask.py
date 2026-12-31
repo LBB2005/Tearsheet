@@ -307,13 +307,16 @@ class Ask:
 
     def _asked_words(self, found: Gathered) -> Line | None:
         """The figures the question asked for, in code's own sentence."""
-        block = next(
+        # The chart the AI put first shows what it took the question to be about.
+        shown = [x.block for x in self.lines if x.kind == "show" and not x.struck]
+        block = min(
             (
                 b
                 for b in self.pack.blocks
                 if b.id in found.asked and b.kind != "passage" and b.words
             ),
-            None,
+            key=lambda b: shown.index(b.id) if b.id in shown else len(shown),
+            default=None,
         )
         if block is None:
             return None

@@ -18,6 +18,7 @@ from tearsheet.chat.advice import (
     may_ask_for_advice,
     nameless,
     traded,
+    worried_about_one_thing,
 )
 from tearsheet.chat.house import OWN
 from tearsheet.chat.lookups import (
@@ -292,7 +293,7 @@ def resolve(
         or only
     ):
         kind = "advice"
-    elif found and kind == "general":
+    elif found and (kind == "general" or worried_about_one_thing(question)):
         kind = "data"
     sector = next(
         (s for s in names.sectors() if draft.sector and s.lower() == draft.sector.strip().lower()),
@@ -521,6 +522,8 @@ def _complete(plan: Plan, question: str) -> None:
         plan.sections = ["business", "results", "risks"]
     add_balances(plan, question)
     add_named(plan, question)
+    if len(plan.ciks) == 1 and _WHAT_IT_DOES.search(question) and "segments" not in plan.lookups:
+        plan.lookups = [*plan.lookups[: MAX_LOOKUPS - 1], "segments"]
     if plan.ciks and len(plan.ciks) <= 3 and _BY_PART.search(question):
         if "segments" not in plan.lookups:
             plan.lookups = ["segments", *plan.lookups][:MAX_LOOKUPS]
@@ -614,7 +617,7 @@ def _since_year(question: str) -> int | None:
         r"(?:(?:end|start|beginning)\s+of\s+)?(?:fiscal\s+|fy\s?)?(20[012]\d)\b",
         question,
         re.I,
-    )
+    ) or re.search(r"\b(?:in|during)\s+(20[012]\d)\b.*\b(?:since|after\s+that)\b", question, re.I)
     return int(found.group(1)) if found else None
 
 
@@ -643,6 +646,9 @@ def _last_years(question: str) -> int | None:
 
 # Figures as filed that a question can name, for when the planner left one out.
 _NAMED: tuple[tuple[str, str], ...] = (
+    ("goodwill", r"goodwill"),
+    ("inventory", r"inventor(?:y|ies)|stockpiles?"),
+    ("total_assets", r"total\s+assets"),
     ("free_cash_flow", r"free\s+cash\s+flows?(?!\s+yield)|\bfcf\b(?!\s+yield)"),
     ("buybacks", r"buy-?backs?|b(?:uy|uys|uying|ought)\s+back|repurchas\w+"),
     ("share_count", r"share\s+counts?|(?:number|amount)\s+of\s+shares|shares\s+outstanding|(?:fewer|more)\s+shares\b"),
@@ -660,7 +666,13 @@ _FULL_YEAR = re.compile(
     r"|\b(?:yearly|annual(?:ly)?)\b",
     re.I,
 )
+_WHAT_IT_DOES = re.compile(
+    r"\bwhat\s+(?:does|do)\s+.{1,40}?\s+(?:\w+\s+)?(?:do|make|sell)\b\s*(?:\?|for\s+(?:money|a\s+living)\b|$)"
+    r"|\bwhat\s+(?:kind|sort|type)\s+of\s+(?:a\s+)?(?:company|business)\b|\bhow\s+(?:does|do)\s+.{1,40}?\s+make\s+money\b",
+    re.I,
+)
 _BY_PART = re.compile(
+    r"\b(?:los(?:e|es|ing|t)|mak(?:e|es|ing)|made|earn(?:s|ed|ing)?)\s+(?:\w+\s+)?money\s+(?:on|from|off|in|with|out\s+of)\b|"
     r"\b(?:which|what)\s+(?:part|side|half|business|unit|area|bit)s?\s+(?:of|is|are|makes?|loses?|grew|brings?|does)\b"
     r"|\b(?:segments?|divisions?|business\s+(?:lines?|units?)|breakdown|break\s+down|product\s+lines?|by\s+(?:product|region|country|geograph\w+))\b"
     r"|\b(?:share|percent(?:age)?|part|portion|proportion|fraction|how\s+much|%|most|majority|half)\s+of\s+(?!all\b)(?:[\w.&'’]+\s+){0,3}?(?:sales|revenues?|profits?|income|business|money)\s+(?:comes?|came|is|are|was|from|does|do|did)\b"

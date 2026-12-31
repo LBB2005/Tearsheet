@@ -64,6 +64,8 @@ class House:
         sides = self.sides.get(cik, {})
         for stance in ("negative", "positive"):
             if stance in sides and not house.gives(stance, text):
+                if _threes(sides[stance].text) & _threes(text):
+                    return None  # the same thing in other words
                 return sides[stance]
         return None
 
@@ -77,6 +79,24 @@ class Gathered:
     # The tables and charts looked up for this question.
     asked: set[str] = field(default_factory=set)
     follow: list[str] = field(default_factory=list)
+
+
+def _threes(text: str) -> set[tuple[str, ...]]:
+    """Every three words in a row that say what a sentence is about ("medical care ratio")."""
+    words = [w.casefold() for w in re.findall(r"[A-Za-z]+", text)]
+    runs = zip(words, words[1:], words[2:], strict=False)
+    return {r for r in runs if all(len(w) >= 4 for w in r)}
+
+
+def newest_results(look: Lookups, cik: int) -> list[Line]:
+    """A company's sales and profit in the newest quarter filed, in code's own words."""
+    before = len(look.pack.blocks)
+    look.filed_history(cik, ["revenue", "net_income"], by="quarter")
+    return [
+        Line("fact", b.words.replace("**", ""), list(b.source_ids), style="point", label=label)
+        for label, b in zip(("Sales", "Profit"), look.pack.blocks[before:], strict=False)
+        if b.words
+    ]
 
 
 def read_only(db_path: Path) -> sqlite3.Connection:
@@ -165,6 +185,7 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
         if plan.dividend and (pays := compare.dividends(look, out.stocks)) is not None:
             block, said = pays
             out.before += [said, *_show(block)]
+        out.before += house.averaging(question)
         out.before += [Line("note", said) for said in look.pack.missing]
         if len(plan.ciks) > SIDE_BY_SIDE:
             out.before.append(
@@ -191,6 +212,8 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
     if screen is None:
         out.before += _show(compare.ranges(look, out.stocks, items))
         out.after += _show(compare.score_parts(look, out.stocks, items)) + _show(year)
+        if len(plan.ciks) == 1 and (newest := newest_results(look, plan.ciks[0])):
+            out.after += [Line("head", "The newest quarter filed"), *newest]
         out.after += house.changes(out.stocks, items)
     else:
         out.before += _show(year)
@@ -203,7 +226,8 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
         out.why[s.cik] = house.why(look, s, item)
         out.sides[s.cik] = house.sides(look, s)
     held = [compare.source(look, s) for s in (screen.held if screen else [])]
-    out.after += house.careful(look, out.stocks, items, screen, held)
+    shown = screen is None or "middle" in columns
+    out.after += house.careful(look, out.stocks, items, screen, held, ranges=shown)
     if screen is not None and (moved := house.movers(look, screen, question)) is not None:
         out.after.append(moved)
     out.follow = house.follow_ups(look, out.stocks, screen)
@@ -437,7 +461,7 @@ def _run(
         look.method()
     elif name == "segments":
         profit = re.search(
-            r"\b(?:los(?:es|ing)\s+money|loss(?:es)?|profits?|profitable|income|earnings)\b",
+            r"\b(?:los(?:e|es|ing)\s+money|mak(?:e|es|ing)\s+money|loss(?:es)?|profits?|profitable|income|earnings)\b",
             plan.question,
             re.I,
         )
@@ -454,10 +478,11 @@ def _run(
                         ciks=[cik],
                         limit=4,
                     )
-                look.pack.miss(
-                    f"No split of {whose(look.label(cik))} sales that adds up to its filed total"
-                    " was found in its newest filings."
-                )
+                if profit is None or parts.about_places(plan.question):
+                    look.pack.miss(
+                        f"No split of {whose(look.label(cik))} sales that adds up to its filed"
+                        " total was found in its newest filings."
+                    )
     elif name == "history":
         if len(few) > 1:
             for item in plan.items[:3]:

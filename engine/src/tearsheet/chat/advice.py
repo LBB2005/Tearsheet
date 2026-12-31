@@ -139,7 +139,21 @@ _HOW_IT_STANDS = re.compile(
 )
 
 
+# "Should I be worried about its debt?" asks about the debt, not whether to own the stock.
+_WORRY = re.compile(
+    r"\b(?:worr(?:y|ied|ying)|scared|concerned|nervous)\s+(?:about|by|over)\s+"
+    r"(?:how\b|(?:its|their|the|this|that|all\s+(?:the|that|this))\s+(?!stock|shares?|price|company|future)\w"
+    r"|[\w.&]+(?:\s+[\w.&]+)?['’]s?\s+(?!stock|shares?|price|future)\w)",
+    re.I,
+)
+
+
+def worried_about_one_thing(question: str) -> bool:
+    return _WORRY.search(question) is not None
+
+
 def asks_for_advice(question: str) -> bool:
+    question = _WORRY.sub(" ", question)
     if _HOW_IT_STANDS.search(question):
         return False
     # "The best stocks" alone asks for a pick; on a list, by a measure or over a time it doesn't.

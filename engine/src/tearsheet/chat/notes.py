@@ -105,8 +105,59 @@ def newest(
     return out if not out or out[0].form == "10-Q" else out[:1]
 
 
+HEADING_CHARS = 90
+_HEADING_ENDS = re.compile(r"[.!?;,:][”\"')\]]*$")
+
+
+def _headings(texts: Sequence[str]) -> dict[int, str]:
+    """The short lines that open a part of the notes. One said again and again is the top or the
+    foot of a page, and one with a figure in it is a table's."""
+    often = Counter(texts)
+    return {
+        n: t
+        for n, t in enumerate(texts)
+        if len(t) <= HEADING_CHARS
+        and often[t] < 3
+        and re.search(r"[A-Za-z]{4}", t)
+        and not re.search(r"\d{3}|[$%|]", t)
+        and not _HEADING_ENDS.search(t.strip())
+    }
+
+
+def _under(texts: Sequence[str], terms: Iterable[str]) -> list[int]:
+    """Where the words under a heading that names one of these terms are. They are about it, and
+    often don't say it again ("Matters concerning talc", then "the settlement needs 95%...")."""
+    stems = {
+        w.rstrip("s")
+        for t in terms
+        for w in re.findall(r"[a-z][a-z-]{3,}", t.casefold())
+        if w not in _EVERYWHERE
+    }
+    headings, out = _headings(texts), []
+    for n, heading in headings.items():
+        words = {w.rstrip("s") for w in re.findall(r"[a-z][a-z-]{3,}", heading.casefold())}
+        if not stems & words:
+            continue
+        for at in range(n + 1, len(texts)):
+            if at in headings:
+                break
+            if len(texts[at]) >= SHORTEST and at not in out:
+                out.append(at)
+    return out
+
+
+# In so many headings that one with it says nothing about what is under it.
+_EVERYWHERE = frozenset(
+    "note notes other company companies information statement statements financial consolidated"
+    " condensed total summary general related matters income loss losses revenue sales cost costs"
+    " expense expenses value assets liabilities results quarter year years".split()
+)
+
+
 def search(held: Sequence[Accounts], cik: int, terms: Iterable[str], limit: int) -> list[Hit]:
-    """The notes that use these words, best first, ranked as the saved passages are."""
+    """The notes that use these words, best first, ranked as the saved passages are, after what
+    stands under a heading that names one of them in the newest filing."""
+    terms = list(terms)
     query = match_query(terms)
     if not query or not held:
         return []
@@ -126,6 +177,8 @@ def search(held: Sequence[Accounts], cik: int, terms: Iterable[str], limit: int)
         ]
     finally:
         found.close()
+    first = [(held[0], n + 1, held[0].texts[n]) for n in _under(held[0].texts, terms)][:limit]
+    best = [*first, *(b for b in best if b not in first)][: limit + max(1, limit // 2)]
     return [
         Hit(f"{a.accession}#notes#p{n}", a.accession, SECTION, n, t, cik, a.form, a.filed, a.url)
         for a, n, t in best

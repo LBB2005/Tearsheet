@@ -18,6 +18,7 @@ _MONTH = (
     r"|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
 )
 _DATE = rf"\b(?:{_MONTH}\.?\s+\d{{1,2}},\s+\d{{4}}|\d{{1,2}}\s+{_MONTH}\s+\d{{4}})\b"
+_A_DAY = re.compile(rf"\b{_MONTH}\.?\s+$")
 _SIZE = r"(?:trillion|billion|million|thousand)"
 _NUMBER = (
     rf"(?<![\w.])(?!\({_DATE})(?P<open>\()?(?P<minus>[-−–])?(?:(?P<cur>\$)\s?)?(?P<open2>\()?"
@@ -146,6 +147,8 @@ def _written(
         return None
     if _FOREIGN_AFTER.match(after):
         return None
+    if not match.group("cur") and _A_DAY.search(lead) and not match.group("unit"):
+        return None  # "the nine months ended September 30"
     num, cur, unit = match.group("num"), match.group("cur") or "", match.group("unit") or ""
     if not unit and after.lstrip().startswith("%"):
         return None
