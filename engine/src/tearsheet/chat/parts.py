@@ -35,7 +35,9 @@ _HEADING = re.compile(
     r"|january|february|march|april|may|june|july|august|september|october|november|december)\b[\s,]*)+)\s*",
     re.I,
 )
-_A_TOTAL = re.compile(r"\b(?:total|consolidated|net|revenues?|sales|income|profit)\b", re.I)
+_A_TOTAL = re.compile(
+    r"\b(?:total|consolidated|net|revenues?|sales|income|profit|earnings|operations)\b", re.I
+)
 _REST = re.compile(
     r"eliminat|intersegment|inter-segment|reconcil|hedging|corporate|unallocated", re.I
 )
@@ -358,7 +360,7 @@ def read(
     return out
 
 
-_SOLD = re.compile(r"\b(?:revenues?|sales|premiums|income|profit)\b", re.I)
+_SOLD = re.compile(r"\b(?:revenues?|sales|premiums|income|profit|earnings)\b", re.I)
 
 
 def _of_one_kind(names: Sequence[str | None]) -> bool:
@@ -378,7 +380,7 @@ _NEVER_ONE = re.compile(
 )
 _OF_THE_ACCOUNTS = re.compile(
     r"\bexpenses?\b|\bdepreciation\b|\bamortization\b|\bimpairments?\b|\bgains?\b|\bloss(?:es)?\s+(?:on|from)\b|\bcosts?\b|\badjustments?\b"
-    r"|\boperating\s+(?:income|earnings)\b|\bother\s+(?:income|expense)|\bgeneral\b|\badministrative\b|\bpre-?tax\b|\btax\b|\binterest\b|\brestructuring\b|\bcharges?\b",
+    r"|\boperating\s+(?:income|earnings)\b|\bother,?\s+(?:income|expense|net)|\bgeneral\b|\badministrative\b|\bpre-?tax\b|\btax\b|\binterest\b|\brestructuring\b|\bcharges?\b",
     re.I,
 )
 
@@ -387,7 +389,13 @@ def makes_profit(names: Sequence[str]) -> bool:
     """Whether a profit is taken apart by business, and not into the lines that lead to it."""
     if any(_NEVER_ONE.search(n) for n in names):
         return False
-    return sum(not _OF_THE_ACCOUNTS.search(n) and not _REST.search(n) for n in names) >= 2
+    return sum(is_business(n) for n in names) >= 2
+
+
+def is_business(name: str) -> bool:
+    """Whether a part of a profit is a business, and not a line of the accounts or the head
+    office's costs."""
+    return not _OF_THE_ACCOUNTS.search(name) and not _REST.search(name)
 
 
 def _shifted(names: Sequence[str], prose: str) -> bool:
@@ -448,6 +456,15 @@ def _adds_up(found: Sequence[tuple[str, list[float]]], totals: Sequence[float], 
     return abs(sum(v[n] for _, v in found) - totals[n]) <= slack
 
 
+# "Segment operating income", above what the head office costs, as well as "Total segments".
+_A_SUBTOTAL = re.compile(
+    r"(?:sub-?)?total\b"
+    r"|(?:(?:reportable|business|operating|combined)\s+)*segments?['’]?\s+(?:adjusted\s+)?"
+    r"(?:operating\s+)?(?:income|earnings|profit|loss|results)\b",
+    re.I,
+)
+
+
 def _above(
     table: Sequence[tuple[str, list[float]]], at: int, columns: Sequence[int]
 ) -> list[tuple[str, list[float]]] | None:
@@ -458,7 +475,7 @@ def _above(
         label, values = table[n]
         if len(values) != len(totals):
             return None
-        if n > 1 and re.match(r"(?:sub-?)?total\b", label, re.I) and _above(table, n, columns):
+        if n > 1 and _A_SUBTOTAL.match(label) and _above(table, n, columns):
             continue  # a total of some of the parts: they are counted one by one
         found.insert(0, (label, values))
         if len(found) > 1 and all(_adds_up(found, totals, n) for n in columns):

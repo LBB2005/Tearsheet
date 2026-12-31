@@ -363,3 +363,62 @@ def test_a_rating_today_beside_a_price_over_the_past_year_is_kept(two, monkeypat
 def test_a_rating_in_the_past_is_still_not_todays(names):
     asked = "which stocks were rated Buy last year and have dropped since?"
     assert not plan(asked, names, scope="index", lookups=["filter"]).want.rating
+
+
+@pytest.mark.parametrize(
+    "subtotal",
+    ["Segment operating earnings/(loss)", "Segment Operating Income", "Total segment profit"],
+)
+def test_a_subtotal_of_the_businesses_is_taken_apart_too(subtotal):
+    """Made up. The subtotal and the head office's lines add up to the whole by themselves."""
+    table = (
+        "(Dollars in millions) Years ended December 31, 2025 2024 "
+        "Planes ($700) ($900) Rockets 490 (200) Repairs 1,010 950 "
+        f"{subtotal} 800 (150) Unallocated items, eliminations and other (600) 300 "
+        "Pension service cost adjustment 150 100 Earnings from operations $350 $250"
+    )
+    wholes = [
+        (date(2024, 1, 1), date(2024, 12, 31), 250e6, "year"),
+        (date(2025, 1, 1), date(2025, 12, 31), 350e6, "year"),
+    ]
+    found = {whole[1].year: made for whole, made, _ in parts.read(table, wholes)}
+    assert {p.name: p.value for p in found[2025]} == {
+        "Planes": -700e6,
+        "Rockets": 490e6,
+        "Repairs": 1010e6,
+        "Unallocated items, eliminations and other": -600e6,
+        "Pension service cost adjustment": 150e6,
+    }
+    assert parts.makes_profit([p.name for p in found[2025]])
+
+
+def test_a_profit_that_follows_a_loss_is_still_taken_apart():
+    """Made up. Only this year's figure is a profit SEC's figures can be matched to."""
+    table = (
+        "(Dollars in millions) Years ended December 31, 2025 2024 "
+        "Planes ($700) ($1,900) Rockets 490 (200) Repairs 1,010 950 "
+        "Unallocated items, eliminations and other (450) 300 "
+        "Earnings/(loss) from operations (GAAP) $350 ($850)"
+    )
+    wholes = [(date(2025, 1, 1), date(2025, 12, 31), 350e6, "year")]
+    [(whole, made, _)] = parts.read(table, wholes)
+    assert whole == wholes[0] and [p.name for p in made][:3] == ["Planes", "Rockets", "Repairs"]
+
+
+def test_a_line_of_the_accounts_costs_and_does_not_lose_money():
+    def part(name, value):
+        return parts.Part(name, value, None, None)
+
+    made = (
+        part("Rockets", 490e6), part("Planes", -700e6),
+        part("Pension service cost adjustment", 900e6),
+        part("Intangible asset amortization expense", -254e6), part("Repairs", 100e6),
+    )  # fmt: skip
+    split = parts.Split(
+        "operating_income", "year", date(2025, 1, 1), date(2025, 12, 31), 536e6, made,
+        "10-K", "2026-01-30", "a", "u", False,
+    )  # fmt: skip
+    said = lookups._made_and_lost(split, [], "Apple", "operating profit", "2025")
+    assert said.startswith("**Rockets made the most of Apple's operating profit in 2025")
+    assert "Planes lost $700.0 million" in said
+    assert "Intangible asset amortization expense cost $254.0 million" in said

@@ -461,13 +461,16 @@ def _made_and_lost(
     """What each part of a business made or lost, the one asked about first."""
 
     def verb(p: parts.Part) -> str:
-        head_office = parts._REST.search(p.name) or parts.shared(p.name, name)
+        head_office = not parts.is_business(p.name) or parts.shared(p.name, name)
         return "made" if p.value > 0 else "cost" if head_office else "lost"
 
     def did(p: parts.Part) -> str:
         return f"{p.name} {verb(p)} {format_value('amount', abs(p.value))}"
 
-    made = sorted((p for p in split.parts if p.value > 0), key=lambda p: -p.value)
+    made = sorted(
+        (p for p in split.parts if p.value > 0 and parts.is_business(p.name)),
+        key=lambda p: -p.value,
+    )
     lost = sorted((p for p in split.parts if p.value < 0), key=lambda p: p.value)
     if len(asked) == 1:
         rest = [p for p in (*made[:1], *lost) if p is not asked[0]]
