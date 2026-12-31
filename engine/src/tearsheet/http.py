@@ -13,6 +13,7 @@ import asyncio
 import ipaddress
 import json
 import logging
+import re
 import socket
 import time
 from collections import Counter
@@ -21,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
 import httpcore
@@ -42,7 +43,12 @@ KEY_PARAMS = frozenset({"apikey", "api_key", "key", "token", "access_token"})
 
 # The services that are sent a key. Their answers are never followed to another address, so a key
 # only ever goes to the address asked for; a redirect counts as a failed answer.
-KEYED = frozenset({"massive", "fred", "alphavantage"})
+KEY_HOSTS = {
+    "massive": urlsplit(config.MASSIVE_BASE_URL).hostname,
+    "fred": "api.stlouisfed.org",
+    "alphavantage": "www.alphavantage.co",
+}
+KEYED = frozenset(KEY_HOSTS)
 
 RETRY_WAITS_S = (2, 4, 8)
 RETRY_AFTER_MAX_S = 60
@@ -163,8 +169,10 @@ class _RedactKeys(logging.Filter):
         return True
 
 
-for _name in ("httpx", "httpcore"):
-    logging.getLogger(_name).addFilter(_RedactKeys())
+logging.getLogger("httpx").addFilter(_RedactKeys())
+# httpcore's debug lines hold whole headers, and come from loggers below this one, which a filter
+# here wouldn't see. They are never written.
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 def is_local_ip(text: str) -> bool:
@@ -184,20 +192,22 @@ def is_local_ip(text: str) -> bool:
     )
 
 
-MASSIVE_HOST = urlsplit(config.MASSIVE_BASE_URL).hostname
-
-
-def on_massive(url: str | None) -> bool:
-    """Whether an address is on Massive's own API host, over https: the only place the
-    Massive key is sent."""
+def on_own_host(service: str, url: str | None) -> bool:
+    """Whether an address is on a keyed service's own API host, over https: the only place its
+    key is sent."""
     if not url:
         return False
     parts = urlsplit(url)
     return (
         parts.scheme == "https"
-        and (parts.hostname or "").lower() == MASSIVE_HOST
+        and (parts.hostname or "").lower() == KEY_HOSTS[service]
         and (parts.port in (None, 443))
     )
+
+
+def on_massive(url: str | None) -> bool:
+    """Whether an address is on Massive's own API host, over https."""
+    return on_own_host("massive", url)
 
 
 def massive_next(data: Any) -> str | None:
@@ -448,9 +458,17 @@ def sent_key(service: Service, params: dict[str, Any] | None) -> str:
 
 
 def without_key(body: bytes, key: str) -> bytes:
-    """An answer with the key taken out. Real keys are 16 characters or more; a very short
-    string is left alone, as taking it out could change the data."""
-    return body.replace(key.encode(), b"[key]") if len(key) >= 12 else body
+    """An answer with the key taken out, as it is or as JSON and addresses write it. Real keys
+    are 16 characters or more; a very short string is left alone, as taking it out could change
+    the data."""
+    if len(key) < 12:
+        return body
+    in_address = quote(key, safe="")
+    lower = re.sub(r"%[0-9A-F]{2}", lambda m: m[0].lower(), in_address)
+    in_json = json.dumps(key)[1:-1]
+    for form in (key, in_json, in_json.replace("/", "\\/"), quote(key), in_address, lower):
+        body = body.replace(form.encode(), b"[key]")
+    return body
 
 
 class HttpClient:
@@ -563,8 +581,9 @@ class HttpClient:
                 "tearsheet-engine set-setting sec_contact_email you@example.com"
             )
         full_url = str(httpx.URL(url, params=params)) if params else url
-        if service == "massive" and not on_massive(full_url):
-            raise HTTPFailure(service, full_url, "not Massive's API address; the key wasn't sent")
+        if service in KEYED and not on_own_host(service, full_url):
+            name = {"massive": "Massive", "fred": "FRED"}.get(service, "Alpha Vantage")
+            raise HTTPFailure(service, full_url, f"not {name}'s API address; the key wasn't sent")
         attempt = 0
         while True:
             gate = self._gates.get(service)

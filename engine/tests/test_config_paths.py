@@ -162,3 +162,19 @@ def test_a_new_folder_is_private_from_the_start(tmp_path):
     for path in paths.data_dir.glob("tearsheet.sqlite*"):
         assert path.stat().st_mode & 0o777 == 0o600, path.name
     database.close()
+
+
+def test_making_private_keeps_a_files_own_run_permission_and_follows_a_moved_folder(tmp_path):
+    import stat
+
+    real = tmp_path / "other disk"
+    real.mkdir()
+    script = real / "mine.sh"
+    script.write_text("#!/bin/sh")
+    script.chmod(0o755)
+    real.chmod(0o755)
+    link = tmp_path / "data"
+    link.symlink_to(real)
+    config.Paths(link).ensure()
+    assert stat.S_IMODE(script.stat().st_mode) == 0o700
+    assert stat.S_IMODE(real.stat().st_mode) == 0o700

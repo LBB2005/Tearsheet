@@ -46,6 +46,22 @@ export function isAllowedExternal(url: string): boolean {
   return onHost(url, HOSTS) || onNewsSite(url)
 }
 
+// A link pressed inside a report. The pages Tearsheet knows open at once. Any other https page (a
+// news site the person added to allowlist.local.yaml, say) opens only when they agree to its real
+// address. One with a name or password in it, which can dress up as another site, never opens.
+export async function openReportLink(url: string, open: (url: string) => Promise<void>, agrees: (host: string, url: string) => Promise<boolean>): Promise<boolean> {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'https:' || parsed.username !== '' || parsed.password !== '') return false
+  if (!isAllowedExternal(url) && !(await agrees(parsed.host, parsed.href))) return false
+  await open(parsed.href)
+  return true
+}
+
 // A sign-in page the installer may open. The window never sends these links.
 export function isSignInLink(url: string, hosts: readonly string[] = SIGN_IN_HOSTS): boolean {
   return onHost(url, new Set(hosts))

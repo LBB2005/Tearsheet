@@ -19,7 +19,7 @@ import pytest
 import respx
 
 from tearsheet import config
-from tearsheet.http import HttpClient, HTTPFailure
+from tearsheet.http import KEY_HOSTS, HttpClient, HTTPFailure, without_key
 from tests.conftest import MemoryKeyring
 from tests.test_protocol import run
 from tests.test_setup_checks import bars, key_harness
@@ -166,7 +166,8 @@ def test_a_locked_keychain_leaks_nothing_and_keeps_the_old_key(tmp_path, engine_
 
     answer, messages, export, _ = _paste(tmp_path, service, REPLIES["accepted"](service))
 
-    assert answer["error"]["data"]["code"] == "KEY_NOT_SAVED"
+    # The old key works still, but it couldn't be read, so the message only says it may be gone.
+    assert answer["error"]["data"]["code"] == "KEY_LOST"
     assert "Unlock your Mac's Keychain" in answer["error"]["message"]
     assert backend.store == {("Tearsheet", service): OLD}
     for key in (FAKE, OLD):
@@ -196,18 +197,93 @@ def test_when_the_old_key_cant_be_put_back_either_the_message_says_so(tmp_path):
     assert "may need to be pasted again too" in answer["error"]["message"]
 
 
-@pytest.mark.parametrize("locked", [True, False])
-def test_an_old_key_that_couldnt_be_read_is_only_promised_when_the_keychain_is_locked(locked):
-    class Unreadable(HalfKeyring):
+@pytest.mark.parametrize("refusal", ["KeyringLocked", "PasswordSetError"])
+def test_an_old_key_that_couldnt_be_read_is_never_promised(refusal):
+    """macOS can refuse the read, let the old key be removed, then refuse the new one."""
+
+    class Refuses(MemoryKeyring):
         def get_password(self, service, username):
             raise keyring.errors.KeyringLocked("(-128, 'Keychain Access Denied')")
 
-    keyring.set_keyring(LockedKeyring() if locked else Unreadable())
+        def set_password(self, service, username, password):
+            self.store.pop((service, username), None)
+            raise getattr(keyring.errors, refusal)("(-128, 'Keychain Access Denied')")
+
+    backend = Refuses()
+    backend.store[("Tearsheet", "massive")] = OLD
+    keyring.set_keyring(backend)
     with pytest.raises(config.KeyNotSaved) as refused:
         config.set_key("massive", FAKE)
-    assert refused.value.old_lost is not locked
-    assert ("still there" in str(refused.value)) is locked
+    assert backend.store == {}
+    assert refused.value.old_lost
+    assert "still there" not in str(refused.value)
     assert FAKE not in str(refused.value)
+
+
+def test_a_slow_check_never_replaces_a_key_pasted_after_it(tmp_path):
+    import asyncio
+
+    h = key_harness(tmp_path)
+    first_waits = asyncio.Event()
+
+    async def answer(request):
+        if OLD in request.headers["authorization"]:
+            await first_waits.wait()
+        return httpx.Response(200, json=bars())
+
+    async def go():
+        with respx.mock:
+            respx.route().mock(side_effect=answer)
+            slow = asyncio.create_task(h.call("check_key", {"service": "massive", "key": OLD}))
+            await asyncio.sleep(0.05)
+            newer = await h.call("check_key", {"service": "massive", "key": FAKE}, id_=2)
+            first_waits.set()
+            return await slow, newer
+
+    slow, newer = run(go())
+    assert "result" in newer
+    assert slow["error"]["data"]["code"] == "KEY_NOT_SAVED"
+    assert config.get_key("massive") == FAKE
+    h.server.close()
+
+
+@pytest.mark.parametrize("service", config.KEY_SERVICES)
+@pytest.mark.parametrize("url", ["https://evil.test/x", "http://{host}/x", "https://{host}:444/x"])
+def test_a_key_is_sent_only_to_its_own_service_over_https(rawstore, settings, service, url):
+    async def go():
+        with respx.mock(assert_all_called=False) as net:
+            net.route().mock(return_value=httpx.Response(200, json={}))
+            async with HttpClient(rawstore, "r", settings=settings) as http:
+                with pytest.raises(HTTPFailure, match="the key wasn't sent"):
+                    await http.fetch(
+                        service, url.format(host=KEY_HOSTS[service]), kind="t", params={"k": "v"}
+                    )
+            return net.calls.call_count
+
+    assert run(go()) == 0
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "ab/cd+ef=12345678",
+        r"ab\/cd+ef=12345678",
+        "ab%2Fcd%2Bef%3D12345678",
+        "ab%2fcd%2bef%3d12345678",
+    ],
+)
+def test_a_repeated_key_is_taken_out_however_it_is_written(written):
+    body = f'{{"error": "bad key {written}"}}'.encode()
+    assert without_key(body, "ab/cd+ef=12345678") == b'{"error": "bad key [key]"}'
+
+
+def test_the_connection_librarys_debug_lines_are_never_written(engine_log):
+    """They hold whole headers, and come from loggers below "httpcore"."""
+    import httpcore  # noqa: F401
+
+    for name in ("httpcore.connection", "httpcore.http11", "httpcore.http2"):
+        logging.getLogger(name).debug("send_request_headers %s", FAKE)
+    assert FAKE not in engine_log.read_text()
 
 
 @pytest.mark.parametrize("reply", REPLIES)
@@ -253,6 +329,7 @@ def test_something_that_cant_be_a_key_is_refused_without_repeating_it(tmp_path, 
         saved = run(h.call("set_key", {"service": "massive", "key": bad}))
         assert net.calls.call_count == 0
     for answer in (checked, saved):
+        assert answer["error"]["data"]["code"] == "KEY_MALFORMED"
         assert "doesn't look like a key" in answer["error"]["message"]
         assert bad not in str(answer)
     assert config.get_key("massive") == OLD

@@ -169,7 +169,7 @@ function PlainKeyRow({ name, what, state, onSaved }: { name: string; what: strin
       void onSaved()
     } else {
       const code = reply?.error?.code
-      const problem = code === 'KEY_LOST' ? keyProblem('massive', code) : 'The key wasn’t saved. Try again.'
+      const problem = code === 'KEY_LOST' || code === 'KEY_MALFORMED' ? keyProblem('massive', code) : 'The key wasn’t saved. Try again.'
       setStatus({ kind: 'bad', text: state !== 'missing' && oldKeyKept(code) ? problem + OLD_KEY_KEPT : problem })
     }
   }

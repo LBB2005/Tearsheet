@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 
 import { describe, expect, test } from 'vitest'
 
-import { isAllowedExternal, isSignInLink, isTicker, SIGN_IN_HOSTS } from './external'
+import { isAllowedExternal, isSignInLink, isTicker, openReportLink, SIGN_IN_HOSTS } from './external'
 import { NEWS_SITES } from './newsSites'
 
 test('isAllowedExternal', () => {
@@ -92,5 +92,31 @@ describe('news links from Dig deeper', () => {
     const shipped = [...yaml.matchAll(/^\s+-\s+(\S+)\s*$/gm)].map((m) => m[1])
     expect(shipped.length).toBeGreaterThan(60)
     expect([...NEWS_SITES]).toEqual(shipped)
+  })
+})
+
+describe('a link pressed in a report', () => {
+  const press = async (url: string, yes = false) => {
+    const opened: string[] = []
+    const asked: string[] = []
+    const done = await openReportLink(url, async (u) => void opened.push(u), async (host) => (asked.push(host), yes))
+    return { done, opened, asked }
+  }
+  const FILING = 'https://www.sec.gov/Archives/edgar/data/320193/x-index.htm'
+
+  test('a page on the lists opens at once', async () => {
+    expect(await press(FILING)).toEqual({ done: true, opened: [FILING], asked: [] })
+  })
+
+  test('any other page opens only on a yes, and the question names the real site', async () => {
+    expect(await press('https://www.sec.gov.evil.test/x')).toEqual({ done: false, opened: [], asked: ['www.sec.gov.evil.test'] })
+    expect(await press('https://my-news.test/a', true)).toEqual({ done: true, opened: ['https://my-news.test/a'], asked: ['my-news.test'] })
+    expect((await press('https://www.sec.gov:8443/x')).asked).toEqual(['www.sec.gov:8443'])
+  })
+
+  test('a disguised address, or one that isn’t https, never opens or asks', async () => {
+    for (const url of ['https://www.sec.gov@evil.test/', 'https://a:b@evil.test/', 'http://www.sec.gov/', 'javascript:alert(1)', 'nonsense']) {
+      expect(await press(url, true)).toEqual({ done: false, opened: [], asked: [] })
+    }
   })
 })

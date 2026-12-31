@@ -23,7 +23,8 @@ async def check_key(http: HttpClient, service: Literal["massive", "fred"], key: 
     try:
         key = config.clean_key(key)
     except ValueError as exc:
-        raise EngineError("KEY_REJECTED", str(exc)) from None
+        code = "KEY_MALFORMED" if key.strip() else "KEY_REJECTED"
+        raise EngineError(code, str(exc)) from None
     try:
         if service == "massive":
             return await _check_massive(http, key)

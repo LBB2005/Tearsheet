@@ -123,7 +123,7 @@ test('a huge log is read from its end only', () => {
   expect(tail.length).toBeLessThan(300_000)
 })
 
-test('a pasted key of any service is never in Copy diagnostics, whatever the log says about it', () => {
+test('a pasted key beside its name or in an address is never in Copy diagnostics, for any service', () => {
   // Made up, in the shape of each service's keys.
   const keys = { massive: 'FAKEkey7Qz9Xw3Lm5Rt8Vb2Nc6Hd4Jf1', fred: '0f1e2d3c4b5a69788796a5b4c3d2e1f0', alphavantage: 'FAKE7QZ9XW3LM5RT' }
   const dir = mkdtempSync(join(tmpdir(), 'tearsheet-key-diagnostics-'))

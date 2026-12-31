@@ -8,7 +8,7 @@ import { existsSync as fileExists } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { app, BrowserWindow, ipcMain, Menu, net, Notification as ElectronNotification, powerSaveBlocker, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification as ElectronNotification, powerSaveBlocker, session, shell } from 'electron'
 
 import { INSTALL_BUTTON, SWITCH_URL } from '../shared/flags'
 
@@ -17,6 +17,7 @@ import { keepAwakeDuringLine } from './awake'
 import { dockUpdate, NO_RUN } from './dockProgress'
 import { Downloads, printHtmlToPdf, writeNew } from './downloads'
 import { Engine, engineCommand, type Notification } from './engine'
+import { openReportLink } from './external'
 import { Installer } from './installer'
 import { InstallSwitch } from './installSwitch'
 import { notify, registerIpc } from './ipc'
@@ -360,7 +361,23 @@ async function createWindow(): Promise<void> {
         ?.request('reread_filing', { accession: action.accession })
         .then((result) => window.webContents.send('tearsheet:notification', { method: 'reread_done', params: { accession: action.accession, ...(result as object) } }))
         .catch(() => undefined)
-    } else if (action.kind === 'external') void shell.openExternal(action.url)
+    } else if (action.kind === 'external') {
+      void openReportLink(
+        action.url,
+        (url) => shell.openExternal(url),
+        async (host, url) => {
+          const { response } = await dialog.showMessageBox(window, {
+            type: 'question',
+            message: `Open ${host} in your browser?`,
+            detail: `This site isn’t on Tearsheet’s own list.\n\n${url.length > 300 ? `${url.slice(0, 300)}…` : url}`,
+            buttons: ['Open', 'Cancel'],
+            defaultId: 1,
+            cancelId: 1
+          })
+          return response === 0
+        }
+      ).catch(() => undefined)
+    }
   })
 
   if (process.env.ELECTRON_RENDERER_URL) await window.loadURL(process.env.ELECTRON_RENDERER_URL)

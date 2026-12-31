@@ -40,7 +40,8 @@ Massive's analyst add-on carries Benzinga's ratings. For analyst ratings Tearshe
 
 ## What this list cannot promise
 
-- Pages you open by clicking a link inside a report. They open in your browser, and each site sees
+- Pages you open by clicking a link inside a report. For a site that isn't in the table above,
+  Tearsheet asks first and shows the address. They open in your browser, and each site sees
   what any site you visit sees.
 - News sites you add to your own list, the file `allowlist.local.yaml` in Tearsheet's data folder.
 - Whatever the Claude Code or Codex install script downloads when you press Install.

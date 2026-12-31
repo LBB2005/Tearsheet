@@ -30,6 +30,8 @@ export const DEV_VARIABLES = [
   'TEARSHEET_CODEX_BIN',
   'TEARSHEET_TEST_TOOLS',
   'TEARSHEET_KEYCHAIN_SERVICE',
+  // Names another key store for the engine: its empty one would say a key was saved and keep nothing.
+  'PYTHON_KEYRING_BACKEND',
   'TEARSHEET_SWITCH_URL',
   'TEARSHEET_RELEASES_URL',
   'TEARSHEET_REPO'

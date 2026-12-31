@@ -97,6 +97,7 @@ describe('setup’s key card', () => {
     const view = render(<KeyCard service="massive" i={0} checkOnPaste replacing onWorks={vi.fn()} />)
     for (const [code, words] of [
       ['KEY_REJECTED', 'Massive didn’t accept that key. Check that you copied all of it. Your old key hasn’t changed.'],
+      ['KEY_MALFORMED', 'That doesn’t look like a key. Copy the key itself, then paste it again. Your old key hasn’t changed.'],
       ['SERVICE_UNREACHABLE', 'Couldn’t reach Massive just now. Try again in a minute. Your old key hasn’t changed.'],
       ['KEY_NOT_SAVED', 'The key works, but your Mac’s Keychain didn’t save it. Unlock the Keychain, then paste it again. Your old key hasn’t changed.']
     ] as const) {

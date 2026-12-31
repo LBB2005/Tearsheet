@@ -33,22 +33,18 @@ DATA_DIR_ENV = "TEARSHEET_DATA_DIR"
 
 
 PRIVATE_FOLDER = 0o700
-PRIVATE_FILE = 0o600
 
 
-def make_private(path: Path, mode: int | None = None) -> None:
-    """Take everyone else's access to one file or folder away. Links and other users' files are
-    left alone, and a disk that has no modes (or refuses) never stops the engine."""
+def make_private(path: Path) -> None:
+    """Take everyone else's access to one file or folder away, and change nothing else about it.
+    Links and other users' files are left alone, and a disk that has no modes (or refuses) never
+    stops the engine."""
     try:
         info = path.lstat()
-        if stat.S_ISDIR(info.st_mode):
-            wanted = mode or PRIVATE_FOLDER
-        elif stat.S_ISREG(info.st_mode):
-            wanted = mode or PRIVATE_FILE
-        else:
+        if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
             return
         if info.st_uid == os.getuid() and info.st_mode & 0o077:
-            os.chmod(path, wanted)
+            os.chmod(path, info.st_mode & 0o700)
     except OSError as exc:
         log.warning("%s couldn't be made private (%s)", path.name, type(exc).__name__)
 
@@ -80,9 +76,10 @@ class Paths:
     def make_private(self) -> None:
         """Only this user can open the data folder and what it holds (security review, 30 Dec
         2026). It runs at every start, so a folder from before this rule is put right too. The
-        folder's own mode is what keeps others out; the files' modes are a second lock."""
+        folder's own mode is what keeps others out; the files' modes are a second lock. A folder
+        kept on another disk through a link is followed, so the real one is private."""
         for folder in (self.data_dir, self.raw, self.logs):
-            make_private(folder, PRIVATE_FOLDER)
+            make_private(folder.resolve())
         for folder in (self.data_dir, self.logs):
             try:
                 entries = list(folder.iterdir())
@@ -196,10 +193,9 @@ def set_key(service: str, value: str) -> None:
         keyring.set_password(name, service, value)
     except keyring.errors.KeyringError as exc:
         log.warning("The Keychain didn't save the %s key (%s)", service, type(exc).__name__)
-        # A locked Keychain refuses before anything is removed. After any other failure, an old key
-        # that couldn't be read can't be put back, so it may be gone.
-        unread = old is None and key_locked(service)
-        lost = unread and not isinstance(exc, keyring.errors.KeyringLocked)
+        # An old key that couldn't be read can't be put back, and macOS may have removed it before
+        # it refused the new one, so it is never promised.
+        unread = lost = old is None and key_locked(service)
         try:
             if old is not None and keyring.get_password(name, service) != old:
                 keyring.set_password(name, service, old)

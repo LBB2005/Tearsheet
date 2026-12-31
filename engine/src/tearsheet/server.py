@@ -24,6 +24,7 @@ import sqlite3
 import sys
 import threading
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -404,6 +405,8 @@ class Server:
         self.db.require_writable("serve")
         self.rawstore = RawStore(paths.raw, self.db.conn)
         self.method = load(local_allowlist=paths.data_dir / "allowlist.local.yaml")
+        # How many times each key has been pasted in this run (m_check_key).
+        self._key_turn: Counter[str] = Counter()
         self.data_factory = data_factory or self._live_data
         self.ai_factory = ai_factory or self._live_ai
         self.checker_factory = checker_factory or self._live_checker
@@ -3489,7 +3492,12 @@ class Server:
     # --- keys and settings -----------------------------------------------------------------------
 
     async def m_set_key(self, p) -> dict[str, Any]:
-        config.set_key(p.service, config.clean_key(p.key))  # never echoed or logged
+        try:
+            key = config.clean_key(p.key)
+        except ValueError as exc:
+            raise EngineError("KEY_MALFORMED", str(exc)) from None
+        self._key_turn[p.service] += 1
+        config.set_key(p.service, key)  # never echoed or logged
         config.forget_key_refusal(config.Settings(self.db.conn), p.service)
         if p.service == "massive":
             # A new install starts its price download the moment setup saves the key.
@@ -3502,6 +3510,8 @@ class Server:
         from tearsheet.setup_checks import check_key
 
         p.key = p.key.strip()  # a pasted newline would break the header
+        self._key_turn[p.service] += 1
+        turn = self._key_turn[p.service]
         async with self.http_factory(
             f"keycheck-{uuid.uuid4().hex[:8]}", self.db.conn, self.rawstore
         ) as http:
@@ -3511,6 +3521,9 @@ class Server:
                 # The answer was about the pasted key, not the stored one.
                 http.keys_refused.clear()
                 http.keys_worked.clear()
+        if turn != self._key_turn[p.service]:
+            # Another key was pasted while this one waited: the newest is the one meant.
+            raise EngineError("KEY_NOT_SAVED", "A newer key was pasted, so this one wasn't saved.")
         config.set_key(p.service, p.key)  # only after the check passes; never echoed or logged
         config.forget_key_refusal(config.Settings(self.db.conn), p.service)
         if p.service == "massive":

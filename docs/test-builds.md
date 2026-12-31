@@ -18,6 +18,7 @@ out at `app/dist/mac-arm64/Tearsheet.app`.
 
 `ELECTRON_RENDERER_URL`, `TEARSHEET_DATA_DIR`, `TEARSHEET_DOWNLOADS_DIR`, `TEARSHEET_HIDDEN_WINDOW`,
 `TEARSHEET_CLAUDE_BIN`, `TEARSHEET_CODEX_BIN`, `TEARSHEET_TEST_TOOLS`, `TEARSHEET_KEYCHAIN_SERVICE`,
+`PYTHON_KEYRING_BACKEND`,
 `TEARSHEET_SWITCH_URL`, `TEARSHEET_RELEASES_URL` (the update banner's address) and `TEARSHEET_REPO`. The list lives in `app/src/main/devHooks.ts`
 (`DEV_VARIABLES`); a test there fails if the main process reads a `TEARSHEET_` variable that isn't
 on it.
@@ -67,7 +68,7 @@ open -g -j -n -F -a app/dist/mac-arm64/Tearsheet.app \
 ```
 
 Always check for the marker first. A release build started this way would ignore every `--env`
-above except `PYTHON_KEYRING_BACKEND`, so it would open the **real** data folder and the real AI
+above, so it would open the **real** data folder and the real AI
 tools. The `--remote-debugging-port` switch makes it quit at once instead, before it reads
 anything; without that switch it would run, and its setup log would record `dev_hooks_ignored`.
 

@@ -31,6 +31,8 @@ ERROR_CODES = (
     # Ask is answering a question: one at a time.
     "ASK_IN_PROGRESS",
     # The Keychain didn't take a pasted key; the one it had is still there.
+    # The pasted text can't be a key, so it was neither sent nor saved.
+    "KEY_MALFORMED",
     "KEY_NOT_SAVED",
     # As above, but the one it had couldn't be put back.
     "KEY_LOST",
