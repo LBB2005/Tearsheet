@@ -42,7 +42,8 @@ _REST = re.compile(
 _CORPORATE = re.compile(r"\bcorporate\b", re.I)  # a cost centre when small, a business when not
 # Rows that say how the figures are put together, not where the money comes from.
 _NOT_A_PART = re.compile(
-    r"(?:as\s+)?(?:reported|adjusted|gross)|(?:reportable|operating)?\s*segments?(?:\s+gross)?",
+    r"(?:as\s+)?(?:reported|adjusted|gross)|(?:reportable|operating)?\s*segments?(?:\s+gross)?"
+    r"|(?:first|second|third|fourth)\s+quarter",
     re.I,
 )
 # Lines of an income statement or a balance sheet that aren't what was sold.

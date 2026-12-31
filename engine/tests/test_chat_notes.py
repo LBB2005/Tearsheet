@@ -244,7 +244,7 @@ def test_a_line_with_nothing_on_it_is_left_out_and_corporate_can_be_a_business()
     assert [(p.name, p.share) for p in found] == [("Corporate", 0.6), ("Schools", 0.4)]
 
 
-@pytest.mark.parametrize("name", ["Reported", "Segments", "Transferred over time"])
+@pytest.mark.parametrize("name", ["Reported", "Segments", "Transferred over time", "First Quarter"])
 def test_how_the_figures_are_put_together_is_not_a_business(name):
     text = f"2026 2025 {name} 30,000 24,000 Cider 20,000 16,000 Net sales 50,000 40,000"
     assert split_of(text) == {}
