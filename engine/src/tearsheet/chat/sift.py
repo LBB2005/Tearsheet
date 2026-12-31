@@ -149,6 +149,7 @@ _GREW = r"gr[eo]w\w*|grown|increas\w+|rais\w+|ris(?:e|en|ing)|rose|expand\w*|up"
 _FELL = r"f[ae]ll\w*|drop\w*|declin\w+|shr[aiu]nk\w*|lost|down|cut"
 _BEING = r"(?:went|go(?:es|ing)?|going|gone|is|are|was|were|has|have|had|kept|still|also|actually)"
 _SALES = r"(?:sales|revenues?|top\s+line)"
+_PRICE = r"(?:(?:share|stock)\s+prices?|shares|prices?|stocks?)"
 _PROFIT = r"(?:net\s+)?(?:profits?|earnings|income)"
 # The narrower first: once words are used by one, the next doesn't read them again.
 _NAMED: tuple[tuple[str, str], ...] = (
@@ -186,6 +187,8 @@ _PLAIN: tuple[tuple[str, Test], ...] = (
     (rf"(?:{_PROFIT})\s+(?:\w+\s+)?(?:{_FELL})\b|(?:shrinking|falling|declining)\s+{_PROFIT}\b", Test("profit_growth", False, 0.0)),
     (rf"(?:{_GREW})\s+(?:(?:its|their|both)\s+)?{_SALES}\b|(?:growing|higher|rising)\s+{_SALES}\b|{_SALES}\s+(?:{_BEING}\s+)?(?:{_GREW})\b", Test("sales_growth", True, 0.0)),
     (rf"(?:{_GREW})\s+(?:(?:its|their|both)\s+)?{_PROFIT}\b|(?:growing|higher|rising)\s+{_PROFIT}\b|{_PROFIT}\s+(?:{_BEING}\s+)?(?:{_GREW})\b", Test("profit_growth", True, 0.0)),
+    (rf"{_PRICE}\s+(?:{_BEING}\s+){{0,2}}(?:{_FELL})\b", Test("year_change", False, 0.0)),
+    (rf"{_PRICE}\s+(?:{_BEING}\s+){{0,2}}(?:{_GREW})\b", Test("year_change", True, 0.0)),
     (r"more\s+cash\s+than\s+debt\b|net\s+cash\b", Test("net_debt_to_ebitda", False, 0.0)),
 )  # fmt: skip
 _SIZES = {"billion": 1e9, "bn": 1e9, "b": 1e9, "million": 1e6, "mn": 1e6, "m": 1e6,

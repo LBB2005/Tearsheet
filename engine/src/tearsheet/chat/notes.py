@@ -127,16 +127,18 @@ def _headings(texts: Sequence[str]) -> dict[int, str]:
 def _under(texts: Sequence[str], terms: Iterable[str]) -> list[int]:
     """Where the words under a heading that names one of these terms are. They are about it, and
     often don't say it again ("Matters concerning talc", then "the settlement needs 95%...")."""
-    stems = {
-        w.rstrip("s")
+    asked = [
+        {
+            w.rstrip("s")
+            for w in re.findall(r"[a-z][a-z-]{3,}", t.casefold())
+            if w not in _EVERYWHERE
+        }
         for t in terms
-        for w in re.findall(r"[a-z][a-z-]{3,}", t.casefold())
-        if w not in _EVERYWHERE
-    }
+    ]
     headings, out = _headings(texts), []
     for n, heading in headings.items():
         words = {w.rstrip("s") for w in re.findall(r"[a-z][a-z-]{3,}", heading.casefold())}
-        if not stems & words:
+        if not any(stems and stems <= words for stems in asked):
             continue
         for at in range(n + 1, len(texts)):
             if at in headings:

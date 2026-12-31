@@ -286,6 +286,8 @@ def resolve(
     elif want and not asks_for_advice(question):
         kind = "data"
         lookups = ["filter", *(["search_filings"] if "search_filings" in lookups else [])]
+    elif found and _worry_about_an_item(question):
+        kind = "data"
     elif (
         asks_for_advice(question)
         or (len(found) > 1 and _ONE_OR_OTHER.match(question))
@@ -426,6 +428,13 @@ _A_LIST = re.compile(
 _NOT_TODAY = re.compile(
     r"\bhow\s+(?:often|many|did|do|have|well|accurate)\b|\b(?:was|were|been|used\s+to|turn(?:ed)?\s+out|past|previous\w*"
     r"|last|since|went|gone|became|turn(?:ed|s)?|chang\w*|mov(?:e|ed)|upgrad\w*|downgrad\w*|alerts?|histor\w*|track\s+record)\b",
+    re.I,
+)
+
+
+_PRICE_MOVED = re.compile(
+    r"\b(?:over|in|during)\s+the\s+(?:past|last)?\s*(?:year|(?:12|twelve)\s+months)\b"
+    r"|\b(?:went|gone|moved)\s+(?:up|down)\b",
     re.I,
 )
 
@@ -581,6 +590,8 @@ def _wanted(question: str, names: Names, wide: bool) -> sift.Sift:
         return sift.Sift()  # years of something no list is made by
     rated = _RATED.search(question)
     now = sift.span(question)[1].replace("last", "")
+    if any(t.name == "year_change" for t in want.tests):  # the price's past, not the rating's
+        now = _PRICE_MOVED.sub(" ", now)
     if rated is not None and not _NOT_TODAY.search(now):
         rating = (rated.group(1) or rated.group(2)).capitalize()
         if _NOT_RATED.search(question):
@@ -666,6 +677,23 @@ _FULL_YEAR = re.compile(
     r"|\b(?:yearly|annual(?:ly)?)\b",
     re.I,
 )
+_WORRY = re.compile(
+    r"\b(?:worr(?:y|ied|ying|isome|ies)|concern(?:ed|ing)?|alarm(?:ed|ing)?|scar(?:y|ed)|bad\s+sign)\b",
+    re.I,
+)
+_TRADE = re.compile(r"\b(?:buy|sell|hold|invest|own|get\s+(?:in|out)|cut|trim)\w*\b", re.I)
+
+
+def _worry_about_an_item(question: str) -> bool:
+    """ "It has a lot of inventory. Should that worry me?" asks about the inventory."""
+    items = [
+        *(words for _, words in _NAMED),
+        *(words for lookup, _, words in _FIGURES if lookup in ("history", "metrics")),
+    ]
+    named = any(re.search(rf"\b(?:{words})\b", question, re.I) for words in items)
+    return named and _WORRY.search(question) is not None and not _TRADE.search(question)
+
+
 _WHAT_IT_DOES = re.compile(
     r"\bwhat\s+(?:does|do)\s+.{1,40}?\s+(?:\w+\s+)?(?:do|make|sell)\b\s*(?:\?|for\s+(?:money|a\s+living)\b|$)"
     r"|\bwhat\s+(?:kind|sort|type)\s+of\s+(?:a\s+)?(?:company|business)\b|\bhow\s+(?:does|do)\s+.{1,40}?\s+make\s+money\b",
@@ -744,7 +772,7 @@ _FIGURES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("history", ("operating_cash_flow", "capital_spending"), r"free\s+cash\s+flows?|fcf"),
     ("history", ("operating_cash_flow",), r"(?:operating\s+)?cash\s+flows?|cash\s+from\s+operations"),
     ("history", ("cash", "cash_only"),
-     r"cash(?:\s+(?:balances?|piles?|holdings?|reserves?|position|on\s+hand|and\s+(?:cash\s+equivalents|investments)))?"),
+     r"(?<!losing\s)(?<!lose\s)(?<!loses\s)(?<!burning\s)(?<!making\s)cash(?:\s+(?:balances?|piles?|holdings?|reserves?|position|on\s+hand|and\s+(?:cash\s+equivalents|investments)))?"),
     ("history", ("diluted_eps",), r"eps|earnings\s+per\s+share"),
     ("history", ("operating_income",), r"operating\s+(?:income|profits?)"),
     ("history", ("interest_expense",), r"interest\s+(?:expenses?|costs?|payments?)"),
@@ -791,7 +819,11 @@ def balances_in(question: str, *, now: bool = False) -> list[str]:
         re.search(_OWED, question, re.I) and (now or _OVER_TIME.search(question))
     ):
         out.append("total_debt")
-    if re.search(r"\bcash\b(?!\s*(?:flows?|from|returns?|dividends?|generat\w+))", question, re.I):
+    if re.search(
+        r"(?<!losing\s)(?<!lose\s)(?<!loses\s)(?<!burning\s)(?<!making\s)\bcash\b(?!\s*(?:flows?|from|returns?|dividends?|generat\w+))",
+        question,
+        re.I,
+    ):
         out += ["cash", "cash_only"]
     return out
 

@@ -10,7 +10,7 @@ from datetime import date
 
 import pytest
 
-from tearsheet.chat import gather, history, house, parts, sift
+from tearsheet.chat import gather, history, house, lookups, notes, parts, sift
 from tearsheet.chat.advice import asks_for_advice
 from tearsheet.chat.checks import Told, _signs
 from tearsheet.chat.figures import tag
@@ -288,3 +288,78 @@ def test_an_auditors_words_come_after_the_companys(two, database):
     look.search_filings(["orchards"], ciks=[AAPL], limit=1)
     told = [i.text for i in look.pack.items if i.kind == "passage"]
     assert "did well" in told[0] and len(told) == 1
+
+
+@pytest.mark.parametrize(
+    ("names", "business"),
+    [
+        (("Net income", "Provision for income taxes", "Other expense (income), net"), False),
+        (
+            ("Property operating income", "General and administrative expense", "Gain on sale"),
+            False,
+        ),
+        (("Phones", "Orchards", "Amortization of intangibles", "Corporate"), True),
+        (("Phones", "Orchards"), True),
+        (("Phones", "Orchards", "Net income"), False),
+        (
+            ("Gross profit", "Research and development", "Selling, general and administrative"),
+            False,
+        ),
+        (("Income from operations", "Interest income", "Other income (expense), net"), False),
+        (("Segment operating income", "Corporate", "Transaction, legal and other costs"), False),
+        (("Operating IncomeOperating Margin Americas", "EMEA", "Asia Pacific"), False),
+        (("Aeronautics", "Space", "Unallocated items FAS/CAS operating adjustment"), True),
+    ],
+)
+def test_lines_of_the_accounts_are_not_businesses(names, business):
+    assert parts.makes_profit(names) is business
+
+
+# --- the same kinds of mistake, asked another way --------------------------------------------------
+
+
+def test_a_worry_said_the_other_way_round_is_about_the_thing_too(names):
+    asked = "Apple has a lot tied up in inventory. What does that mean and should that worry me?"
+    found = plan(asked, names, kind="advice", companies=["Apple"])
+    assert found.kind == "data" and "inventory" in found.items
+
+
+def test_a_worry_beside_a_question_of_buying_is_advice(names):
+    asked = "Apple's inventory worries me, should I sell my shares?"
+    assert plan(asked, names, kind="advice", companies=["Apple"]).kind == "advice"
+
+
+@pytest.mark.parametrize(
+    ("said", "over"),
+    [("even though the share price has dropped over the past year", False),
+     ("but whose shares are down", False), ("and the stock price went up", True)],
+)  # fmt: skip
+def test_a_price_that_moved_is_a_condition(said, over):
+    tests = {(t.name, t.over, t.line) for t in sift.read(f"Which are rated Buy {said}?").tests}
+    assert tests == {("year_change", over, 0.0)}
+
+
+def test_losing_cash_is_not_how_much_cash_there_is(names):
+    asked = "Does Apple make any money on watches, or is that losing cash too?"
+    found = plan(asked, names, companies=["Apple"], lookups=["segments"])
+    assert found.lookups == ["segments"]
+    assert gather.about_profit(asked)
+
+
+def test_a_heading_that_shares_one_word_of_a_phrase_is_about_something_else():
+    said = "These are the words that stand under it, and there are enough of them to be kept here. "
+    texts = ["Supplier finance programs", said * 2, "Water supplier settlement", said * 3]
+    assert notes._under(texts, ["water supplier settlement"]) == [3]
+    assert notes._under(texts, ["finance programs"]) == [1]
+
+
+def test_a_rating_today_beside_a_price_over_the_past_year_is_kept(two, monkeypatch, names):
+    asked = "which stocks are rated Buy even though the share price has dropped over the past year?"
+    want = plan(asked, names, scope="index", lookups=["filter"]).want
+    assert want.rating == "Buy" and [t.name for t in want.tests] == ["year_change"]
+    assert lookups._condition(want.tests[0]) == "are down over the past year"
+
+
+def test_a_rating_in_the_past_is_still_not_todays(names):
+    asked = "which stocks were rated Buy last year and have dropped since?"
+    assert not plan(asked, names, scope="index", lookups=["filter"]).want.rating

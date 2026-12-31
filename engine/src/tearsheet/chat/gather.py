@@ -88,6 +88,19 @@ def _threes(text: str) -> set[tuple[str, ...]]:
     return {r for r in runs if all(len(w) >= 4 for w in r)}
 
 
+def about_profit(question: str) -> bool:
+    """Whether a question about a part of a business is about what it makes, not what it sells."""
+    return (
+        re.search(
+            r"\b(?:(?:los(?:e|es|ing|t)|mak(?:e|es|ing)|made|burn(?:s|ing)?)\s+(?:\w+\s+)?(?:money|cash)"
+            r"|loss(?:es)?|profits?|profitable|income|earnings)\b",
+            question,
+            re.I,
+        )
+        is not None
+    )
+
+
 def newest_results(look: Lookups, cik: int) -> list[Line]:
     """A company's sales and profit in the newest quarter filed, in code's own words."""
     before = len(look.pack.blocks)
@@ -460,15 +473,11 @@ def _run(
     elif name == "method":
         look.method()
     elif name == "segments":
-        profit = re.search(
-            r"\b(?:los(?:e|es|ing)\s+money|mak(?:e|es|ing)\s+money|loss(?:es)?|profits?|profitable|income|earnings)\b",
-            plan.question,
-            re.I,
-        )
+        profit = about_profit(plan.question)
         for cik in few[:FEW]:
             quarter = re.search(r"\bquarter", plan.question, re.I)
             if not look.taken_apart(
-                cik, plan.question, by="quarter" if quarter else "", profit=profit is not None
+                cik, plan.question, by="quarter" if quarter else "", profit=profit
             ):
                 # The amount may still be there in words.
                 if parts.about_places(plan.question) and "search_filings" not in plan.lookups:
@@ -478,7 +487,7 @@ def _run(
                         ciks=[cik],
                         limit=4,
                     )
-                if profit is None or parts.about_places(plan.question):
+                if not profit or parts.about_places(plan.question):
                     look.pack.miss(
                         f"No split of {whose(look.label(cik))} sales that adds up to its filed"
                         " total was found in its newest filings."

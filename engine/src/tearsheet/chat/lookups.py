@@ -324,6 +324,8 @@ def _merged(tests: Sequence[sift.Test]) -> list[sift.Test]:
 
 # How a condition is said of several companies.
 _CONDITIONS = {
+    ("year_change", True): "are up over the past year",
+    ("year_change", False): "are down over the past year",
     ("net_income", True): "made a profit",
     ("net_income", False): "made a loss",
     ("dividend_yield", True): "pay a dividend",

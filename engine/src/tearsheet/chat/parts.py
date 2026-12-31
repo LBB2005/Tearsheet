@@ -371,6 +371,25 @@ def _of_one_kind(names: Sequence[str | None]) -> bool:
     )
 
 
+# Lines of the accounts: from sales down to a profit, or from one profit to another.
+_NEVER_ONE = re.compile(
+    r"\bnet\s+(?:income|earnings|loss)\b|\bgross\s+(?:profit|margin)|operating\s+margin|\b(?:income|earnings)\s+from\s+operations\b|\bcost\s+of\b|\bincome\s+tax|\btaxes\b|\binterest\s+expense",
+    re.I,
+)
+_OF_THE_ACCOUNTS = re.compile(
+    r"\bexpenses?\b|\bdepreciation\b|\bamortization\b|\bimpairments?\b|\bgains?\b|\bloss(?:es)?\s+(?:on|from)\b|\bcosts?\b|\badjustments?\b"
+    r"|\boperating\s+(?:income|earnings)\b|\bother\s+(?:income|expense)|\bgeneral\b|\badministrative\b|\bpre-?tax\b|\btax\b|\binterest\b|\brestructuring\b|\bcharges?\b",
+    re.I,
+)
+
+
+def makes_profit(names: Sequence[str]) -> bool:
+    """Whether a profit is taken apart by business, and not into the lines that lead to it."""
+    if any(_NEVER_ONE.search(n) for n in names):
+        return False
+    return sum(not _OF_THE_ACCOUNTS.search(n) and not _REST.search(n) for n in names) >= 2
+
+
 def _shifted(names: Sequence[str], prose: str) -> bool:
     """Whether a name printed on two lines runs into the next one: "Capital" and "Access Platforms
     Financial" of Nasdaq's Capital Access Platforms and Financial Technology."""
@@ -571,6 +590,8 @@ def splits(
             for text in _tables(texts):
                 for whole, parts, ahead in read(text, wholes, filed=day, prose=prose):
                     start, end, total, by = whole
+                    if item != "revenue" and not makes_profit([p.name for p in parts]):
+                        continue
                     if end >= date.fromisoformat(filed):
                         continue  # the same figure by chance: the filing is older than the period
                     out.append(
