@@ -8,7 +8,7 @@ import { describe, expect, test, vi } from 'vitest'
 import { App } from './App'
 import { openReport, renderApp, win } from './test/app'
 import { bridge, download, emit, fail, flag, inState, menu, ok, PREDICTIONS, settings, TOOLS } from './test/bridge'
-import { setSize, setWindowWidth, sizeReportPage } from './test/screen'
+import { setReducedMotion, setSize, setWindowWidth, sizeReportPage } from './test/screen'
 
 const sidebar = () => within(screen.getByRole('complementary', { name: 'Sidebar' }))
 // The sidebar's status line, empty while there is nothing to say.
@@ -55,6 +55,48 @@ describe('starting', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  test('the globe plays while it starts, leaves by itself once the app is there, and is never in a screen reader’s way', async () => {
+    setReducedMotion(false)
+    vi.useFakeTimers()
+    try {
+      let answer = (_: ReturnType<typeof settings>) => undefined as void
+      bridge.getSettings.mockReturnValue(new Promise((done) => (answer = (s) => done(ok(s)))))
+      render(<App />)
+      const globe = () => document.querySelector('canvas.startup')
+      expect(globe()).toHaveAttribute('aria-hidden', 'true')
+      await act(() => vi.advanceTimersByTimeAsync(1000))
+      expect(screen.getByRole('status')).toHaveTextContent('Starting Tearsheet…')
+      expect(document.querySelector('.boot .mark')).toBeNull()
+      // The app is there at once; the globe is on its way out over it.
+      await act(async () => answer(settings()))
+      expect(win()).toHaveClass('on-home')
+      expect(globe()).toHaveClass('out')
+      await act(() => vi.advanceTimersByTimeAsync(2000))
+      expect(globe()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('the globe makes way for the reason it can’t start, and plays again on Try again', async () => {
+    setReducedMotion(false)
+    bridge.getSettings.mockResolvedValue(fail('Python wasn’t found.'))
+    render(<App />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Python wasn’t found.')
+    expect(document.querySelector('canvas.startup')).toBeNull()
+    bridge.getSettings.mockReturnValue(new Promise(() => undefined))
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(document.querySelector('canvas.startup')).not.toBeNull()
+  })
+
+  test('no globe with Animations off', () => {
+    setReducedMotion(false)
+    localStorage.setItem('motion.level', 'off')
+    bridge.getSettings.mockReturnValue(new Promise(() => undefined))
+    render(<App />)
+    expect(document.querySelector('canvas.startup')).toBeNull()
   })
 
   test('says why the engine can’t start', async () => {

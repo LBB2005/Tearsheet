@@ -8,6 +8,8 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ### Added
 
+- A new start: dots gather into a globe, become the Tearsheet icon's sheet, and fly past as the app
+  opens. It never holds the app back, and it isn't shown with Reduce motion or Animations off.
 - Ask (⌘E): questions about your companies in plain words, answered with tables, charts and pages from
   the filings, each figure with its source. Fast answers from what is saved on your Mac. In depth
   also checks SEC for new filings and checks the answer a second time. It is general research, not
