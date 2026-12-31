@@ -301,3 +301,14 @@ class SearchIndex:
                 (hit.accession, hit.section, hit.ordinal, hit.ordinal - count),
             )
         ]
+
+    def after(self, hit: Hit, count: int) -> list[tuple[str, str]]:
+        """The passages just after one, nearest first: what a heading or a lead-in opens."""
+        return [
+            (r[0], r[1])
+            for r in self.conn.execute(
+                "SELECT id, text FROM d.paragraphs WHERE source_id = ? AND section = ?"
+                " AND ordinal > ? AND ordinal <= ? AND marked = 0 ORDER BY ordinal",
+                (hit.accession, hit.section, hit.ordinal, hit.ordinal + count),
+            )
+        ]

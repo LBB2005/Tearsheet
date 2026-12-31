@@ -556,3 +556,23 @@ def test_small_talk(text):
 )  # fmt: skip
 def test_not_small_talk(text):
     assert not small_talk(text)
+
+
+@pytest.mark.parametrize(
+    "question, items, by",
+    [
+        ("How has Apple's debt changed over the last five years?", ["total_debt"], "year"),
+        ("Apple's total debt each year", ["total_debt"], "year"),
+        ("How much cash does Apple have?", ["cash", "cash_only"], "quarter"),
+        ("Apple's debt and cash by year", ["total_debt", "cash", "cash_only"], "year"),
+        ("Has Apple paid down its borrowings?", ["total_debt"], "quarter"),
+    ],
+)
+def test_debt_and_cash_are_looked_up_as_filed(names, question, items, by):
+    """Whether or not the planner's answer can be read."""
+    alone = fallback(question, names)
+    assert "history" in alone.lookups and alone.items == items and alone.by == by
+    short = PlanDraft(kind="data", companies=["AAPL"], lookups=["metrics"], by=by,
+                      measures=["net_debt_to_ebitda"])  # fmt: skip
+    planned = resolve(short, question, names)
+    assert planned.lookups == ["history", "metrics"] and planned.items == items

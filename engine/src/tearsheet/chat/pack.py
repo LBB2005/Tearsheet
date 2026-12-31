@@ -209,16 +209,28 @@ class Pack:
         text: str,
         *,
         before: Sequence[str] = (),
+        after: Sequence[str] = (),
         ciks: Sequence[int] = (),
         **where: Any,
     ) -> Item:
         """A source made of words: a report's section, or a filing's passage. `before` holds the
-        passages just before it, for a table's unit."""
+        passages just before it, for a table's unit; `after` those it opens, part of the source."""
         id_ = self._next()
-        text = shorten(text) if kind == "passage" else text
-        shown, values = tag(text, id_, before=before, prose=kind == "report")
-        self.values.update({v.key: v for v in values})
-        return self._add(Item(id_, kind, title, text, shown, tuple(ciks), **where))
+        room, plain, tagged = PASSAGE_CHARS, [], []
+        count = 0
+        for piece in (text, *after):
+            if kind == "passage":
+                piece = shorten(piece, max(room, 200))
+                room -= len(piece)
+            shown, values = tag(piece, id_, before=before, first=count + 1, prose=kind == "report")
+            self.values.update({v.key: v for v in values})
+            count += len(values)
+            plain.append(piece)
+            tagged.append(shown)
+            before = [piece, *before]
+        return self._add(
+            Item(id_, kind, title, "\n".join(plain), "\n".join(tagged), tuple(ciks), **where)
+        )
 
     def add_block(
         self,

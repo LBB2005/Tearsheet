@@ -70,7 +70,7 @@ function How({ turn }: { turn: Turn }) {
   const said = [
     turn.asked.mode === 'depth' ? 'In depth' : 'Fast',
     turn.secs ? `${turn.secs} ${turn.secs === 1 ? 'second' : 'seconds'}` : null,
-    a.check === 'done' ? 'second check done' : a.check === 'failed' ? 'the second check couldn’t run' : null,
+    a.check === 'done' ? 'second check done' : a.check === 'failed' ? 'not checked a second time' : null,
     a.by_ai ? null : 'written by code, no AI',
     // Said here, once, rather than on every line of an ordinary chat.
     a.kind === 'chat' && a.by_ai ? 'general chat, not from your data' : null,

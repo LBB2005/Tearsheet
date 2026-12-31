@@ -318,6 +318,7 @@ def _complete(plan: Plan, question: str) -> None:
             plan.lookups.remove("search_filings")
     if "report_section" in plan.lookups and not plan.sections:
         plan.sections = ["business", "results", "risks"]
+    add_balances(plan, question)
     if "history" in plan.lookups and not plan.items:
         plan.items = ["revenue", "net_income"]
     if "rank" in plan.lookups and not plan.measures:
@@ -349,6 +350,7 @@ _FIGURES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("metrics", ("earnings_yield",), r"earnings\s+yields?"),
     ("metrics", ("return_on_invested_capital",), r"roic|returns?\s+on\s+(?:invested\s+)?capital"),
     ("metrics", ("return_on_equity",), r"roe|returns?\s+on\s+equity"),
+    ("history", ("total_debt",), r"total\s+(?:debt|borrowings?)|(?:long[- ]term\s+)?borrowings?"),
     ("metrics", ("net_debt_to_ebitda",),
      r"(?:net\s+)?debt(?:\s*(?:to|/)\s*ebitda)?(?:\s+(?:levels?|loads?|ratios?))?|leverage"),
     ("metrics", ("net_share_issuance",), r"share\s+counts?|buy-?backs?|dilution"),
@@ -357,6 +359,8 @@ _FIGURES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("metrics", ("operating_margin",), r"(?<!gross\s)(?:(?:operating|profit)\s+)?margins?"),
     ("history", ("operating_cash_flow", "capital_spending"), r"free\s+cash\s+flows?|fcf"),
     ("history", ("operating_cash_flow",), r"(?:operating\s+)?cash\s+flows?|cash\s+from\s+operations"),
+    ("history", ("cash", "cash_only"),
+     r"cash(?:\s+(?:balances?|piles?|holdings?|reserves?|position|on\s+hand|and\s+(?:cash\s+equivalents|investments)))?"),
     ("history", ("diluted_eps",), r"eps|earnings\s+per\s+share"),
     ("history", ("operating_income",), r"operating\s+(?:income|profits?)"),
     ("history", ("interest_expense",), r"interest\s+(?:expenses?|costs?|payments?)"),
@@ -384,6 +388,46 @@ _MOST = re.compile(r"\b(?:most|highest|biggest|largest|least|lowest|smallest)\b"
 _LEAST = re.compile(r"\b(?:least|lowest|smallest)\b", re.I)
 
 
+_OWED = r"(?<!net\s)(?<!no\s)(?<!low\s)\bdebts?\b(?!\s*(?:to|/|-)\s*(?:ebitda|equity))"
+_OVER_TIME = re.compile(
+    r"\b(?:years?|yearly|annual(?:ly)?|quarters?|quarterly|over\s+time|history|chang\w+|gr[eo]w\w*"
+    r"|ris(?:e|en|ing)|rose|fall\w*|fell|trend\w*|paid\s+(?:down|off)|pay(?:ing)?\s+(?:down|off)"
+    r"|since|compared\s+(?:to|with)\s+last)\b",
+    re.I,
+)
+
+
+def balances_in(question: str, *, now: bool = False) -> list[str]:
+    """What a question asks a company owes or holds, as amounts filed period by period: total
+    debt when it is named or asked about over time (or at all, with `now`), and cash."""
+    if _IN_FILINGS.search(question):
+        return []
+    out = []
+    if re.search(r"\b(?:total\s+(?:debt|borrowings?)|borrowings?)\b", question, re.I) or (
+        re.search(_OWED, question, re.I) and (now or _OVER_TIME.search(question))
+    ):
+        out.append("total_debt")
+    if re.search(r"\bcash\b(?!\s*(?:flows?|from|returns?|dividends?|generat\w+))", question, re.I):
+        out += ["cash", "cash_only"]
+    return out
+
+
+def add_balances(plan: Plan, question: str, *, now: bool = False) -> None:
+    """Look up what the companies named owe and hold when the question asks for it and the
+    planner left it out."""
+    if plan.kind != "data" or not plan.ciks or len(plan.ciks) > FEW_BALANCES:
+        return
+    wanted = [x for x in balances_in(question, now=now) if x not in plan.items]
+    if wanted:
+        if "history" not in plan.lookups:
+            plan.items = []  # named without the lookup that reads them
+            plan.lookups.insert(0, "history")
+        plan.items = [*wanted, *plan.items][:5]
+
+
+FEW_BALANCES = 4
+
+
 def _figures_in(question: str, names: Names) -> tuple[dict[str, list[str]], bool]:
     """The figures a question names, by the lookup that has them, and whether it is about
     anything more than those."""
@@ -395,6 +439,9 @@ def _figures_in(question: str, names: Names) -> tuple[dict[str, list[str]], bool
         rest, count = re.subn(rf"(?<![\w/])(?:{words})(?![\w/])", " ", rest, flags=re.I)
         if count:
             found.setdefault(lookup, []).extend(wanted)
+    held = [x for x in balances_in(question) if x not in found.get("history", [])]
+    if held:
+        found["history"] = held + found.get("history", [])
     more = _IN_FILINGS.search(rest) is not None or bool(_terms_of(_ASKING.sub(" ", rest)))
     return found, more
 

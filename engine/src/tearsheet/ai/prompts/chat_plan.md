@@ -1,4 +1,4 @@
-version: chat_plan-3
+version: chat_plan-4
 
 You choose what to look up so that a question about companies can be answered from stored
 reports, SEC filings and prices. You don't answer the question. Pick only from the lists below;
@@ -37,8 +37,9 @@ nobody mentioned.
 - rank: companies in order of one measure; set "measures" to that one, "order" and "count"
 - history: figures as filed over time; name them in "items" (revenue, operating_income,
   net_income, diluted_eps, operating_cash_flow, capital_spending, stock_based_pay,
-  dividends_paid, interest_expense) and set "by" to quarter or year. Margins over time come
-  with operating_income and net_income
+  dividends_paid, interest_expense, and at each period's end total_debt, cash (with short-term
+  investments) and cash_only) and set "by" to quarter or year. Margins over time come with
+  operating_income and net_income. How much debt or cash a company has is here too
 - prices: daily closing prices and how they changed; set "span" (month, quarter, year,
   three_years, all)
 - rating_rules: the rating, the 12-month range and the prices that would change the rating

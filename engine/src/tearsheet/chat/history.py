@@ -17,7 +17,20 @@ from tearsheet.normalize import PER_SHARE_ITEMS, Financials, _is_annual, _is_qua
 from tearsheet.rawstore import RawStore
 
 FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
-# The items that can be asked for, in plain words. All are filed income or cash-flow lines.
+# What a company owes and holds on a day: the balance sheet at the end of each period. Each is
+# worked out by the rules' own reader, so a year here is the figure the measures were made from.
+BALANCES = {
+    "total_debt": "Total debt",
+    "cash": "Cash and short-term investments",
+    "cash_only": "Cash and cash equivalents",
+}
+WHAT_COUNTS = {
+    "total_debt": "Borrowings and finance leases together; operating leases are not in it.",
+    "cash": "Cash with the investments that can be sold within a year.",
+    "cash_only": "Cash alone, without any investments.",
+}
+# The items that can be asked for, in plain words: filed income and cash-flow lines, and the
+# balances above.
 ITEMS = {
     "revenue": "Revenue",
     "operating_income": "Operating income",
@@ -28,6 +41,7 @@ ITEMS = {
     "stock_based_pay": "Pay in shares",
     "dividends_paid": "Dividends paid",
     "interest_expense": "Interest expense",
+    **BALANCES,
 }
 
 
@@ -135,6 +149,26 @@ def years(fin: Financials, item: str) -> list[Period]:
     return kept[::-1]
 
 
+def balances(fin: Financials, item: str, by: str) -> list[Period]:
+    """What was owed or held at the end of each quarter or year, oldest first. A period whose
+    balance sheet doesn't give it is left out."""
+    read = quarters if by == "quarter" else years
+    ends = [p.end for p in read(fin, "revenue") or read(fin, "net_income")]
+    found: dict[date, Period] = {}
+    for end in ends[-MOST_BALANCES:]:
+        value = fin.latest(item, near=end)
+        if value is not None and abs((value.end - end).days) <= WEEKS_OFF:
+            found[value.end] = Period(value.end, value.end, value.value, value.filed, value.accn)
+    return [found[end] for end in sorted(found)]
+
+
+def periods(fin: Financials, item: str, by: str) -> list[Period]:
+    if item in BALANCES:
+        return balances(fin, item, by)
+    return (quarters if by == "quarter" else years)(fin, item)
+
+
+MOST_BALANCES = 12
 WEEKS_OFF = 10  # a year of whole weeks can start or end this many days off the calendar's
 
 

@@ -16,9 +16,10 @@ from typing import Any
 
 from tearsheet import watchlist
 from tearsheet.chat import history
+from tearsheet.chat.figures import scale_of, table_like
 from tearsheet.chat.index import Hit, SearchIndex
 from tearsheet.chat.names import Names
-from tearsheet.chat.pack import Block, Figure, Item, Pack, joined
+from tearsheet.chat.pack import PASSAGE_CHARS, Block, Figure, Item, Pack, joined
 from tearsheet.chat.restated import Restated
 from tearsheet.chat.stocks import NEAR_DAYS, Stock, plain, read, short, signed, trading_days
 from tearsheet.data.prices import PriceStore, split_factor_after
@@ -87,7 +88,9 @@ MARGINS = {
     "net_income": "net margin (net income over revenue)",
 }
 TRACK_RECORD = "Tearsheet's track record"
-PLURAL = frozenset({"diluted_eps", "dividends_paid"})  # "earnings per share were"
+PLURAL = frozenset(
+    {"diluted_eps", "dividends_paid", "cash", "cash_only"}
+)  # "earnings per share were"
 # The most companies whose figures are also put in a sentence.
 IN_WORDS = 6
 CHART_DAYS = {"month": 30, "quarter": 91, "year": 365, "three_years": 1095, "all": 40_000}
@@ -140,10 +143,41 @@ def turns(at: dict[str, Any], close: float | None) -> list[Turn]:
     return out
 
 
+_POINTER = re.compile(
+    r"^\W*(?:please\s+)?(?:refer|see)\b.{0,200}$"
+    r"|^\W*(?:for|additional)\s+(?:(?:more|additional|further)\s+)?(?:information|details?|discussion)\b"
+    r".{0,160}\b(?:refer\s+to|see)\b.{0,160}$",
+    re.I | re.S,
+)
+_SENTENCE_END = re.compile(r"[a-z\d)”\"][.!?](?=\s|$)")
+_BULLET = re.compile(r"^\s*(?:[•▪●◦‣·*]|[-–—]\s|\(?[a-z0-9]{1,3}\)\s)", re.I)
+_ENDS = re.compile(r"[.!?;,][”\"')\]]*(?:\(\w{1,3}\))?$")
+_PAGE_MARK = re.compile(r"^\s*(?:\d{1,4}|[A-Z][A-Z\s,.&'’()-]{3,90}|table\s+of\s+contents)\s*$")
+OPENING_CHARS = 250  # a heading or a line that opens something is never longer
+MOST_AFTER = 12
+
+
+def _opens(text: str) -> bool:
+    """Whether a passage only leads into what comes after it: "The following table shows:", or a
+    heading. On its own it would be a quote with nothing in it."""
+    text = text.strip()
+    if text.endswith(":"):
+        return True
+    return len(text) <= OPENING_CHARS and not _ENDS.search(text) and not table_like(text)
+
+
+def _points_away(text: str) -> bool:
+    """ "Refer to Note 9 for more on our debt": it says where the words are, and none of them."""
+    return len(_SENTENCE_END.findall(text.strip())) <= 1 and _POINTER.match(text) is not None
+
+
 def _leads_in(before: Sequence[str]) -> str | None:
-    """What stands just above a passage, when it is words and not a page number."""
-    text = before[0] if before else ""
-    return text[:400] if len(re.findall(r"[A-Za-z]{3,}", text)) >= 3 else None
+    """What stands just above a passage, when it is a heading or opens it: not a page number, a
+    row of a table's cells or the paragraph before."""
+    text = before[0].strip() if before else ""
+    if len(re.findall(r"[A-Za-z]{3,}", text)) < 3 or table_like(text) or not _opens(text):
+        return None
+    return text[:400]
 
 
 class Lookups:
@@ -165,6 +199,7 @@ class Lookups:
         self._restated: Restated | None = None
         self._targets: dict[int, Target | None] = {}
         self._stocks: dict[int, Stock] = {}
+        self._shown_passages: set[str] = set()
         self._sentences: dict[str, dict[str, list[dict[str, Any]]]] = {}
 
     # --- helpers --------------------------------------------------------------------------------
@@ -682,16 +717,21 @@ class Lookups:
         if fin is None:
             self.pack.miss(f"No filed figures for {self.label(cik)} are stored.")
             return
-        read = history.quarters if by == "quarter" else history.years
-        revenue = {p.end: p.value for p in read(fin, "revenue")}
+        revenue = {p.end: p.value for p in history.periods(fin, "revenue", by)}
         for item in items:
             label = history.ITEMS[item]
-            periods = read(fin, item)[-(9 if by == "quarter" else 6) :]
+            held = item in history.BALANCES
+            periods = history.periods(fin, item, by)[-(9 if by == "quarter" else 6) :]
             if not periods:
                 self.pack.miss(f"{self.label(cik)} has no filed figure for {label.lower()}.")
                 continue
             kind = "price" if item == "diluted_eps" else "amount"
-            lines: list[Any] = [f"{label} by {by}, as filed with SEC. Newest last."]
+            lines: list[Any] = [
+                f"{label} at the end of each {by}, from the balance sheets filed with SEC. Newest"
+                f" last. {history.WHAT_COUNTS[item]}"
+                if held
+                else f"{label} by {by}, as filed with SEC. Newest last."
+            ]
             newer = self._newer_release(cik, periods[-1], by)
             if newer:
                 lines.append(newer)
@@ -709,7 +749,8 @@ class Lookups:
                 if item in MARGINS and revenue.get(p.end, 0) > 0:
                     figures.append(Figure(MARGINS[item], "percent", p.value / revenue[p.end]))
                 note = " (worked out: the year less its first nine months)" if p.worked_out else ""
-                lines.append((f"{by.capitalize()} ended {day(p.end)}{note}", figures))
+                when = "At" if held else f"{by.capitalize()} ended"
+                lines.append((f"{when} {day(p.end)}{note}", figures))
                 points.append(
                     {"label": day(p.end), "value": p.value, "text": format_value(kind, p.value)}
                 )
@@ -723,9 +764,19 @@ class Lookups:
             self.pack.add_block(
                 "bars",
                 f"{self.names.name(cik)}: {label.lower()} by {by}",
-                {"bars": points, "unit": kind, "note": "As filed with SEC."},
+                {
+                    "bars": points,
+                    "unit": kind,
+                    "note": f"As filed with SEC. {history.WHAT_COUNTS[item]}"
+                    if held
+                    else "As filed with SEC.",
+                },
                 [source],
                 words=f"**{short(self.names.name(cik))}'s {label.lower()}"
+                f" {'were' if item in PLURAL else 'was'} {points[-1]['text']}**"
+                f" on {points[-1]['label']}{moved}."
+                if held
+                else f"**{short(self.names.name(cik))}'s {label.lower()}"
                 f" {'were' if item in PLURAL else 'was'} {points[-1]['text']} in the newest {by}"
                 f" filed**, which ended {points[-1]['label']}{moved}.",
             )
@@ -1044,7 +1095,7 @@ class Lookups:
         parts = [p for s in sections or () for p in FILING_SECTIONS[s]] or None
         where = {"ciks": numbers, "forms": forms or None, "since": since, "until": until}
         hits = self.index.search(
-            terms, sections=parts, limit=limit, per_company=per_company, **where
+            terms, sections=parts, limit=2 * limit, per_company=per_company, **where
         )
         filings, under = self.index.searched(**where)
         companies = len({self.names.current(c) for c in under})
@@ -1055,10 +1106,16 @@ class Lookups:
         if not self.index.ready():
             said += " (the search index is still being made, so some may be missing)"
         self.pack.searched.append(said + ".")
-        have = {i.passage_id for i in self.pack.items}
+        # A passage already shown, on its own or after the line that opens it, isn't shown twice.
+        kept: list[Hit] = []
         for hit in hits:
-            if hit.id not in have:
-                self.add_passage(hit)
+            if len(kept) == limit:
+                break
+            if hit.id in self._shown_passages:
+                kept.append(hit)
+            elif not _points_away(hit.text) and self.add_passage(hit) is not None:
+                kept.append(hit)
+        hits = kept
         if not hits:
             words = ", ".join(f"“{t}”" for t in terms[:6])
             whose = f" for {', '.join(self.label(c) for c in ciks[:6])}" if ciks else ""
@@ -1067,10 +1124,35 @@ class Lookups:
             )
         return hits
 
-    def add_passage(self, hit: Hit) -> tuple[Item, Block]:
+    def add_passage(self, hit: Hit) -> tuple[Item, Block] | None:
+        """One passage, with what it opens when it is a heading or a table's first line. None
+        when nothing comes after it, or what does is shown already."""
         assert self.index is not None
         cik = self.names.current(hit.cik)
-        before = self.index.before(hit)
+        before, after = self.index.before(hit), []
+        if _opens(hit.text):
+            room = PASSAGE_CHARS - len(hit.text)
+            for id_, text in self.index.after(hit, MOST_AFTER):
+                if id_ in self._shown_passages:
+                    break
+                if _PAGE_MARK.match(text):  # between a page's last line and the next one's first
+                    continue
+                listed = _BULLET.match(text) is not None
+                # One passage after it, or a whole list; past another heading, on to its words.
+                if after and not listed and not _opens(after[-1][1]):
+                    break
+                if after and len(text) > room:
+                    break
+                after.append((id_, text))
+                room -= len(text)
+            while after and _opens(after[-1][1]):
+                after.pop()
+            if not after:
+                return None
+        whole = "\n".join([hit.text, *(text for _, text in after)])
+        if table_like(whole) and "$" not in whole and scale_of(whole, before)[0] is None:
+            return None  # a table's row by itself: nobody can tell what its numbers are
+        self._shown_passages.update([hit.id, *(id_ for id_, _ in after)])
         title = f"{self.label(cik)}: {hit.form or 'filing'}" + (
             f" filed {day(hit.filed)}" if hit.filed else ""
         )
@@ -1079,6 +1161,7 @@ class Lookups:
             f"{title}, {hit.section}",
             hit.text,
             before=before,
+            after=[text for _, text in after],
             ciks=[cik],
             url=hit.url,
             date=hit.filed or None,

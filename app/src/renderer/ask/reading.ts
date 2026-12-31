@@ -6,8 +6,13 @@ import { dayFirstToMonthFirst, shortDate } from '../nav'
 
 // ---------- words ----------
 
+// The other pages leave this year out of a date (shortDate). An answer can be about any year, so
+// its dates always say which: no date in it falls in this one.
+const NO_YEAR = new Date(1901, 0)
+export const dateText = (iso: string) => shortDate(iso, NO_YEAR)
+
 // The engine's text as the app writes it: a true minus sign, and dates month first.
-export const say = (text: string) => dayFirstToMonthFirst(text.replace(/(^|[\s(])-(?=[$\d])/g, '$1−'))
+export const say = (text: string) => dayFirstToMonthFirst(text.replace(/(^|[\s(])-(?=[$\d])/g, '$1−'), NO_YEAR)
 
 // **Two stars** make bold; everything else is plain text, never markup.
 export function richParts(text: string): { text: string; bold: boolean }[] {
@@ -20,9 +25,9 @@ export function richParts(text: string): { text: string; bold: boolean }[] {
 // A label before a line, ended as a sentence.
 export const labelText = (label: string) => (/[.!?]$/.test(label) ? label : `${label}.`)
 
-export const sourceDate = (date: string | null) => (date && /^\d{4}-\d\d-\d\d/.test(date) ? shortDate(date) : say(date ?? ''))
+export const sourceDate = (date: string | null) => (date && /^\d{4}-\d\d-\d\d/.test(date) ? dateText(date) : say(date ?? ''))
 
-// "10-K, Oct 31", "Report, Nov 5", "Saved figures".
+// "10-K, Oct 31, 2025", "Report, Nov 5, 2026", "Saved figures".
 export function sourceName(s: AskSource): string {
   const form = /: (10-K|10-Q|8-K|20-F|6-K|DEF 14A)\b/.exec(s.title)?.[1]
   const kind = s.kind === 'report' ? 'Report' : s.kind === 'passage' ? (form ?? 'Filing') : 'Saved figures'

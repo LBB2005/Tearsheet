@@ -9,7 +9,17 @@ import json
 import pytest
 
 from tearsheet.ai.client import AIAuthError, AIToolUseAttempt, AIUnavailable, AIUsageLimit
-from tearsheet.chat.ask import FULLER, NEEDS_AI, NO_WORDS, PLAIN, Ask, Events, Question, lead_words
+from tearsheet.chat.ask import (
+    FULLER,
+    NEEDS_AI,
+    NO_WORDS,
+    NOT_CHECKED,
+    PLAIN,
+    Ask,
+    Events,
+    Question,
+    lead_words,
+)
 from tearsheet.chat.download import Downloaded
 from tearsheet.chat.gather import NOT_COVERED
 from tearsheet.chat.house import CHANGE, SMALL_LINE
@@ -820,3 +830,32 @@ async def test_an_ai_answer_without_a_table_gets_the_one_asked_for(make):
     await ask.run()
     out = whole(ask)
     assert out["by_ai"] and [b["title"] for b in out["blocks"]] == ["Measures side by side"]
+
+
+# --- the second check when the other tool can't do it -------------------------------------------
+
+
+@sync
+async def test_when_the_other_tool_fails_claude_does_the_second_check(make):
+    other = FakeConnector([AIUnavailable("model not allowed")] * 3)
+    ask = make(
+        depth(), [answer(BOTH), lines(GOOD, SECOND), answer({"findings": [WRONG]}),
+                  lines({"n": 2, "t": "drop"})],
+        checker=other, budget=6,
+    )  # fmt: skip
+    await ask.run()
+    assert whole(ask)["check"] == "done"
+    assert said(ask) == [GOOD["text"]]  # what Claude's check struck is out
+    assert len(other.requests) == 2  # its one retry; the tool that failed isn't asked again
+    assert "chat_check" in tasks(ask)
+
+
+@sync
+async def test_an_answer_nobody_checked_says_so(make):
+    other = FakeConnector([AIUnavailable("down")] * 3)
+    ask = make(depth(), [answer(BOTH), lines(GOOD), AIUnavailable("down")], checker=other, budget=6)
+    await ask.run()
+    out = whole(ask)
+    assert out["check"] == "failed" and said(ask) == [GOOD["text"]]
+    assert NOT_CHECKED in [x["text"] for x in out["lines"]]
+    assert "not checked" in NOT_CHECKED

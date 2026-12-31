@@ -368,3 +368,120 @@ def test_a_report_sentence_goes_when_its_figure_has_moved(look, database):
     assert rate.format("4.8%") not in trends and rate.format("4.9%") in trends
     assert [s for s in look.pack.searched if "figures have changed since" in s]
     check(look.pack)
+
+
+# --- what a company owes and holds, period by period ------------------------------------------
+
+
+def held(end: str, val: float, filed: str = "2026-10-30") -> dict:
+    """A balance sheet figure: it has a day, not a period."""
+    return {"end": end, "val": val, "accn": "a", "fy": int(end[:4]), "fp": "FY", "form": "10-K",
+            "filed": filed}  # fmt: skip
+
+
+def balance_doc() -> dict:
+    """Three fiscal years: revenue, borrowings, a finance lease, cash and short-term investments."""
+    years = ("2024-09-30", "2025-09-30", "2026-09-30")
+    rows = [
+        fact(f"{int(e[:4]) - 1}-10-01", e, v, "2026-10-30", "a")
+        for e, v in zip(years, (80e9, 90e9, 100e9), strict=True)
+    ]
+    doc = facts_doc("Apple Inc.", rows)
+    for tag, values in {
+        "LongTermDebtNoncurrent": (40e9, 35e9, 30e9),
+        "LongTermDebtCurrent": (5e9, 5e9, 4e9),
+        "CashAndCashEquivalentsAtCarryingValue": (10e9, 12e9, 15e9),
+        "ShortTermInvestments": (20e9, 20e9, 21e9),
+    }.items():
+        doc["facts"]["us-gaap"][tag] = {
+            "units": {"USD": [held(e, v) for e, v in zip(years, values, strict=True)]}
+        }
+    return doc
+
+
+def test_debt_and_cash_by_year(look, rawstore):
+    put_facts(rawstore, AAPL, balance_doc())
+    look.filed_history(AAPL, ["total_debt", "cash", "cash_only"], by="year")
+    debt, cash, alone = look.pack.blocks
+    assert [b["value"] for b in debt.data["bars"]] == [45e9, 40e9, 34e9]
+    assert [b["label"] for b in debt.data["bars"]] == ["30 Sep 2024", "30 Sep 2025", "30 Sep 2026"]
+    assert [b["value"] for b in cash.data["bars"]] == [30e9, 32e9, 36e9]
+    assert [b["value"] for b in alone.data["bars"]] == [10e9, 12e9, 15e9]
+    text = shown(look.pack)
+    assert "At 30 Sep 2026: Total debt: $34.0 billion; against a year before: -15.0%" in text
+    assert "Year ended" not in text  # a balance is held on a day
+    assert (
+        "total debt was $34.0 billion** on 30 Sep 2026, down 15.0% on a year before" in debt.words
+    )
+    assert not look.pack.missing
+    check(look.pack)
+
+
+def test_debt_by_quarter_and_a_company_that_files_none(look, rawstore):
+    doc = facts_doc("Apple Inc.", quarters(2026, (10e9, 11e9, 12e9)))
+    doc["facts"]["us-gaap"]["LongTermDebtNoncurrent"] = {
+        "units": {"USD": [held("2026-06-30", 7e9), held("2026-09-30", 6e9)]}
+    }
+    put_facts(rawstore, AAPL, doc)
+    look.filed_history(AAPL, ["total_debt", "cash"])
+    assert [b["value"] for b in look.pack.blocks[0].data["bars"]] == [7e9, 6e9]
+    assert len(look.pack.blocks) == 1
+    assert "no filed figure for cash" in look.pack.missing[0]
+
+
+# --- no empty quotes --------------------------------------------------------------------------
+
+
+def quotes(look) -> list[str]:
+    return [b.data["text"] for b in look.pack.blocks if b.kind == "passage"]
+
+
+def test_a_line_that_only_opens_a_table_comes_with_the_table(look):
+    look.search_filings(["net sales by category"], ciks=[AAPL])
+    assert len(quotes(look)) == 1
+    assert quotes(look)[0].startswith("The following table shows net sales by category")
+    assert "iPhone $ 254,098" in quotes(look)[0]
+    assert "$254,098 million" in [v.value for v in look.pack.values.values()]
+    check(look.pack)
+
+
+def test_a_heading_comes_with_what_is_under_it_and_a_pointer_is_no_quote(look, database):
+    add_filing(database.conn, AAPL, "0000320193-26-000009", "10-Q", "2026-08-01", {
+        "Part I Item 2": [
+            "Helium Supply Contracts and Purchase Commitments",
+            "The company signed two contracts that run until 2031.",
+            "Refer to Note 9, Helium Contracts, for more information on our helium contracts.",
+        ],
+        "Part I Item 3": ["Exposure to Helium Prices"],
+    })  # fmt: skip
+    look.index.fill()
+    look.search_filings(["helium"], ciks=[AAPL])
+    assert quotes(look) == [
+        "Helium Supply Contracts and Purchase Commitments\nThe company signed two contracts that run until 2031."
+    ]
+    check(look.pack)
+
+
+def test_a_list_comes_with_its_points(look, database):
+    add_filing(database.conn, AAPL, "0000320193-26-000009", "10-Q", "2026-08-01", {
+        "Part I Item 2": [
+            "Helium costs may rise for several reasons, including:",
+            "• mines closing earlier than planned;",
+            "• export limits.",
+            "Our offices are leased.",
+        ],
+    })  # fmt: skip
+    look.index.fill()
+    look.search_filings(["helium"], ciks=[AAPL])
+    assert quotes(look)[0].endswith("export limits.")
+
+
+def test_a_run_of_table_cells_is_not_what_leads_into_a_passage():
+    from tearsheet.chat.lookups import _leads_in
+
+    cells = (
+        "Income Before Tax Segment Sales 2026 2025 Innovative Medicine 5,123 4,870 38.1 % 36.2 %"
+    )
+    assert _leads_in([cells]) is None
+    assert _leads_in(["Customer growth is driven by population growth in the Carolinas."]) is None
+    assert _leads_in(["Liquidity and Capital Resources"]) == "Liquidity and Capital Resources"

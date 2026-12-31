@@ -34,6 +34,8 @@ log = logging.getLogger(__name__)
 
 NOTHING_HERE = "Nothing saved here answers this."
 NO_WORDS = "No explanation of this passed the checks. Asking it another way may help."
+# An In depth answer whose second check couldn't run, said in the answer itself.
+NOT_CHECKED = "The second check couldn’t run, so this answer was not checked a second time."
 NEEDS_AI = "Explaining this needs the AI, and it couldn’t be reached this time."
 PLAIN = "A written answer couldn’t be made this time, so here is what Tearsheet has saved."
 WHY_IT = "Why"
@@ -114,6 +116,7 @@ class Ask:
         # Made when first needed.
         self._make_ai, self._make_checker = ai, checker
         self.clients: list[AIClient] = []
+        self._checker: AIClient | None = None  # who does the second check
         self.db_path, self.raw_dir, self.index_path = db_path, raw_dir, index_path
         self.lists, self.now, self.events = lists, now, events or Events()
         # Line n is lines[n - 1] while the answer is made; a "gap" keeps the place of one that is
@@ -252,6 +255,11 @@ class Ask:
         ]
         if self.check != "none" and not self._facts():
             self.check = "none"
+        if self.check in ("failed", "pending"):
+            small = next((n for n, x in enumerate(self.lines) if x.style == "small"), None)
+            self.lines.insert(
+                len(self.lines) if small is None else small, Line("note", NOT_CHECKED)
+            )
 
     def _reply(self) -> Line:
         """Code's own words when ordinary chat got none from the AI."""
@@ -321,7 +329,9 @@ class Ask:
             if not isinstance(exc, AISchemaError | AIBudgetExhausted):
                 self.trouble = exc
             return planning.fallback(q.text, names, in_play=in_play, shown=q.shown)
-        return planning.resolve(draft, q.text, names, in_play=in_play, shown=q.shown)
+        plan = planning.resolve(draft, q.text, names, in_play=in_play, shown=q.shown)
+        planning.add_balances(plan, q.text, now=True)
+        return plan
 
     def _names(self) -> Names:
         conn = read_only(self.db_path)
@@ -612,12 +622,13 @@ class Ask:
             self.check = "failed"
 
     async def _check(self, facts: list[tuple[int, Line]]) -> dict[int, Line]:
-        """Strike out what the second reader marks."""
-        if len(self.clients) < 2:
+        """Strike out what the second reader marks: the other AI tool, or the one that wrote the
+        answer when there is no other or it can't."""
+        if self._checker is None:
             other = self._make_checker(self.ai)
             if other is not None:
                 self.clients.append(other)
-        client = self.clients[-1]
+            self._checker = other or self.ai
         self.events.step("check", "Checking against the filings")
         prompt = load_prompt("chat_check")
         numbered = "\n".join(
@@ -626,15 +637,28 @@ class Ask:
             for n, x in facts
         )
         cited = {s for _, x in facts for s in x.sources}
-        found = await client.structured(
-            task="chat_check",
-            instructions=f"{prompt.text}\n\nThe lines to check:\n{numbered}",
-            sources=[
-                Source(i.id, f"{i.title}\n{i.text}") for i in self.pack.items if i.id in cited
-            ],
-            schema=ChatCheck,
-            prompt_version=prompt.version,
-        )
+
+        async def read_by(client: AIClient) -> ChatCheck:
+            return await client.structured(
+                task="chat_check",
+                instructions=f"{prompt.text}\n\nThe lines to check:\n{numbered}",
+                sources=[
+                    Source(i.id, f"{i.title}\n{i.text}") for i in self.pack.items if i.id in cited
+                ],
+                schema=ChatCheck,
+                prompt_version=prompt.version,
+            )
+
+        try:
+            found = await read_by(self._checker)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - signed out, a model it may not use, no answer
+            if self._checker is self.ai:
+                raise
+            log.warning("the other tool couldn't do the second check: %s", exc)
+            self._checker = self.ai
+            found = await read_by(self._checker)
         by_number, struck = dict(facts), {}
         for finding in found.findings:
             line = by_number.pop(finding.line, None)
