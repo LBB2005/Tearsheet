@@ -46,6 +46,18 @@ _SHORT = {
     "ups": "UPS",
     "wells": "WFC",
     "bofa": "BAC",
+    "pepsi": "PEP",
+    "raytheon": "RTX",
+    "conoco": "COP",
+    "tj maxx": "TJX",
+    "heinz": "KHC",
+    "marlboro": "MO",
+    "philip morris": "PM",
+    "taco bell": "YUM",
+    "general electric": "GE",
+    "estee lauder": "EL",
+    "dr pepper": "KDP",
+    "aetna": "CVS",
 }
 
 # First words of a company's name that are ordinary words, or shared with much else, so the word
@@ -212,6 +224,17 @@ class Names:
             for cik in ciks
         }
         return next(iter(starts)) if len(wanted) >= 3 and len(starts) == 1 else None
+
+    def could_be(self, text: str) -> list[str]:
+        """The companies a word or two could stand for, when it is more than one: "United"."""
+        wanted = simple(text)
+        ciks = {
+            cik
+            for known, found in self._by_simple.items()
+            if known == wanted or known.startswith(wanted + " ")
+            for cik in found
+        }
+        return sorted(self.name(c) for c in ciks) if len(wanted) >= 3 and len(ciks) > 1 else []
 
     def close(self, text: str) -> str | None:
         """The company a misspelt name was probably meant for: "Microsft", "Biotechne"."""

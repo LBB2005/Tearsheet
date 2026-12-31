@@ -183,6 +183,11 @@ _NO_NAME = re.compile(
 )
 
 
+def nameless(text: str) -> bool:
+    """Whether words are a kind of thing to buy ("growth stocks", "neither"), not a name."""
+    return _NO_NAME.search(text) is not None
+
+
 def traded(question: str) -> list[str]:
     """What a question asks about buying or selling, when it gives it a name: "bitcoin" in "Should
     I buy bitcoin?", and nothing in "What should I buy?"."""

@@ -13,6 +13,7 @@ from typing import Any
 
 from tearsheet.chat import private, talk
 from tearsheet.chat.figures import _DATE, table_like
+from tearsheet.chat.lookups import WATCHLIST
 from tearsheet.chat.names import Names
 from tearsheet.chat.pack import Item, Line, Pack
 from tearsheet.dig import wording_guard
@@ -328,7 +329,13 @@ _STATES = re.compile(r"\b(?:is|are|was|were|has|had|will)\b", re.I)
 _ASKING = re.compile(
     r"^(?:how|what|which|whether|when|who|where|any|the\s+\w+\s+(?:that|which))\b", re.I
 )
-_RATED = re.compile(r"\b(?:Buy|Hold|Sell)\b")
+_RATED = re.compile(r"\b(Buy|Hold|Sell)s?\b")
+# "Nothing on your watchlist is rated Sell": said of a whole list, so the list settles it.
+_NONE_RATED = re.compile(
+    r"^(?:no,\s+)?(?:nothing|none|no\s+(?:stock|company|one|name))\b[^.;:]*?\b(?:rated|is|are|has|have)\s+"
+    r"(?:rated\s+)?(?:an?\s+)?(Buy|Hold|Sell)(?:\s+rating)?\b(?!\s+(?:or|and)\b)",
+    re.I,
+)
 _TO_A_YEAR = re.compile(rf"\b{_RISES}\s+(?:to|by)\s+$|\b{_FALLS}\s+(?:to|by)\s+$", re.I)
 _TO_A_TAG = re.compile(rf"\b(?:{_RISES}|{_FALLS})\s+to\s+\{{\{{([^}}]+)\}}\}}", re.I)
 _AS_OBJECT = re.compile(
@@ -896,11 +903,18 @@ class LineChecks:
         if not cited:  # an explanation or a gap: neither can name a company
             return reasons
         there = " ".join(i.text for i in cited).casefold()
+        none = _NONE_RATED.search(text)
+        lists = [i.text for i in cited if i.title == WATCHLIST]
+        if none and lists:
+            if any(f", {none.group(1).casefold()}" in x.casefold() for x in lists):
+                reasons.append(f"its list has a {none.group(1)}")
+            else:  # true, so the rating needn't stand in the source
+                text = text[: none.start()] + text[none.end() :]
         for match in _VERDICT.finditer(text):
             if not re.search(rf"\b{re.escape(match.group(0).casefold())}\b", there):
                 reasons.append(f"a verdict of its own: {match.group(0)!r}")
         for match in _RATED.finditer(text):
-            if not re.search(rf"\b{match.group(0)}\b", " ".join(i.text for i in cited)):
+            if not re.search(rf"\b{match.group(1)}\b", " ".join(i.text for i in cited)):
                 reasons.append(f"a rating of its own: {match.group(0)!r}")
         return reasons
 

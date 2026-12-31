@@ -12,7 +12,13 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from tearsheet.chat import history
-from tearsheet.chat.advice import asked_side, asks_for_advice, may_ask_for_advice, traded
+from tearsheet.chat.advice import (
+    asked_side,
+    asks_for_advice,
+    may_ask_for_advice,
+    nameless,
+    traded,
+)
 from tearsheet.chat.house import OWN
 from tearsheet.chat.lookups import CHART_DAYS, FILING_SECTIONS, FORMS, LEVELS, MEASURES, SECTIONS
 from tearsheet.chat.names import Names
@@ -105,6 +111,10 @@ class Plan:
     # A list to choose from: the rating it wants, or the score parts it is put in order by.
     side: str = "Buy"
     parts: list[str] = field(default_factory=list)
+    # The one rating a list keeps to: "Buy" for "Which companies are rated Buy?".
+    only: str = ""
+    # What a buying question says it turns on, beyond the rating.
+    dividend: bool = False
     # A list whose companies the question's own words settle, so no planning call is needed.
     sure: bool = False
     # "Should I buy it?" with nothing before it to be about.
@@ -205,6 +215,13 @@ def resolve(
                 found += [cik] if cik not in found else []
             elif not names.mentioned(text) and text.casefold() not in map(str.casefold, unknown):
                 unknown.append(text[:60])
+    either = _either(question, names)  # "Coke or Pepsi?": neither is dropped
+    if either:
+        found = list(dict.fromkeys([*(c for _, c in either if c is not None), *found]))
+        for name in (n for n, c in either if c is None):
+            if not any(u.casefold() in name.casefold() for u in unknown):
+                unknown.append(name)
+    only = "" if found or unknown else rating_asked_for(question, names)
     own = not found and asks_for_advice(question) and OWN.search(question) is not None
     if own:
         unknown = []
@@ -214,6 +231,7 @@ def resolve(
         asks_for_advice(question)
         or (len(found) > 1 and _ONE_OR_OTHER.match(question))
         or ("screen" in lookups and not found and not unknown)
+        or only
     ):
         kind = "advice"
     elif found and kind == "general":
@@ -245,8 +263,10 @@ def resolve(
         # Only a company nobody here knows: a list of others would answer another question.
         kind, scope, lookups = "data", "named", []
     listed = kind == "advice" and not found
-    side = asked_side(question) or (
-        "Sell" if draft.side.strip().lower() == "sell" and kind == "advice" else "Buy"
+    side = (
+        only
+        or asked_side(question)
+        or ("Sell" if draft.side.strip().lower() == "sell" and kind == "advice" else "Buy")
     )
     plan = Plan(
         kind=kind,
@@ -260,7 +280,9 @@ def resolve(
         side=side,
         guessed=guessed,
         own=own,
-        sure=own or listed and (scope == "watchlist" or sector is not None),
+        only=only if listed else "",
+        dividend=kind == "advice" and bool(found) and _DIVIDEND.search(question) is not None,
+        sure=own or listed and (scope == "watchlist" or sector is not None or bool(only)),
         parts=(
             _known([p.strip().lower() for p in draft.parts if isinstance(p, str)], PARTS, 3)
             or _parts_in(question)
@@ -287,10 +309,78 @@ def resolve(
 # A quality asked for, and the score part that measures it.
 _PART_WORDS = {
     "valuation": r"cheap\w*|undervalued|value\s+stocks?|good\s+value|low\s+p/?e",
-    "balance sheet": r"(?:low|little|no|less)\s+debt|debt[\s-]free|safe\w*|balance\s+sheets?",
+    "balance sheet": r"(?:low|little|no|less|minimal|(?:hardly|barely|scarcely)\s+any|almost\s+no|not\s+much|without\s+(?:much\s+)?)\s*debt|debt[\s-]free|safe\w*|balance\s+sheets?",
     "profitability": r"profitable|profitability|high\s+margins?|quality",
     "momentum": r"momentum|trending",
 }
+
+
+_DIVIDEND = re.compile(r"\bdividends?\b", re.I)
+_RATED = re.compile(
+    r"\b(?:rated?|rating(?:\s+(?:of|is))?)\s+(?:as\s+)?(?:an?\s+)?(buy|hold|sell)s?\b(?!\s+(?:mean|(?:or|and)\s+(?:buy|hold|sell))\b)"
+    r"|\b(buy|hold|sell)[\s-]+rat(?:ed|ings?)\b(?!\s+mean)",
+    re.I,
+)
+_A_LIST = re.compile(
+    r"\b(?:stocks?|compan(?:y|ies)|shares|names|watch\s?list|anything|everything|nothing|any\s+of)\b",
+    re.I,
+)
+# About the ratings' past, or how they came to be: not a list of who has one today.
+_NOT_TODAY = re.compile(
+    r"\bhow\s+(?:often|many|did|do|have|well|accurate)\b|\b(?:was|were|been|used\s+to|turn(?:ed)?\s+out|past|previous\w*"
+    r"|last|since|went|gone|became|turn(?:ed|s)?|chang\w*|mov(?:e|ed)|upgrad\w*|downgrad\w*|alerts?|histor\w*|track\s+record)\b",
+    re.I,
+)
+
+
+def rating_asked_for(question: str, names: Names) -> str:
+    """The rating a question wants a list of: "Buy" for "Which companies are rated Buy and have
+    hardly any debt?". Nothing when it names a company, or asks for a figure no list is made by."""
+    found = _RATED.search(question)
+    if (
+        found is None
+        or not _A_LIST.search(question)
+        or _NOT_TODAY.search(question)
+        or _A_MEANING.search(question)
+        or _IN_FILINGS.search(question)
+        or _POINTS_BACK.search(question)
+        or names.mentioned(question)
+    ):
+        return ""
+    parts = _parts_in(question)
+    if not parts and (_figures_in(question, names)[0] or _MOST.search(question)):
+        return ""
+    return (found.group(1) or found.group(2)).capitalize()
+
+
+_ONE = r"[A-Za-z][\w.&'’\-]*(?:\s+[A-Za-z&][\w.&'’\-]*){0,3}?"
+_ENDS = r"(?=\s*(?:[,;:?.!]|$))"
+_EITHER = tuple(
+    re.compile(p, re.I)
+    for p in (
+        rf"(?:^|[,:;?]\s*)({_ONE})\s+(?:or|vs\.?|versus)\s+({_ONE}){_ENDS}",
+        rf"\bbetween\s+({_ONE})\s+(?:and|or)\s+({_ONE}){_ENDS}",
+    )
+)
+
+
+def _either(question: str, names: Names) -> list[tuple[str, int | None]]:
+    """The two sides of "Coke or Pepsi, which should I buy?", in order. A side written as a name
+    that nobody here knows has no company. Nothing unless the other side is one."""
+    out: list[tuple[str, int | None]] = []
+    for match in (m for p in _EITHER for m in p.finditer(question)):
+        sides = [x.strip() for x in match.groups()]
+        here = [names.mentioned(x) for x in sides]
+        # "Should I buy Apple" is Apple, with the words before it.
+        known = [names.find(x) or (h[0] if h else None) for x, h in zip(sides, here, strict=True)]
+        if not any(here):
+            continue
+        for text, cik in zip(sides, known, strict=True):
+            if cik is not None:
+                out.append((text, cik))
+            elif text[0].isupper() and not nameless(text):
+                out.append((text[:60], None))
+    return out
 
 
 def _parts_in(question: str) -> list[str]:

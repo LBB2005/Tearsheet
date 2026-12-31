@@ -9,7 +9,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -88,6 +88,7 @@ MARGINS = {
     "net_income": "net margin (net income over revenue)",
 }
 TRACK_RECORD = "Tearsheet's track record"
+WATCHLIST = "Your watchlist"
 PLURAL = frozenset(
     {"diluted_eps", "dividends_paid", "cash", "cash_only"}
 )  # "earnings per share were"
@@ -199,7 +200,8 @@ CAUSES: dict[str, tuple[str, ...]] = {
     "operating_income": tuple(f"operating {what}" for what in _UP_DOWN)
     + ("operating income", "operating loss", "operating expenses increased"),
     "net_income": ("net loss", "net income decreased", "net income increased", "impairment charges",
-                   "goodwill impairment", "restructuring charges", "operating loss", "income tax"),
+                   "goodwill impairment", "restructuring charges", "operating loss", "income tax",
+                   "effective tax rate"),
     "diluted_eps": ("earnings per share increased", "earnings per share decreased", "net income"),
     "operating_cash_flow": ("cash provided operating activities increased",
                             "cash provided operating activities decreased", "operating cash flow"),
@@ -648,7 +650,7 @@ class Lookups:
         wanted = [n for n in (names or MEASURES) if n in MEASURES or n in LEVELS]
         stored = self._measures([n for n in wanted if n in MEASURES] or list(MEASURES), ciks)
         table: dict[str, list[str]] = {n: [] for n in wanted}
-        kept, items, dates = [], [], []
+        kept, items, dates, net = [], [], [], []
         for cik in ciks:
             mine = stored.get(cik, {})
             values = {n: self._level(cik, n) if n in LEVELS else mine.get(n) for n in wanted}
@@ -670,6 +672,11 @@ class Lookups:
                 if behind is not None:
                     lines.append((f"{label}, worked out from", behind))
                 table[n].append(format_value(measure_kind(n), value))
+            if inputs and "operating_margin" in wanted:
+                own = values["operating_margin"]
+                kept_of = self._net_margin(cik) if own and own[0] is not None else None
+                net.append(kept_of[1][0].written() if kept_of else "not available")
+                lines += [kept_of] if kept_of else []
             items.append(
                 self.pack.add_figures(f"{self.label(cik)}: measures", lines, ciks=[cik], date=made)
             )
@@ -681,13 +688,80 @@ class Lookups:
                 else f"{self.names.name(kept[0])}: measures",
                 {
                     "columns": ["", *(self.names.ticker(c) for c in kept)],
-                    "rows": [[{**MEASURES, **LEVELS}[n], *table[n]] for n in wanted],
+                    "rows": [[{**MEASURES, **LEVELS}[n], *table[n]] for n in wanted]
+                    + ([["Net margin", *net]] if any(x != "not available" for x in net) else []),
                     "note": f"As of {day(min(dates))}"
                     + (f" to {day(max(dates))}" if min(dates) != max(dates) else ""),
                 },
                 items,
                 words=self._measured(kept, table) if len(kept) <= IN_WORDS else "",
             )
+
+    def _facts_of(self, cik: int) -> Any:
+        row = self.conn.execute(
+            "SELECT financial_class FROM companies WHERE cik = ?", (cik,)
+        ).fetchone()
+        return history.facts_of(
+            self.conn,
+            self.raw_dir,
+            cik,
+            today=self.now.date(),
+            older=self.names.predecessors.get(cik, ()),
+            reit=bool(row and row[0] == "reit"),
+        )
+
+    def _net_margin(self, cik: int) -> tuple[str, list[Figure]] | None:
+        """What is left of sales after every cost, interest and tax: the operating margin's
+        other half, since the two can put companies in another order."""
+        fin = self._facts_of(cik)
+        found = history.net_margin(fin) if fin is not None else None
+        if found is None:
+            return None
+        end, net, revenue = found
+        return (
+            f"Net margin (the share of sales left after interest and tax), the twelve months to {day(end)}",
+            [
+                Figure("net margin", "percent", net / revenue),
+                Figure("net income", "amount", net),
+                Figure("revenue", "amount", revenue),
+            ],
+        )
+
+    def debt_load(self, stocks: Sequence[Stock]) -> tuple[list[str], list[Item]]:
+        """Each company's net debt against its yearly earnings, as written in a table, and the
+        source that holds them."""
+        name = "net_debt_to_ebitda"
+        found = self._measures([name], [s.cik for s in stocks])
+        cells, lines, days = [], [], []
+        for s in stocks:
+            value, made = found.get(s.cik, {}).get(name) or (None, "")
+            if value is None:
+                cells.append("not available")
+                continue
+            figure = Figure(MEASURES[name], measure_kind(name), value)
+            cells.append("more cash than debt" if value < 0 else figure.written())
+            says = ", with more cash than debt" if value < 0 else ""
+            lines.append((f"{self.label(s.cik)}, as of {day(made)}{says}", [figure]))
+            days.append(made)
+        if not lines:
+            return cells, []
+        head = "Net debt (all debt and leases, less cash) against the latest twelve months' EBITDA."
+        ciks = [s.cik for s in stocks if found.get(s.cik, {}).get(name)]
+        return cells, [
+            self.pack.add_figures(
+                f"{MEASURES[name]}, side by side", [head, *lines], ciks=ciks, date=max(days)
+            )
+        ]
+
+    def dividend(self, stock: Stock) -> history.Dividend | None:
+        """The last full year's dividend, with what it is worth at today's price."""
+        fin = self._facts_of(stock.cik)
+        found = history.dividend(fin) if fin is not None else None
+        if found is None or found.each is None or not stock.price or stock.price_day is None:
+            return found
+        splits = self.prices_store.splits(stock.cik)
+        each = found.each / split_factor_after(splits, found.filed, up_to=stock.price_day)
+        return replace(found, each=each, rate=each / stock.price)
 
     def _measured(self, ciks: Sequence[int], table: dict[str, list[str]]) -> str:
         """Up to three measures in words, the first in bold. A company without one is left out."""
@@ -755,17 +829,7 @@ class Lookups:
     # --- 6. filed figures over time -----------------------------------------------------------
 
     def filed_history(self, cik: int, items: Sequence[str], *, by: str = "quarter") -> None:
-        row = self.conn.execute(
-            "SELECT financial_class FROM companies WHERE cik = ?", (cik,)
-        ).fetchone()
-        fin = history.facts_of(
-            self.conn,
-            self.raw_dir,
-            cik,
-            today=self.now.date(),
-            older=self.names.predecessors.get(cik, ()),
-            reit=bool(row and row[0] == "reit"),
-        )
+        fin = self._facts_of(cik)
         if fin is None:
             self.pack.miss(f"No filed figures for {self.label(cik)} are stored.")
             return
@@ -788,6 +852,8 @@ class Lookups:
             if newer:
                 lines.append(newer)
             points, moved = [], ""
+            tax = history.taxed(fin, by) if item == "net_income" else {}
+            parts = history.owed(fin, periods) if item == "total_debt" else {}
             for p in periods:
                 before = next(
                     (q for q in periods if 350 <= (p.end - q.end).days <= 380 and q.value > 0), None
@@ -798,8 +864,15 @@ class Lookups:
                     change = p.value / before.value - 1
                     moved = f", {'down' if change < 0 else 'up'} {plain(change)} on a year before"
                     figures.append(Figure("against a year before", "percent", change))
-                if item in MARGINS and revenue.get(p.end, 0) > 0:
+                if item in MARGINS and history.of_sales(p.value, revenue.get(p.end)):
                     figures.append(Figure(MARGINS[item], "percent", p.value / revenue[p.end]))
+                if p.end in tax:
+                    before_tax, rate = tax[p.end]
+                    figures.append(Figure("profit before tax", "amount", before_tax))
+                    figures.append(Figure("share of it paid in tax", "percent", rate))
+                if p.end in parts:
+                    figures.append(Figure("of it borrowings", "amount", parts[p.end][0]))
+                    figures.append(Figure("of it finance leases", "amount", parts[p.end][1]))
                 note = " (worked out: the year less its first nine months)" if p.worked_out else ""
                 when = "At" if held else f"{by.capitalize()} ended"
                 lines.append((f"{when} {day(p.end)}{note}", figures))
@@ -1123,7 +1196,7 @@ class Lookups:
                 + ["left out" if stock.range_fault else signed(middle)]
             )
         item = self.pack.add_figures(
-            "Your watchlist", lines, ciks=[r["cik"] for r in rows[:60]], date=page["as_of"]
+            WATCHLIST, lines, ciks=[r["cik"] for r in rows[:60]], date=page["as_of"]
         )
         self.pack.add_block(
             "table",

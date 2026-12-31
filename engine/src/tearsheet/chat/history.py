@@ -182,6 +182,90 @@ def losses(fin: Financials, by: str) -> list[Loss]:
     ]
 
 
+def taxed(fin: Financials, by: str) -> dict[date, tuple[float, float]]:
+    """Profit before tax, and the share of it paid in tax, by period. Only where the two and the
+    net income fit together: some companies file only the profit made at home on this line. None
+    for a period without a profit, where the share means nothing."""
+    read = quarters if by == "quarter" else years
+    before = {p.end: p.value for p in read(fin, "pretax_income")}
+    net = {p.end: p.value for p in read(fin, "net_income")}
+    out = {}
+    for p in read(fin, "income_tax"):
+        whole = before.get(p.end, 0.0)
+        if whole <= 0 or p.value < 0 or net.get(p.end, 0.0) <= 0:
+            continue
+        if abs(whole - p.value - net[p.end]) <= NEARLY * whole:
+            out[p.end] = (whole, p.value / whole)
+    return out
+
+
+def owed(fin: Financials, held: list[Period]) -> dict[date, tuple[float, float]]:
+    """Total debt split into borrowings and finance leases, for the days whose leases are filed on
+    a line of their own."""
+    out = {}
+    for p in held:
+        lines = fin._debt_lines(p.end)
+        if lines is not None and lines.end == p.end and p.value - lines.value > 0:
+            out[p.end] = (lines.value, p.value - lines.value)
+    return out
+
+
+def of_sales(profit: float, revenue: float | None) -> bool:
+    """Whether a margin can be made of these. A bank that kept more than it took in has filed only
+    part of its revenue on this line."""
+    return revenue is not None and revenue > 0 and profit < revenue
+
+
+def net_margin(fin: Financials) -> tuple[date, float, float] | None:
+    """The end of the latest twelve months filed, with their net income and revenue."""
+    net, revenue = fin.ttm("net_income"), fin.ttm("revenue")
+    if (
+        net is None
+        or revenue is None
+        or net.end != revenue.end
+        or not of_sales(net.value, revenue.value)
+    ):
+        return None
+    return net.end, net.value, revenue.value
+
+
+@dataclass(frozen=True)
+class Dividend:
+    year: date
+    filed: date
+    total: float
+    each: float | None = None  # for one share
+    of_profit: float | None = None
+    rate: float | None = None  # against today's price
+
+
+_EACH = ("CommonStockDividendsPerShareDeclared", "CommonStockDividendsPerShareCashPaid")
+
+
+def dividend(fin: Financials) -> Dividend | None:
+    """The newest full year's dividend. The figure for one share is kept only when it fits the
+    total paid: some companies file a quarter's under the year's dates."""
+    paid = years(fin, "dividends_paid")
+    if not paid or paid[-1].value <= 0:
+        return None
+    last = paid[-1]
+    net = next((p.value for p in years(fin, "net_income") if p.end == last.end), None)
+    eps = next((p.value for p in years(fin, "diluted_eps") if p.end == last.end), None)
+    each = None
+    if net and eps and net > 0 and eps > 0:
+        for tag in _EACH:
+            for f in fin._facts(tag):
+                same = f.start and _is_annual(f.start, f.end) and f.end == last.end
+                if same and f.value > 0 and abs(last.value / f.value / (net / eps) - 1) <= NEARLY:
+                    each = f.value
+    return Dividend(
+        last.end, last.filed, last.value, each, last.value / net if net and net > 0 else None
+    )
+
+
+NEARLY = 0.1  # shares move over a year, and what is declared in it isn't all paid in it
+
+
 def _written_down(fin: Financials, by: str) -> dict[date, float]:
     """Goodwill written down, as filed for the period itself. A company can file a quarter's under
     the wrong dates, so one the whole year's own figure has no room for is left out."""

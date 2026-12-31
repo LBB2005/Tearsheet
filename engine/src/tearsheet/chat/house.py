@@ -135,6 +135,19 @@ def screen_lead(screen: Screen, items: Sequence[Item]) -> Line:
     )
     if screen.parts:
         by = joined([PARTS[p].lower() for p in screen.parts])
+        if screen.only:
+            of = f"rate {number(screen.of_only)} a {screen.only}"
+            some = (
+                f"of the {number(screen.chosen)} of those with a score for it"
+                if screen.chosen < screen.of_only
+                else "of those"
+            )
+            top = "best average on" if len(screen.parts) > 1 else "best score for"
+            text = (
+                f"**{first.name} comes out on top.** {among}, Tearsheet's rules {of}."
+                f" {first.name} has the {top} {by}, {some}.{then}"
+            )
+            return Line("fact", text, _ids(items), style="lead")
         top = "the best average on" if len(screen.parts) > 1 else "the best score for"
         text = f"**{first.name} comes out on top.** {among}, it has {top} {by}.{then}"
         buys = [s.name for s in picks if s.rating == "Buy"]
@@ -336,6 +349,7 @@ _GIVES = {
     "positive": re.compile(
         r"\b(?:rose|risen|grew|gr[eo]w(?:s|n|ing|th)?|gain\w*|strong\w*|improv\w*|record|expand\w*|benefit\w*"
         r"|healthy|profitable|lead(?:s|ing|er)?|keeps?|lift\w*|boost\w*|ahead|up"
+        r"|beat(?:s|en|ing)?|exceed\w*|topped|widen\w*"
         r"|(?:higher|rising|more|increas\w+)(?!\s+(?:\w+\s+)?(?:costs?|expenses?|debts?|rates?|interest|tax\w*|competition|losses)))\b",
         re.I,
     ),

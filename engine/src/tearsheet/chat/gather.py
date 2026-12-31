@@ -15,7 +15,7 @@ from tearsheet.chat import compare, house
 from tearsheet.chat.index import SearchIndex
 from tearsheet.chat.lookups import LEVELS, SECTIONS, Lookups
 from tearsheet.chat.names import Names
-from tearsheet.chat.pack import Item, Line, Pack
+from tearsheet.chat.pack import Item, Line, Pack, joined
 from tearsheet.chat.plan import ASKS_FOR_PE, MAX_COMPANIES, Plan
 from tearsheet.chat.stocks import Stock
 
@@ -127,7 +127,9 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
     else:
         ciks, among = _screened(plan, look.names, conn)
         side = "" if plan.parts else plan.side
-        screen = compare.screen(look, ciks, among, side=side, parts=plan.parts, count=plan.count)
+        screen = compare.screen(
+            look, ciks, among, side=side, parts=plan.parts, count=plan.count, only=plan.only
+        )
         out.stocks = screen.picks
         look.pack.searched.append(
             f"Looked through {screen.covered:,} {among}; {screen.rated:,} have a rating."
@@ -141,6 +143,9 @@ def frame(look: Lookups, plan: Plan, question: str, conn: sqlite3.Connection, mo
     else:
         first = house.named_lead(out.stocks, items, question, buying=True)
         out.before.append(house.opened(first, question, out.stocks))
+        if plan.dividend and (pays := compare.dividends(look, out.stocks)) is not None:
+            block, said = pays
+            out.before += [said, *_show(block)]
         out.before += [Line("note", said) for said in look.pack.missing]
         if len(plan.ciks) > SIDE_BY_SIDE:
             out.before.append(
@@ -203,6 +208,12 @@ def gather(
         names, pack = Names(conn), Pack()
         look = Lookups(conn, raw_dir, names, pack, now=now)
         for text in plan.unknown:
+            if several := names.could_be(text):
+                pack.miss(
+                    f"“{text}” could be more than one company here, such as {joined(several[:3])}."
+                    " Ask again with the full name."
+                )
+                continue
             pack.miss(NOT_COVERED.format(f"“{text}” isn’t one"))
         if plan.kind == "advice":
             made = frame(look, plan, question, conn, mode)

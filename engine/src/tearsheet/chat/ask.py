@@ -329,7 +329,7 @@ class Ask:
         if small_talk(q.text) and not names.mentioned(q.text):
             return Plan(kind="chat")  # nothing to work out, so it is answered in one call
         in_play = q.earlier[-1][1] if q.earlier else []
-        if planning.asks_for_advice(q.text):
+        if planning.asks_for_advice(q.text) or planning.rating_asked_for(q.text, names):
             # Code writes the answer's frame, so no call is needed to know what to look up.
             named = planning.resolve(
                 PlanDraft(kind="advice"), q.text, names, in_play=in_play, shown=q.shown
