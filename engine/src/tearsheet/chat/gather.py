@@ -242,7 +242,7 @@ def gather(
             return Gathered(pack, made, follow=_new(look, made.follow, [question, *asked]))
         if plan.kind != "data":
             return Gathered(pack)
-        if {"search_filings", "history"} & set(plan.lookups):
+        if {"search_filings", "history", "segments"} & set(plan.lookups):
             index = look.index = SearchIndex(db_path, index_path)
             index.catch_up()
         scope, among = scope_of(plan, names, conn)
@@ -296,7 +296,7 @@ def _part_named(look: Lookups, plan: Plan, question: str) -> None:
         if fin is None:
             continue
         ways = parts.splits(look.conn, look.names.with_old([cik]), fin)
-        if any(parts.named_whole(w, text) for w in ways):
+        if any(parts.named_whole(w, text) for w in ways) or parts.about_places(text):
             look.taken_apart(cik, text, by="quarter" if re.search(r"\bquarter", text, re.I) else "")
 
 
@@ -446,6 +446,14 @@ def _run(
             if not look.taken_apart(
                 cik, plan.question, by="quarter" if quarter else "", profit=profit is not None
             ):
+                # The amount may still be there in words.
+                if parts.about_places(plan.question) and "search_filings" not in plan.lookups:
+                    words = [m.group(0) for m in parts.PLACE.finditer(plan.question)][:3]
+                    look.search_filings(
+                        [*(f"revenue {w}" for w in words), "revenue by geographic region"],
+                        ciks=[cik],
+                        limit=4,
+                    )
                 look.pack.miss(
                     f"No split of {whose(look.label(cik))} sales that adds up to its filed total"
                     " was found in its newest filings."

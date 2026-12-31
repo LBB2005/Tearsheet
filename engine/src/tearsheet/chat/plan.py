@@ -246,6 +246,11 @@ def resolve(
                 unknown.append(text.strip()[:60])
         elif cik not in found:
             found.append(cik)
+    for text in list(unknown):
+        cik = names.beside(text, found)
+        if cik is not None:
+            unknown.remove(text)
+            found += [cik] if cik not in found else []
     if asks_for_advice(question) and _sector_in(question, names) is None:
         # "Should I buy bitcoin?": said to be not covered, never answered with other companies.
         for text in traded(question):
@@ -407,6 +412,11 @@ _RATED = re.compile(
     r"|\b(buy|hold|sell)[\s-]+rat(?:ed|ings?)\b(?!\s+mean)",
     re.I,
 )
+_NOT_RATED = re.compile(
+    r"(?:n['’]t|\bnot|\bnever|\bnothing|\bwithout\s+an?|\bexcept|\bexcluding|\bother\s+than|\bavoid\w*)\s+(?:\w+\s+){0,2}?"
+    r"(?:(?:rated?|rating(?:\s+(?:of|is))?)\s+(?:as\s+)?(?:an?\s+)?(?:buy|hold|sell)|(?:buy|hold|sell)[\s-]+rat(?:ed|ings?))\b",
+    re.I,
+)
 _A_LIST = re.compile(
     r"\b(?:stocks?|compan(?:y|ies)|shares|names|watch\s?list|anything|everything|nothing|any\s+of)\b",
     re.I,
@@ -425,6 +435,7 @@ def rating_asked_for(question: str, names: Names) -> str:
     found = _RATED.search(question)
     if (
         found is None
+        or _NOT_RATED.search(question)
         or not _A_LIST.search(question)
         or _NOT_TODAY.search(question)
         or _A_MEANING.search(question)
@@ -560,12 +571,19 @@ def _wanted(question: str, names: Names, wide: bool) -> sift.Sift:
     a_list = (
         wide or _LISTED.search(question) or _A_LIST.search(question) or _sector_in(question, names)
     )
-    if not a_list or _A_MEANING.search(question) or _HISTORICAL.search(question):
+    if not a_list or _A_MEANING.search(question) or _HISTORICAL.search(sift.span(question)[1]):
         return sift.Sift()
     want = sift.read(question)
+    if sift.span(question)[0] > 1 and not any(sift.split_name(t.name)[1] > 1 for t in want.tests):
+        return sift.Sift()  # years of something no list is made by
     rated = _RATED.search(question)
-    if want and rated is not None and not _NOT_TODAY.search(question.replace("last", "")):
-        want.rating = (rated.group(1) or rated.group(2)).capitalize()
+    now = sift.span(question)[1].replace("last", "")
+    if rated is not None and not _NOT_TODAY.search(now):
+        rating = (rated.group(1) or rated.group(2)).capitalize()
+        if _NOT_RATED.search(question):
+            want.unrated = rating
+        elif want:
+            want.rating = rating
     return want
 
 

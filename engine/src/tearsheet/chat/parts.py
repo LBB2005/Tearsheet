@@ -70,6 +70,9 @@ class Split:
         return " ".join(p.name for p in self.parts)
 
 
+_RUN_ON = re.compile(r"(?<=[A-Za-z])(?=\d{1,3}(?:,\d{3})+(?!\d))")
+
+
 def _value(token: str) -> tuple[bool, float | None]:
     """Whether a table's cell is a number, and the number. None for a percentage or "N/M"."""
     text = re.sub(r"[\s$]", "", token)
@@ -87,13 +90,15 @@ def _value(token: str) -> tuple[bool, float | None]:
     return True, -size if below else size
 
 
-def rows(text: str) -> list[tuple[str, list[float]]]:
-    """A table's rows, from its cells run together: the words, then the numbers after them."""
-    out: list[tuple[str, list[float]]] = []
+def cells(text: str) -> list[tuple[str, list[float | None]]]:
+    """A table's rows, from its cells run together: the words, then the cells after them, None for
+    a percentage."""
+    out: list[tuple[str, list[float | None]]] = []
     words: list[str] = []
-    numbers: list[float] = []
+    numbers: list[float | None] = []
     seen = False
-    tokens = [t.group(0) for t in _TOKEN.finditer(text)]
+    text = _RUN_ON.sub(" ", text)  # "South Korea9,467"
+    tokens = [t.group(0).strip() for t in _TOKEN.finditer(text)]
     for n, token in enumerate(tokens):
         if token == "$":
             continue
@@ -109,8 +114,7 @@ def rows(text: str) -> list[tuple[str, list[float]]]:
             continue
         if number:
             seen = True
-            if value is not None:
-                numbers.append(value)
+            numbers.append(value)
             continue
         if seen:
             out.append((" ".join(words), numbers))
@@ -118,7 +122,38 @@ def rows(text: str) -> list[tuple[str, list[float]]]:
         words.append(token)
     if words and seen:
         out.append((" ".join(words), numbers))
-    return out
+    # A total with no name of its own runs on from the row before: twice as many cells as the rest.
+    whole: list[tuple[str, list[float | None]]] = []
+    for label, values in out:
+        width = len(whole[-1][1]) if len(whole) > 1 else 0
+        if width > 1 and len(values) == 2 * width and len(whole[-2][1]) == width:
+            whole += [(label, values[:width]), ("Total", values[width:])]
+        else:
+            whole.append((label, values))
+    return whole
+
+
+def rows(text: str) -> list[tuple[str, list[float]]]:
+    """A table's rows with only their numbers."""
+    return _numbers(cells(text))
+
+
+def _numbers(table: Sequence[tuple[str, list[float | None]]]) -> list[tuple[str, list[float]]]:
+    return [(label, [v for v in values if v is not None]) for label, values in table]
+
+
+def _under(
+    table: Sequence[tuple[str, list[float | None]]], at: int
+) -> list[tuple[str, list[float]]]:
+    """The rows down to one, with its columns: a change on a year before is a percentage in some
+    rows and a bare "17" in others."""
+    whole = table[at][1]
+    out = []
+    for label, values in table[: at + 1]:
+        if len(values) == len(whole):
+            values = [v for v, w in zip(values, whole, strict=True) if w is not None]
+        out.append((label, values))
+    return _numbers(out)
 
 
 def _named(label: str, prose: str = "") -> str | None:
@@ -129,7 +164,9 @@ def _named(label: str, prose: str = "") -> str | None:
         (
             " ".join(words[n:])
             for n in range(len(words) if prose else 0)
-            if words[n][:1].isupper() and f" {' '.join(words[n:])} " in prose
+            if words[n][:1].isupper()
+            and _bare(" ".join(words[n:])) in prose
+            and _closed(" ".join(words[n:]))  # not "Hong Kong)" of "China (including Hong Kong)"
         ),
         None,
     )
@@ -151,13 +188,26 @@ def _named(label: str, prose: str = "") -> str | None:
     name = name if bare.casefold() == "net" else bare
     if re.match(r"[a-z]+(?:\s|$)", name):
         name = name[:1].upper() + name[1:]
-    if not name or len(name.split()) > MOST_WORDS or not re.search(r"[A-Za-z]{2}", name):
+    if (
+        not name
+        or len(name.split()) > MOST_WORDS
+        or not re.search(r"[A-Za-z]{2}|\bU\.?[SK]\b", name)
+    ):
         return None
     if re.search(
         r"\d,\d{3}|[a-z]\d|\b(?:19|20)\d\d\b|\b(?:thousands|millions|percentages?)\b", name
     ):
         return None  # cells or a heading still in it
     return name
+
+
+def _closed(text: str) -> bool:
+    return text.count("(") >= text.count(")")
+
+
+def _bare(text: str) -> str:
+    """Words with the marks around them left out, and a space at each end."""
+    return f" {' '.join(re.sub(r'[,.;:()“”•]', ' ', text).split())} "
 
 
 def _filed_wholes(fin: Any, item: str) -> list[tuple[date, date, float, str]]:
@@ -207,9 +257,11 @@ def read(
 ) -> list[tuple[tuple[date, date, float, str], tuple[Part, ...], bool]]:
     """The wholes a table takes apart: each with its parts, and whether it is one SEC's figures
     don't have yet."""
-    table = rows(text)
-    out = _by_heading(table, wholes, prose)
-    for at, (label, totals) in enumerate(table):
+    whole_table = cells(text)
+    out = _by_heading(_numbers(whole_table), wholes, prose)
+    for at, (label, _) in enumerate(whole_table):
+        table = _under(whole_table, at)
+        totals = table[at][1]
         width = len(totals)
         if at < 2 or not 1 <= width <= MOST_COLUMNS:
             continue
@@ -316,9 +368,12 @@ def _above(
     """The rows just above a total that add up to it, in every column known."""
     totals = table[at][1]
     found: list[tuple[str, list[float]]] = []
-    for label, values in reversed(table[max(0, at - MOST_ROWS) : at]):
+    for n in range(at - 1, max(-1, at - 1 - MOST_ROWS), -1):
+        label, values = table[n]
         if len(values) != len(totals):
             return None
+        if n > 1 and re.match(r"total\b", label, re.I) and _above(table, n, columns):
+            continue  # a total of some of the parts: they are counted one by one
         found.insert(0, (label, values))
         if len(found) > 1 and all(_adds_up(found, totals, n) for n in columns):
             return found
@@ -359,11 +414,57 @@ def telling(split: Split, question: str) -> tuple[int, int]:
     return named, 0 if lopsided else own
 
 
+# Somewhere in the world, as a question or a part's name has it.
+PLACE = re.compile(
+    r"\b(china|chinese|hong\s+kong|taiwan|japan|korea|india|asia|pacific|apac|europe|european|emea|africa|middle\s+east"
+    r"|latin\s+america|mexico|brazil|canada|germany|france|united\s+kingdom|u\.?k\.?|ireland|netherlands|switzerland"
+    r"|singapore|australia|israel|americas|international|foreign|abroad|overseas|domestic|united\s+states|u\.?s\.?a?\.?)(?!\w)",
+    re.I,
+)
+BY_PLACE = re.compile(
+    r"\b(?:region\w*|countr\w+|geograph\w*|market\s+by\s+market|abroad|overseas|outside\s+(?:of\s+)?(?:the\s+)?(?:u\.?s|united|america)"
+    r"|international\w*|around\s+the\s+world|worldwide)",
+    re.I,
+)
+
+
+OUTSIDE = re.compile(
+    r"\b(?:outside\s+(?:of\s+)?(?:the\s+)?(?:u\.?s|united\s+states|america)|abroad|overseas|from\s+other\s+countries)",
+    re.I,
+)
+AT_HOME = re.compile(r"^(?:u\.?s\.?a?\.?|united\s+states)(?:\s+of\s+america)?$", re.I)
+
+
+def _places(text: str) -> set[str]:
+    out = {re.sub(r"\W+", "", m.group(1)).casefold() for m in PLACE.finditer(text)}
+    same = {"chinese": "china", "european": "europe", "usa": "us", "unitedstates": "us"}
+    same |= {"unitedkingdom": "uk", "overseas": "abroad", "foreign": "abroad"}
+    return {same.get(p, p) for p in out}
+
+
+def placed(split: Split, question: str) -> int:
+    """How well a way of taking a whole apart answers a question about places: 2 when a part is the
+    place asked about, 1 when its parts are places and the question is about them, 0 if neither."""
+    asked, own = _places(question), [_places(p.name) for p in split.parts]
+    if asked & set().union(*own):
+        return 2
+    return int(bool(BY_PLACE.search(question)) and sum(map(bool, own)) * 2 >= len(own))
+
+
+def about_places(question: str) -> bool:
+    return bool(PLACE.search(question) or BY_PLACE.search(question))
+
+
 def splits(
-    conn: sqlite3.Connection, numbers: Sequence[int], fin: Any, *, item: str = "revenue"
+    conn: sqlite3.Connection,
+    numbers: Sequence[int],
+    fin: Any,
+    *,
+    item: str = "revenue",
+    more: Sequence[Any] = (),
 ) -> list[Split]:
     """The newest quarter and the newest year taken apart, every way the newest filings do it, in
-    the order the filings give them."""
+    the order the filings give them. `more` holds the notes to their accounts (notes.Accounts)."""
     wholes = _filed_wholes(fin, item)
     if not wholes:
         return []
@@ -387,12 +488,9 @@ def splits(
                     (accession,),
                 )
             ]
+            texts += [t for a in more if a.accession == accession for t in a.texts]
             day = date.fromisoformat(filed) if form == "8-K" else None
-            prose = "  ".join(
-                f" {re.sub(r'[,.;:()“”•]', ' ', t)} ".replace("  ", " ")
-                for t in texts
-                if not table_like(t)
-            )
+            prose = "  ".join(_bare(t) for t in texts if not table_like(t))
             for text in _tables(texts):
                 for whole, parts, ahead in read(text, wholes, filed=day, prose=prose):
                     start, end, total, by = whole

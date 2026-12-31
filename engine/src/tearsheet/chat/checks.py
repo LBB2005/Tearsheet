@@ -60,7 +60,7 @@ _TAG_BEFORE_A_FALL = re.compile(r"\{\{([^}]+)\}\}\s+(?:lower|less|below|down)\b"
 # "Lost -$11.8 billion", "a net loss of -$2 billion", "a -4.1% drop": the words say which way, so
 # the minus goes. It stays after "fell to", or once the sentence has moved to what can be either.
 _MINUS = re.compile(r"(?<![\w.])[-−](?=\$?\d)")
-_LOSS = re.compile(r"\b(?:loss|losses|lost|loses|losing|burn(?:s|ed|t|ing)?|outflows?)\b", re.I)
+_LOSS = re.compile(r"\b(?:loss|losses|lost|loses|losing|burn(?:s|ed|t|ing)?|outflows?|shortfalls?|deficits?)\b", re.I)
 _FELL = re.compile(
     rf"\b(?:{_FALLS}|dip(?:s|ped)?|drops?|declines?|decreases?|slides?|shed|cut|reduced|trimmed"
     r"|shrunk|worse)\b",
@@ -73,7 +73,7 @@ _EITHER_WAY = re.compile(
 )
 _FELL_AFTER = re.compile(
     r"^-?\$?[\d.,]+(?:%|\s(?:trillion|billion|million|thousand))?\s+(?:(?:net|quarterly|annual|yearly)\s+)?"
-    r"(?:lower|less|below|down|decline|drop|fall|loss|decrease|slide|dip)\b",
+    r"(?:lower|less|below|down|decline|drop|fall|loss|decrease|slide|dip|shortfall|deficit)\b",
     re.I,
 )
 

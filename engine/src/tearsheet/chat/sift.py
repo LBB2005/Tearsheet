@@ -7,8 +7,9 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from tearsheet.chat import history
@@ -65,6 +66,40 @@ _FILED = {
     "free_cash_flow": ("operating_cash_flow", "capital_spending"),
     "research_spending": ("research_spending",),
 }
+# The same over several years ("raised sales over the last three years"): `sales_growth_3`.
+SPANS = {n: w for n, w in enumerate("two three four five six seven eight nine ten".split(), 2)}
+for _n, _w in SPANS.items():
+    for _name, _label in (("sales_growth", "Sales growth"), ("profit_growth", "Profit growth")):
+        FIGURES[f"{_name}_{_n}"] = (f"{_label} over {_w} years", "percent")
+        _FILED[f"{_name}_{_n}"] = _FILED[_name]
+        WHAT_IT_IS[f"{_name}_{_n}"] = (
+            f"{_label} is the newest full year filed against the one {_w} years before."
+        )
+_LAST_YEARS = re.compile(
+    r"\b(?:over|in|during|for|across)\s+(?:the\s+|these\s+)?(?:last|past|previous)\s+(?P<n>\d+|"
+    + "|".join(SPANS.values())
+    + r")\s+(?:full\s+|fiscal\s+)?years\b",
+    re.I,
+)
+
+
+def span(question: str) -> tuple[int, str]:
+    """The years a question's growth is over, and the question without those words. 1 when it
+    names none a figure can be worked out for."""
+    found = _LAST_YEARS.search(question)
+    if found is None:
+        return 1, question
+    said = found["n"].lower()
+    years = int(said) if said.isdigit() else {w: n for n, w in SPANS.items()}[said]
+    return (years, _blank(question, found)) if years in SPANS else (1, question)
+
+
+def split_name(name: str) -> tuple[str, int]:
+    """A figure's name and the years it is over: ("sales_growth", 3)."""
+    base, _, years = name.rpartition("_")
+    return (base, int(years)) if years.isdigit() else (name, 1)
+
+
 # A year that ended longer ago than this isn't "last year".
 STALE = timedelta(days=500)
 
@@ -92,9 +127,10 @@ class Sift:
 
     tests: list[Test] = field(default_factory=list)
     rating: str = ""
+    unrated: str = ""  # "aren't rated Sell"
 
     def __bool__(self) -> bool:
-        return bool(self.tests or self.rating)
+        return bool(self.tests or self.rating or self.unrated)
 
 
 _NUM = r"(?P<num>\d+(?:\.\d+)?)"
@@ -163,7 +199,8 @@ _AMOUNTS = {"revenue", "net_income", "free_cash_flow", "market_value", "research
 def read(question: str) -> Sift:
     """The conditions a question sets on a list of companies. A number it can't tell the meaning
     of sets none."""
-    out, rest = Sift(), question
+    years, rest = span(question)
+    out = Sift()
     for words, meant in _IN_FIGURES:
         rest = re.sub(words, meant, rest, flags=re.I)
     taken: set[tuple[str, bool]] = set()
@@ -202,6 +239,13 @@ def read(question: str) -> Sift:
         }:
             add(test)
             rest = _blank(rest, found)
+    if years > 1:
+        out.tests = [
+            replace(t, name=f"{t.name}_{years}")
+            if t.name in ("sales_growth", "profit_growth")
+            else t
+            for t in out.tests
+        ]
     return out
 
 
@@ -263,7 +307,11 @@ class Readings:
                 found = stored.get(cik, {}).get(name)
                 kept[cik] = Reading(*found) if found is not None else None
         else:
-            read: Callable[[int], Reading | None] = getattr(self, f"_{name}")
+            base, years = split_name(name)
+            read: Callable[[int], Reading | None] = getattr(self, f"_{base}")
+            if years > 1:
+                item = _FILED[name][0]
+                read = partial(self._growth, item=item, years=years)
             for cik in new:
                 kept[cik] = read(cik)
         return {c: kept[c] for c in ciks}
@@ -284,11 +332,13 @@ class Readings:
         every = self._yearly(cik, item, [item])
         return Reading(every[-1].value, every[-1].end.isoformat()) if every else None
 
-    def _growth(self, cik: int, item: str) -> Reading | None:
+    def _growth(self, cik: int, item: str, years: int = 1) -> Reading | None:
         every = self._yearly(cik, item, [item])
-        if len(every) < 2 or not 350 <= (every[-1].end - every[-2].end).days <= 380:
+        if len(every) <= years:
             return None
-        now, before = every[-1], every[-2]
+        now, before = every[-1], every[-1 - years]
+        if abs((now.end - before.end).days - 365.25 * years) > 16:
+            return None  # a year between them is missing
         if before.value <= 0 or now.value <= 0:
             return None
         return Reading(now.value / before.value - 1, now.end.isoformat())
@@ -406,6 +456,8 @@ def sift(look: Lookups, ciks: Sequence[int], want: Sift, readings: Readings) -> 
     left = list(ciks)
     if want.rating:
         left = [c for c in left if look.standing(c).rating == want.rating]
+    if want.unrated:  # one with no rating isn't known to have another
+        left = [c for c in left if look.standing(c).rating not in ("", None, want.unrated)]
     unknown: set[int] = set()
     for test in sorted(want.tests, key=lambda t: slow(t.name)):
         found = readings.of(test.name, left)

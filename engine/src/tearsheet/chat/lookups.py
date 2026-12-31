@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from tearsheet import methodology, watchlist
-from tearsheet.chat import history, parts, sift, told
+from tearsheet.chat import history, notes, parts, sift, told
 from tearsheet.chat.figures import scale_of, table_like
 from tearsheet.chat.filings import index_url
 from tearsheet.chat.index import Hit, SearchIndex
@@ -214,6 +214,8 @@ def _part(part: parts.Part) -> str:
     if part.change is not None:
         way = "down" if part.change < 0 else "up"
         moved = f", {way} {plain(part.change)} on a year before"
+        if plain(part.change) == "0.0%":
+            moved = ", the same as a year before"
     share = format_value("percent", part.share or 0.0)
     return f"{share} ({format_value('amount', part.value)}{moved})"
 
@@ -335,6 +337,9 @@ _CONDITIONS = {
 
 def _condition(test: sift.Test) -> str:
     """A condition in words: "grew their sales by more than 10%", "have a P/E under 20×"."""
+    base, years = sift.split_name(test.name)
+    if years > 1:
+        return f"{_condition(replace(test, name=base))} over the last {sift.SPANS[years]} years"
     if test.line == 0.0 and (said := _CONDITIONS.get((test.name, test.over))):
         return said
     line = re.sub(r"\.0(?=[%×]|\s|$)", "", _ranked(test.name, test.line))
@@ -591,6 +596,7 @@ class Lookups:
         self._targets: dict[int, Target | None] = {}
         self._stocks: dict[int, Stock] = {}
         self._shown_passages: set[str] = set()
+        self._accounts: dict[int, list[notes.Accounts]] = {}
         self._sentences: dict[str, dict[str, list[dict[str, Any]]]] = {}
 
     # --- helpers --------------------------------------------------------------------------------
@@ -601,6 +607,33 @@ class Lookups:
         if self._restated is None:
             self._restated = Restated(self.conn, self.raw_dir, self.names.predecessors)
         return self._restated
+
+    def accounts(self, cik: int) -> list[notes.Accounts]:
+        """The notes to a company's accounts, in its newest yearly report and any newer quarterly
+        one."""
+        if cik not in self._accounts:
+            numbers = self.names.with_old([cik])
+            self._accounts[cik] = notes.newest(
+                self.conn, self.raw_dir, numbers, forms=("10-K", "10-Q")
+            )
+        return self._accounts[cik]
+
+    def _around(self, hit: Hit, count: int, *, after: bool) -> list[tuple[str, str]]:
+        """The passages beside one, nearest first, with their ids."""
+        if hit.section != notes.SECTION:
+            assert self.index is not None
+            if after:
+                return self.index.after(hit, count)
+            return [("", text) for text in self.index.before(hit, count)]
+        held = next(a for a in self.accounts(hit.cik) if a.accession == hit.accession)
+        at = hit.ordinal - 1
+        if after:
+            return [
+                (f"{hit.accession}#notes#p{n + 1}", held.texts[n])
+                for n in range(at + 1, min(at + 1 + count, len(held.texts)))
+            ]
+        near = [("", held.texts[n]) for n in range(at - 1, max(-1, at - 1 - count), -1)]
+        return [*near, *([("", held.unit)] if held.unit else [])]
 
     def close(self) -> None:
         if self._restated is not None:
@@ -1311,6 +1344,9 @@ class Lookups:
         if want.rating:
             rated = f"are rated {want.rating}"
             meets = f"{meets} and {rated}" if meets else rated
+        if want.unrated:
+            rated = f"are not rated {want.unrated}"
+            meets = f"{meets} and {rated}" if meets else rated
         found.meets = meets
         unsure = found.looked - found.known
         left = (
@@ -1561,6 +1597,13 @@ class Lookups:
         any_ = False
         for item in ("revenue", "operating_income") if profit else ("revenue",):
             ways = parts.splits(self.conn, numbers, fin, item=item)
+            place = parts.about_places(question)
+            if not ways or place and not any(parts.placed(w, question) for w in ways):
+                held = self.accounts(cik)
+                ways = parts.splits(self.conn, numbers, fin, item=item, more=held)
+            if place:  # a split by product would answer another question
+                best = max([1, *(parts.placed(w, question) for w in ways)])
+                ways = [w for w in ways if parts.placed(w, question) == best]
             for when in ("quarter", "year") if by == "quarter" else ("year", "quarter"):
                 mine = sorted(
                     (w for w in ways if w.by == when),
@@ -1592,6 +1635,14 @@ class Lookups:
             if part.change is not None:
                 figures.append(Figure("against a year before", "percent", part.change))
             lines.append((part.name, figures))
+        good = [p for p in split.parts if p.share is not None]
+        home = [p for p in good if parts.AT_HOME.search(p.name)]
+        own = home[0] if parts.OUTSIDE.search(question) and len(home) == 1 and whole else None
+        if own is not None:
+            away, rest = 1 - (own.share or 0.0), split.total - own.value
+            figures = [Figure("amount", "amount", rest)]
+            figures.append(Figure(f"share of all {what}", "percent", away))
+            lines.append((f"Everything but {own.name}", figures))
         source = self.pack.add_figures(
             f"{self.label(cik)}: {what} by part, {when}, from the {split.form} filed"
             f" {day(split.filed)}",
@@ -1600,11 +1651,16 @@ class Lookups:
             date=split.filed,
             url=split.url,
         )
-        good = [p for p in split.parts if p.share is not None]
         asked = [p for p in good if parts.shared(question, p.name)]
         top = asked[0] if len(asked) == 1 else max(good, key=lambda p: p.value, default=None)
         words = ""
-        if len(asked) != 1 and whole and len(good) > 1:
+        if own is not None:
+            words = (
+                f"**{format_value('percent', away)} of {whose(name)} {what} came from outside"
+                f" {'the ' if re.match(r'u', own.name, re.I) else ''}{own.name} in {when}**, or"
+                f" {format_value('amount', rest)}."
+            )
+        elif len(asked) != 1 and whole and len(good) > 1:
             biggest = sorted(good, key=lambda p: -p.value)[:4]
             words = (
                 f"**{biggest[0].name} is the biggest part of {whose(name)} {what} in {when}:"
@@ -1770,6 +1826,8 @@ class Lookups:
                 lines.append((whole[0], whole[1]))
             if item == "net_income":
                 lines += self._made_of(fin, by, {p.end for p in periods})
+            if by == "year" and (since_then := self._newest_quarter(cik, fin, item, periods[-1])):
+                lines.append(since_then)
             source = self.pack.add_figures(
                 f"{self.label(cik)}: {label.lower()} by {by}, as filed",
                 lines,
@@ -1805,6 +1863,25 @@ class Lookups:
             )
         if "total_debt" in items:
             self._new_notes(cik, fin)
+
+    def _newest_quarter(
+        self, cik: int, fin: Any, item: str, year: history.Period
+    ) -> tuple[str, list[Figure]] | None:
+        """The newest quarter after the last full year, so an answer by year isn't months old."""
+        every = history.periods(fin, item, "quarter")
+        if (
+            not every
+            or (every[-1].end - year.end).days < 60
+            or self._filed_since(cik, every[-1], "quarter")
+        ):
+            return None
+        last = every[-1]
+        figures = [Figure(history.ITEMS[item], "text", _amount(item, last.value))]
+        if change := _changed(item, _year_before(every, last), last):
+            figures.append(Figure("against a year before" + change[2], *change[3:]))
+        held = item in history.BALANCES
+        when = "Since that year: at" if held else "Since that year: the quarter ended"
+        return f"{when} {day(last.end)}", figures
 
     @staticmethod
     def _made_of(fin: Any, by: str, shown: set[date]) -> list[Any]:
@@ -2250,6 +2327,13 @@ class Lookups:
             seen = {h.id for h in hits}
             more = self.index.search(terms, limit=2 * limit, per_company=per_company, **where)
             hits += [h for h in more if h.id not in seen]
+        # The notes to the accounts aren't among the saved passages. For a few companies they
+        # are read too, and the best of them come first: amounts are set out nowhere else.
+        for cik in (ciks or ())[:3] if not forms or {"10-K", "10-Q"} & set(forms) else ():
+            held = [a for a in self.accounts(cik) if since is None or a.filed >= since]
+            most = max(2, limit // 4 // min(3, len(ciks or ())))
+            own = notes.search(held, cik, terms, most)
+            hits = [*own, *hits]
         filings, under = self.index.searched(**where)
         companies = len({self.names.current(c) for c in under})
         said = (
@@ -2288,10 +2372,10 @@ class Lookups:
         if _ORDERS.search(hit.text):  # talks to whoever reads it, not about the company
             return None
         cik = self.names.current(hit.cik)
-        before, after = self.index.before(hit), []
+        before, after = [t for _, t in self._around(hit, 3, after=False)], []
         if _opens(hit.text):
             room = PASSAGE_CHARS - len(hit.text)
-            for id_, text in self.index.after(hit, MOST_AFTER):
+            for id_, text in self._around(hit, MOST_AFTER, after=True):
                 if id_ in self._shown_passages:
                     break
                 if _ORDERS.search(text):
@@ -2312,7 +2396,7 @@ class Lookups:
                 return None
         elif read_on and not table_like(hit.text):
             room = READ_ON_CHARS - len(hit.text)
-            for id_, text in self.index.after(hit, MOST_AFTER):
+            for id_, text in self._around(hit, MOST_AFTER, after=True):
                 if _PAGE_MARK.match(text):
                     continue
                 if (
