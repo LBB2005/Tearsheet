@@ -5,7 +5,16 @@
 // The DOM matchers (toHaveClass, toBeInTheDocument…) for expect.
 import '@testing-library/jest-dom/vitest'
 
-import { afterEach, beforeEach } from 'vitest'
+import { afterEach, beforeEach, expect, vi } from 'vitest'
+
+// The renderer's tests run on one day. The app leaves the year off a date from this year, and the
+// tests' made-up data is from 2026: on the real clock they all failed at New Year. The day stands
+// still, so the main process's tests, which time things, keep the real clock.
+if (expect.getState().testPath?.includes('/src/renderer/')) {
+  const today = new Date(2026, 11, 31, 12)
+  vi.setSystemTime(today)
+  beforeEach(() => void vi.setSystemTime(today))
+}
 
 if (typeof window !== 'undefined') {
   const { cleanup } = await import('@testing-library/react')
