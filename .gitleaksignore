@@ -2,3 +2,6 @@
 # a made-up demo key typed by the setup mockup's animation, and a test fixture's article id.
 dd06c650afa2f8aa103b04bc0e574b375596b581:docs/designs/opening-and-setup.html:generic-api-key:824
 525665a66f7f9cf4b21200832a554bef1ed89ab0:engine/tests/test_pipeline.py:generic-api-key:633
+# Checked by hand on 2026-12-31: an invented token in Ask's test of what it must hide.
+e772d9beed71b9b6dac57f4a0f83e246e3874b89:engine/tests/test_chat_safety.py:github-pat:329
+e772d9beed71b9b6dac57f4a0f83e246e3874b89:engine/tests/test_chat_safety.py:generic-api-key:329

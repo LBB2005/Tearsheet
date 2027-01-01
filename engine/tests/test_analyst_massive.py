@@ -906,7 +906,7 @@ def test_the_honesty_line_is_in_every_place_that_describes_the_source(settings):
     assert says_untested(row["sent"]) == 1
     assert says_untested(section("README.md", "### What you need")) == 1
     assert says_untested(section("README.md", "## What leaves your Mac")) == 1
-    assert says_untested(section("CHANGELOG.md", "## [Unreleased]")) == 1
+    assert says_untested(section("CHANGELOG.md", "## [0.4.0-beta] - 2026-12-31")) == 1
     listed = json.loads((ROOT / "docs/addresses.json").read_text())["api.massive.com"]
     assert says_untested(json.dumps(listed)) == 1
     assert says_untested((ROOT / "docs/what-leaves-your-mac.md").read_text()) == 1
