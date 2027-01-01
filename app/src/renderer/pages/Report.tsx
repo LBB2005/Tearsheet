@@ -29,6 +29,7 @@ import { openOn, postView, viewSaid } from '../report/frameView'
 import { NumbersSizer, postWidth } from '../report/NumbersSizer'
 import { numbersWidth, widthCss } from '../report/numbersWidth'
 import type { ReportPage } from '../report/useReport'
+import { swap } from '../shell/hold'
 import { oneColumn, reportChoice, shownSide, type View } from '../report/view'
 import { Menu, type MenuPlace } from '../shell/Menu'
 
@@ -66,6 +67,9 @@ function useWidth(ref: RefObject<HTMLElement>): number {
   }, [ref])
   return width
 }
+
+// A frame says it has loaded a little before it draws its first picture.
+const PAINT_MS = 100
 
 // Whether the report last went to one column, or back to two, because the page was resized
 // (rather than the chart opening, closing or changing width). ReportTools reads it to show the
@@ -160,6 +164,23 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
   const named = report ?? page.listed
   const text = report ? { key: page.textKey, html: report.html } : null
   const texts = useTextFrames(text, error !== null)
+  // Another report loads under the one on show; once its page is drawn, the title, the toolbar and
+  // the page change in one picture (shell/hold.ts).
+  const { next } = page
+  const nextNow = useRef({ next, drawn: page.drawn })
+  nextNow.current = { next, drawn: page.drawn }
+  const takeNext = (key: string) =>
+    swap(() => {
+      const { next: doc, drawn } = nextNow.current
+      if (doc?.key !== key) return
+      texts.take(doc)
+      drawn(key)
+    })
+  // Out of sight, the page is waited for until its frame has drawn.
+  const painting = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(painting.current), [])
+  const waiting = error === null && texts.shown === null
+  const frames = next ? [...texts.frames, next] : texts.frames
   // The look from Settings → Appearance goes into each frame's page (appearance/report.ts). A new
   // look loads the frames again; it only changes on the Appearance page, never with a report open.
   const { resolved } = useAppearance()
@@ -169,10 +190,10 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
   // gives it the width by message as it loads and after (report/NumbersSizer.tsx).
   // It starts on the view on show then, too, and is asked for another by message (frameView.ts).
   const starts = useRef(new Map<string, { width: number; view: View }>())
-  const startPage = (key: string, html: string) => {
+  const startPage = (key: string, html: string, view: View) => {
     let from = starts.current.get(key)
     if (from === undefined) {
-      from = { width: numbersWidth(), view: page.view }
+      from = { width: numbersWidth(), view }
       starts.current.set(key, from)
     }
     return withLook(openOn(html, from.view), look + widthCss(from.width))
@@ -180,7 +201,7 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
   const onFrameLoad = (frame: HTMLIFrameElement) => postWidth(frame, numbersWidth())
   // A frame gone from the page needs nothing kept for it.
   useEffect(() => {
-    const keys = new Set(texts.frames.map((f) => f.key))
+    const keys = new Set(frames.map((f) => f.key))
     for (const key of starts.current.keys()) if (!keys.has(key)) starts.current.delete(key)
   })
   // The toolbar's Summary / Full report switch, ⌘1 and ⌘2 go to the report's frame; the frame says
@@ -224,7 +245,7 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
   }
 
   return (
-    <div ref={box} className={cls}>
+    <div ref={box} className={cls} data-wait={waiting || undefined}>
       <div className="rmain">
         {error && (
           <div className="notice error rerror" role="alert">
@@ -248,10 +269,11 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
                 the same size, so it keeps its place. While another text frame loads, the one on
                 show stays under it (report/frames.ts). Over them, in two columns, the line between
                 the columns (report/NumbersSizer.tsx). */}
-            {texts.frames.map((f) => {
+            {frames.map((f) => {
               const asked = f.key === text?.key
+              const coming = f.key === next?.key
               const on = showing === 'text' ? ' on' : ''
-              const phase = !asked || texts.shown === f.key ? '' : texts.ready === f.key ? ' fadein' : ' wait'
+              const phase = coming ? ' wait' : !asked || texts.shown === f.key || !page.onShow ? '' : texts.ready === f.key ? ' fadein' : ' wait'
               return (
                 <iframe
                   key={f.key}
@@ -262,10 +284,13 @@ export function Report({ page, wide }: { page: ReportPage; wide: boolean }) {
                   aria-hidden={showing !== 'text' || !asked}
                   title="Report"
                   sandbox="allow-scripts"
-                  srcDoc={startPage(f.key, f.html)}
+                  srcDoc={startPage(f.key, f.html, coming && next ? next.view : page.view)}
                   onLoad={(e) => {
                     onFrameLoad(e.currentTarget)
                     if (asked) texts.loaded(f.key)
+                    if (!coming && page.onShow) return
+                    window.clearTimeout(painting.current)
+                    painting.current = window.setTimeout(() => (coming ? takeNext(f.key) : texts.take(f)), PAINT_MS)
                   }}
                 />
               )

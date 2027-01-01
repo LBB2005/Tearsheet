@@ -66,7 +66,7 @@
    The chip and its popover also show in the app's toolbar after setup while a check runs
    (App.tsx, inside .tsafe), so their rules hold there too. */
 :is(.setup, .tsafe) .chip { all: unset; position: absolute; right: 16px; top: 13px; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 11px 0 5px; border-radius: var(--r-pill); background: rgb(var(--ink) / .05); border: 1px solid var(--line); font-size: var(--fs-sm); color: var(--text2); cursor: pointer; white-space: nowrap; -webkit-app-region: no-drag; transition: background var(--dur-1); }
-:is(.setup, .tsafe) .chip:hover { background: rgb(var(--ink) / .08); }
+:is(.setup, .tsafe) .chip:hover { background: rgb(var(--ink) / .06); }
 :is(.setup, .tsafe) .chip:focus-visible { outline: var(--focus); }
 :is(.setup, .tsafe) .chip .ring { width: 18px; height: 18px; }
 :is(.setup, .tsafe) .chip .okdot, :is(.setup, .tsafe) .chip .baddot { width: 18px; display: grid; place-items: center; }

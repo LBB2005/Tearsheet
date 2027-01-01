@@ -51,7 +51,7 @@ iframe.report-frame.fadein { animation: fade var(--dur-1) var(--ease-out) both; 
 /* ---------- the top bar (report/ReportBar.tsx): the ticker, the last close and the day's move,
    then the report's call in one rounded box. The room left over sits between it and the buttons. */
 .rbar { flex: none; margin-right: auto; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.rbar-tk { margin: 0; font: var(--fs-lg)/1.5 var(--ui); font-weight: calc(600 + var(--wt)); letter-spacing: -.01em; color: var(--text); }
+.rbar-tk { margin: 0; font: var(--fs-lg)/1.3 var(--ui); font-weight: calc(600 + var(--wt)); letter-spacing: -.01em; color: var(--text); }
 .rbar-px, .rbar-mv { font: var(--fs-md) var(--num); letter-spacing: -.01em; }
 .rbar .up { color: var(--up); }
 .rbar .down { color: var(--down); }

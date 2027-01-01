@@ -90,8 +90,9 @@ export function pageEntrance(name: string, level: MotionLevel = motionLevel(), s
   return l === 'full' || (l === 'subtle' && name === 'home' && first)
 }
 
-// How long a page takes to leave before the next one comes in. Only Full keeps the old fade and
-// lift (the CSS class `leave`); otherwise the next page takes its place at once.
+// How long setup, or the home page for the run view, takes to leave before the next one comes in.
+// Only Full keeps that fade and lift (the CSS class `leave`). Between the other pages the one on
+// show stays until the next is ready, at every level (shell/hold.ts).
 export function pageLeaveMs(level: MotionLevel = motionLevel()): number {
   return now(level) === 'full' ? 240 : 0
 }

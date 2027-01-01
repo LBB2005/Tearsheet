@@ -18,7 +18,7 @@ export function Diverge({ move, end }: { move: number | null; end: number }) {
 // The names over the list's columns, and what the bars' two ends and centre line stand for.
 export function Axis({ end }: { end: number }) {
   return (
-    <div className="waxis mono" aria-hidden="true">
+    <div className="waxis" aria-hidden="true">
       <span>Company</span>
       <span className="wwhen">Report</span>
       <span className="wends">

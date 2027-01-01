@@ -6,7 +6,7 @@
 // split's panel shows one view at a time (panel/state.ts): the price chart, or a chart or table
 // that a link in the frame opened bigger (tearsheet://open/…).
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import type { ViewId } from '../../main/navigation'
 import type { AnalystSource, ReportResult, ReportSummary } from '../../shared/protocol'
@@ -15,6 +15,7 @@ import { markReportSeen, reportEntrance, splitOutMs } from '../motion'
 import type { Notice } from '../overlays/Toast'
 import { ViewMemory } from '../panel/memory'
 import { asked as askedView, FIRST, opened, switched, type Panel } from '../panel/state'
+import { draws } from '../shell/hold'
 import { flagClaimId, otherReports, renderOptions, type Side, type View } from './view'
 
 // Enough to hold every report of one company; list_reports is newest first.
@@ -30,7 +31,8 @@ export interface FlagRequest {
 }
 
 export interface ReportPage {
-  // The report asked for, which may still be loading.
+  // The report the page is about: the one asked for, or, until that one can be seen, the one still
+  // on show.
   reportId: string | null
   // The report the frame shows, once it has loaded; null while another one loads. It is laid
   // out by the frame's own width (view.ts), so the chart opening, closing or resizing never
@@ -41,6 +43,12 @@ export interface ReportPage {
   // Another view doesn't (frameView.ts), nor the window crossing 1,100 px: the report lays itself
   // out by its own width.
   textKey: string
+  // Another report's text, loaded out of sight while the one on show stays; `drawn` puts it, its
+  // name and its toolbar on show together, once its page can be seen.
+  next: { key: string; html: string; view: View } | null
+  drawn: (key: string) => void
+  // The page is on screen, rather than being put together out of sight (shell/hold.ts).
+  onShow: boolean
   // The same report with Numbers as its one column, loaded the first time the switch picks it
   // (without the entrance motion), so switching never reloads either frame and each keeps its
   // own place. Null until then, and again once the text frame's load changes.
@@ -96,6 +104,8 @@ export interface ReportPage {
 
 interface Options {
   reportId: string | null
+  // The report page is the one on screen, rather than being put together out of sight.
+  onShow?: boolean
   wide: boolean
   // The report page is showing (or on its way in); nothing loads while it isn't.
   active: boolean
@@ -133,7 +143,7 @@ export function claimOf(html: string | undefined, claimId: string): Pick<FlagReq
   }
 }
 
-export function useReport({ reportId, wide, active, notify, refresh, analysts = 'off' }: Options): ReportPage {
+export function useReport({ reportId: asked, onShow = true, wide, active, notify, refresh, analysts = 'off' }: Options): ReportPage {
   const [loaded, setLoaded] = useState<ReportResult | null>(null)
   const [textKey, setTextKey] = useState('')
   const [numbersDoc, setNumbersDoc] = useState<{ key: string; doc: ReportResult } | null>(null)
@@ -144,16 +154,34 @@ export function useReport({ reportId, wide, active, notify, refresh, analysts = 
   const [chosen, setChosen] = useState<{ reportId: string | null; view: View }>({ reportId: null, view: 'summary' })
   const [viewAsks, setViewAsks] = useState(0)
   // Counts Try again presses, so pressing it always loads the report again.
-  const [asked, setAsked] = useState(0)
+  const [tries, setTries] = useState(0)
   const [side, setSide] = useState<Side>('text')
   const [chart, setChart] = useState<'closed' | 'open' | 'closing'>('closed')
   const [split, setSplitState] = useState<Split | null>(null)
   const [list, setList] = useState<ReportSummary[]>([])
   // The shown company's own reports, all of them: the sidebar's list is capped, so a company's
   // oldest versions would fall out of the date menu.
-  const [company, setCompany] = useState<ReportSummary[]>([])
+  // One company's at a time, and the one before it until the report on show changes.
+  const [company, setCompany] = useState<Record<number, ReportSummary[]>>({})
   const [flag, setFlag] = useState<FlagRequest | null>(null)
   const [numbersVersion, setNumbersVersion] = useState(0)
+  // The report on show, kept while another loads: its name, its numbers in the toolbar, its line of
+  // news and its page stay together until the new one's page can be seen, then all change at once
+  // (`drawn`). Everything below goes by this report; only the loading goes by the one asked for.
+  const [kept, setKept] = useState<{ key: string; doc: ReportResult } | null>(null)
+  const loadedNow = loaded && loaded.report_id === asked ? loaded : null
+  // Nobody sees the page: there is nothing to keep on it.
+  if (!onShow && kept && kept.doc.report_id !== asked) setKept(null)
+  const holding = draws() && onShow && asked !== null && error === null && kept !== null && kept.doc.report_id !== asked
+  const reportId = holding ? kept.doc.report_id : asked
+  const report = holding ? kept.doc : loadedNow
+  const shownText = holding ? kept.key : textKey
+  useLayoutEffect(() => {
+    if (!holding && loadedNow && kept?.doc !== loadedNow) setKept({ key: textKey, doc: loadedNow })
+  })
+  useEffect(() => {
+    if (error !== null) setKept(null)
+  }, [error])
   // The panel and its views' memory belong to one report. Another report starts on the price
   // chart with nothing remembered, reset here as it renders, so a view never draws for it with
   // the last report's view or state.
@@ -170,16 +198,19 @@ export function useReport({ reportId, wide, active, notify, refresh, analysts = 
   const view: View = chosen.reportId === reportId ? chosen.view : 'summary'
   const viewNow = useRef(view)
   viewNow.current = view
-  const report = loaded && loaded.report_id === reportId ? loaded : null
+  // The view the report asked for opens on.
+  const viewAsked: View = chosen.reportId === asked ? chosen.view : 'summary'
+  const viewAskedNow = useRef(viewAsked)
+  viewAskedNow.current = viewAsked
 
   // The last load asked for, and the last one shown: only the newest answer counts, and coming
   // back to the page doesn't reload a report already showing as asked.
   const latest = useRef(0)
   const shownKey = useRef('')
-  const key = JSON.stringify([reportId, asked, analysts])
+  const key = JSON.stringify([asked, tries, analysts])
 
   useEffect(() => {
-    if (!active || !reportId) return
+    if (!active || !asked) return
     // Back to the report already on show: an older ask still on its way no longer counts.
     if (key === shownKey.current) {
       latest.current++
@@ -199,19 +230,19 @@ export function useReport({ reportId, wide, active, notify, refresh, analysts = 
     }
     // The report's own entrance plays the first time it is ever opened (motion.ts), not each time
     // it loads again.
-    window.tearsheet.getReport(reportId, renderOptions({ view: viewNow.current, side: 'text', motion: reportEntrance(reportId) })).then(
+    window.tearsheet.getReport(asked, renderOptions({ view: viewAskedNow.current, side: 'text', motion: reportEntrance(asked) })).then(
       (r) => (r.ok && r.result ? done(r.result, null) : done(null, r.error?.message || 'Tearsheet’s engine didn’t answer.')),
       (e: unknown) => done(null, e instanceof Error ? e.message : 'Tearsheet’s engine didn’t answer.')
     )
-  }, [active, reportId, key])
+  }, [active, asked, key])
 
   // The numbers frame, the first time the switch picks Numbers for the text frame on show. A
   // failed load leaves the text on show; picking Numbers again tries again.
-  const numbers = numbersDoc && numbersDoc.key === textKey && report ? numbersDoc.doc : null
+  const numbers = numbersDoc && numbersDoc.key === shownText && report ? numbersDoc.doc : null
   const numbersAsk = useRef('')
   useEffect(() => {
     // Only while the switch can show it: the chart open beside the report, in a wide window.
-    if (!active || !reportId || side !== 'numbers' || !chartOpen || !wide || !report || textKey !== key) return
+    if (!active || !reportId || holding || side !== 'numbers' || !chartOpen || !wide || !report || textKey !== key) return
     if (numbersDoc?.key === key || numbersAsk.current === key) return
     numbersAsk.current = key
     const ask = key
@@ -226,7 +257,7 @@ export function useReport({ reportId, wide, active, notify, refresh, analysts = 
         numbersAsk.current = ''
       }
     )
-  }, [active, reportId, side, chartOpen, report, textKey, key, numbersDoc, wide])
+  }, [active, reportId, holding, side, chartOpen, report, textKey, key, numbersDoc, wide])
 
   // The company's reports, for the subtitle's menu of its other reports.
   useEffect(() => {
@@ -240,18 +271,25 @@ export function useReport({ reportId, wide, active, notify, refresh, analysts = 
     }
   }, [active, reportId, refresh])
 
+  const reportCik = useRef<number | null>(null)
+  reportCik.current = report?.cik ?? null
   // The shown company's every version, for the date menu.
-  const shownCik = report?.cik ?? null
+  // (The one just loaded, so the menu is ready as its report comes on show.)
+  const shownCik = loadedNow?.cik ?? report?.cik ?? null
   useEffect(() => {
-    if (!active || !reportId || shownCik === null) return
+    if (!active || !asked || shownCik === null) return
+    const cik = shownCik
     let live = true
-    void window.tearsheet.listReports(undefined, false, shownCik).then((r) => {
-      if (live && r.ok && r.result) setCompany(r.result)
+    void window.tearsheet.listReports(undefined, false, cik).then((r) => {
+      const rows = r.result
+      if (!live || !r.ok || !rows) return
+      const on = reportCik.current
+      setCompany((now) => ({ ...(on !== null && now[on] ? { [on]: now[on] } : {}), [cik]: rows }))
     })
     return () => {
       live = false
     }
-  }, [active, reportId, shownCik, refresh])
+  }, [active, asked, shownCik, refresh])
 
   // A Flag link in the frame. The sheet names the claim by the report on show.
   const html = useRef<string | undefined>(undefined)
@@ -291,7 +329,11 @@ export function useReport({ reportId, wide, active, notify, refresh, analysts = 
     },
     [viewShown]
   )
-  const retry = useCallback(() => setAsked((n) => n + 1), [])
+  const retry = useCallback(() => setTries((n) => n + 1), [])
+  // The page of the report asked for can be seen: it and everything round it change together.
+  const drawn = (docKey: string) => {
+    if (loaded && docKey === textKey && kept?.doc !== loaded) setKept({ key: docKey, doc: loaded })
+  }
   // ⌘3 and the Chart button. Opening starts the Numbers / Text switch on Text every time, and
   // places the chart afresh; closing lets the split slide away before the report gets its
   // columns back.
@@ -359,7 +401,10 @@ export function useReport({ reportId, wide, active, notify, refresh, analysts = 
   return {
     reportId,
     report,
-    textKey,
+    textKey: shownText,
+    next: holding && loadedNow ? { key: textKey, html: loadedNow.html, view: viewAsked } : null,
+    drawn,
+    onShow,
     numbers,
     numbersReady,
     setNumbersReady,
@@ -376,7 +421,7 @@ export function useReport({ reportId, wide, active, notify, refresh, analysts = 
     panel: mine.panel,
     memory: mine.memory,
     numbersVersion,
-    others: report ? otherReports(company, report.cik, report.report_id) : [],
+    others: report ? otherReports((report.cik !== null && company[report.cik]) || [], report.cik, report.report_id) : [],
     flag,
     show,
     viewShown,

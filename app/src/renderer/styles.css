@@ -216,7 +216,7 @@ html { accent-color: var(--accent); }
    buttons, which macOS draws at the top left; with the sidebar hidden it sits beside them. */
 .sbt { all: unset; position: absolute; z-index: 40; top: 10px; left: calc(var(--side-w) - 38px); width: 28px; height: 28px; border-radius: var(--r-sm); display: grid; place-items: center; cursor: pointer; color: var(--muted); -webkit-app-region: no-drag; transition: background var(--dur-1), color var(--dur-1), left var(--dur-3) var(--slide); }
 .sbhidden .sbt { left: 88px; }
-.sbt:hover { background: rgb(var(--text-rgb) / .07); color: var(--text); }
+.sbt:hover { background: rgb(var(--text-rgb) / .06); color: var(--text); }
 .sbt:focus-visible { outline: var(--focus); }
 .sbt svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -259,7 +259,7 @@ html { accent-color: var(--accent); }
 .pick4 button[aria-pressed="true"] { color: var(--accent-fg); }
 .pick4 button:focus-visible { outline: var(--focus); outline-offset: -2px; }
 .ib4 { all: unset; position: relative; width: 24px; height: 24px; border-radius: var(--r-sm); display: grid; place-items: center; color: var(--muted); cursor: pointer; transition: background var(--dur-1), color var(--dur-1); }
-.ib4:hover { background: rgb(var(--text-rgb) / .07); color: var(--text); }
+.ib4:hover { background: rgb(var(--text-rgb) / .06); color: var(--text); }
 .ib4.on { color: var(--accent-fg); }
 .ib4:focus-visible { outline: var(--focus); outline-offset: -2px; }
 .ib4 svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -282,9 +282,9 @@ html { accent-color: var(--accent); }
 .ri4 .row4 .nm4 + .px, .nav4 .row4 .px { flex: none; }
 .ri4 .name4, .ri4 .name4:hover { padding-right: 8px; cursor: text; background: var(--field-bg); box-shadow: inset 0 0 0 1px var(--chipline), 0 0 0 3px rgb(var(--accent-rgb) / .12); }
 .name4 input { all: unset; flex: 1; min-width: 0; }
-/* The report on show: a raised row, white in light mode and a touch lighter in dark. */
-.ri4 .row4.on { background: rgb(var(--ink) / .07); color: var(--text); font-weight: calc(400 + var(--wt)); box-shadow: inset 0 1px 0 var(--sheen); }
-:root[data-shade="light"] .ri4 .row4.on { background: var(--card); box-shadow: inset 0 0 0 1px var(--rim), 0 2px 8px rgb(var(--shade) / calc(.22 * var(--shade-k))); }
+/* The report or chat on show is tinted like every picked row (.row4.on); its price and tag keep
+   their own weight. */
+.ri4 .row4.on { font-weight: calc(400 + var(--wt)); }
 /* Buy, Hold or Sell: the round tag the log and the finished report use too (.panels .pill, .rcpt .pill),
    a size down. */
 .tag4 { box-sizing: border-box; flex: none; height: 20px; padding: 0 7px; border-radius: var(--r-pill); border: 1px solid currentColor; font-size: var(--fs-xs); line-height: 18px; font-weight: calc(600 + var(--wt)); }
@@ -456,7 +456,7 @@ button.status4:focus-visible { outline: var(--focus); outline-offset: -4px; }
 .top .find4 input { all: unset; flex: 1; min-width: 0; font-size: var(--fs-md); color: var(--text); }
 .top .find4 input::placeholder { color: var(--muted); }
 .x4 { all: unset; width: 20px; height: 20px; border-radius: var(--r-xs); display: grid; place-items: center; cursor: pointer; color: var(--muted); }
-.x4:hover { background: rgb(var(--ink) / .08); color: var(--text); }
+.x4:hover { background: rgb(var(--ink) / .06); color: var(--text); }
 .x4:focus-visible { outline: var(--focus); }
 .x4 svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 2; }
 
@@ -479,8 +479,8 @@ button.status4:focus-visible { outline: var(--focus); outline-offset: -4px; }
 /* ---------- motion: A. Settle, calmed (motion.ts decides which plays) ----------
    Building up (`enter`): each part fades up from 10 px below, 24 ms apart and a quarter of a second each.
    A part can set its own place in the order with --i (class mv). Under Animations Subtle, only
-   the home page does this, once when the app opens; every other page comes in with one quick
-   fade (`quiet`). Leaving (`leave`, Animations Full only): the content fades and lifts 8 px in
+   the home page does this, once when the app opens; every other page takes the last one's place
+   whole, in one quick fade (`quiet`, and shell/hold.ts). Leaving (`leave`, Animations Full only): the content fades and lifts 8 px in
    about a fifth of a second. Nothing moves under Reduce motion or Animations Off (below). */
 @keyframes settle-in { from { opacity: 0; transform: translateY(10px); } }
 @keyframes settle-out { to { opacity: 0; transform: translateY(-8px); } }
@@ -502,7 +502,13 @@ button.status4:focus-visible { outline: var(--focus); outline-offset: -4px; }
 .enter > :nth-child(7), .enter > section > :nth-child(7) { --i: 6; }
 .enter > :nth-child(n+8), .enter > section > :nth-child(n+8) { --i: 7; }
 .leave { animation: settle-out .2s ease-in forwards; }
-.pagebody.quiet { animation: fade .15s ease-out both; }
+/* A page on its way in is put together out of sight, at its full size, over the one on show
+   (shell/hold.ts). Then the whole window changes from one picture to the other in one quick fade:
+   what both have, like the sidebar and the bar's own line, never moves or dims. */
+.pages { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.pagebody.coming { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+::view-transition { pointer-events: none; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--dur-1); animation-timing-function: var(--ease-out); }
 /* A loading line or placeholder shows only when loading takes a while, so a quick load never
    blinks one on and off (the chart's .skel does the same, chart.css). It is not motion, so it
    stays under Reduce motion and Off (below). */
@@ -692,7 +698,7 @@ button.plain + button.plain { margin-left: 6px; }
 .pickrow.on { box-shadow: inset 2px 0 0 var(--accent); }
 .pickrow:focus-visible { outline: var(--focus); outline-offset: -2px; }
 /* A rating as a word beside other words, where a tag would be one box too many. */
-.rate { font-size: var(--fs-xs); font-weight: calc(650 + var(--wt)); letter-spacing: .07em; text-transform: uppercase; }
+.rate { font-size: var(--fs-xs); font-weight: calc(650 + var(--wt)); }
 .rate.buy { color: var(--up); }
 .rate.hold { color: var(--hold); }
 .rate.sell { color: var(--down); }

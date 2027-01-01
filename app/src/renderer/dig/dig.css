@@ -13,8 +13,8 @@
 .digv .notice.error { margin: 0; padding: 4px 0 4px 12px; border: 0; border-left: 2px solid var(--down); border-radius: 0; background: none; font-size: var(--fs-sm); color: var(--bad-text); }
 .digv .dfail { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
 /* The page's small buttons are words until the mouse is on them. */
-.digv button.plain { min-height: 26px; padding: 0 9px; border-color: transparent; background: none; color: var(--text2); }
-.digv button.plain:hover { background: rgb(var(--ink) / .07); color: var(--text); }
+.digv button.plain { min-height: 26px; padding: 0 9px; border-color: transparent; background: none; color: var(--text2); font-size: var(--fs-sm); }
+.digv button.plain:hover { background: rgb(var(--ink) / .06); color: var(--text); }
 .digv button.plain:disabled:hover { background: none; color: var(--text2); }
 
 /* the toolbar: the way back, and Write a take (dig/DigBar.tsx) */

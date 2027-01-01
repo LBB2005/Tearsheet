@@ -99,7 +99,7 @@ export function Ask({ ask, onOpenReport }: { ask: AskApi; onOpenReport: (reportI
     (elsewhere ? 'Tearsheet is answering in another chat. You can ask when it’s done.' : engine && !engine.search_ready ? 'Getting your filings ready to search. This happens once.' : null)
 
   return (
-    <div className={fresh ? 'ask fresh' : 'ask'}>
+    <div className={fresh ? 'ask fresh' : 'ask'} data-wait={ask.opening !== null || undefined}>
       <div className="ascroll" ref={scroll}>
         <div className="acol">
           {fresh && (

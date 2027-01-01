@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { ChatRow } from '../../shared/protocol'
+import { draws, swap as swapNow } from '../shell/hold'
 import { UNDO_MS, type Notify } from '../shell/useMarks'
 import { applyAskNote, failTurn, savedTurn, startTurn, type Asked, type AskNote, type Mode, type Turn } from './turns'
 
@@ -26,6 +27,8 @@ interface State {
   chats: ChatRow[] | null
   // The chat on show; null for a new one.
   openId: string | null
+  // A saved chat on its way in: the one on show stays until it has been read.
+  opening: string | null
   turns: Turn[]
   // The question being answered, in whichever chat. While its chat is on show it is in `turns` too.
   live: Turn | null
@@ -41,11 +44,12 @@ interface State {
   lifted: string | null
 }
 
-const EMPTY: State = { chats: null, openId: null, turns: [], live: null, ended: null, hidden: [], view: 0, landed: 0, lifted: null }
+const EMPTY: State = { chats: null, openId: null, opening: null, turns: [], live: null, ended: null, hidden: [], view: 0, landed: 0, lifted: null }
 
 export interface AskApi {
   chats: ChatRow[]
   openId: string | null
+  opening: string | null
   // The chat on show's name, or null for a new chat.
   title: string | null
   turns: Turn[]
@@ -66,7 +70,7 @@ export interface AskApi {
   remove: (id: string) => void
 }
 
-export function useAsk({ notify, ready }: { notify: Notify; ready: boolean }): AskApi {
+export function useAsk({ notify, ready, onShow = false }: { notify: Notify; ready: boolean; onShow?: boolean }): AskApi {
   const [state, setState] = useState<State>(EMPTY)
   const now = useRef(state)
   const set = useCallback((change: (s: State) => Partial<State>) => {
@@ -75,6 +79,8 @@ export function useAsk({ notify, ready }: { notify: Notify; ready: boolean }): A
   }, [])
   const draft = useRef<Draft>({ text: '', mode: 'fast', skill: null, picked: [] })
   const keys = useRef(0)
+  const showing = useRef(onShow)
+  showing.current = onShow
   const listed = useRef(0)
 
   const loadChats = useCallback(async () => {
@@ -119,18 +125,23 @@ export function useAsk({ notify, ready }: { notify: Notify; ready: boolean }): A
     [loadChats, set]
   )
 
-  const fresh = useCallback(() => set((s) => ({ openId: null, turns: [], view: s.view + 1, lifted: null })), [set])
+  const fresh = useCallback(() => set((s) => ({ openId: null, opening: null, turns: [], view: s.view + 1, lifted: null })), [set])
 
   const open = useCallback(
     (id: string) => {
-      if (now.current.openId === id) return
-      set((s) => ({ openId: id, turns: [], view: s.view + 1, lifted: null }))
+      if (now.current.openId === id) return set(() => ({ opening: null }))
+      if (now.current.opening === id) return
+      // Where pictures are drawn, the chat on show stays until this one can take its place whole.
+      const held = draws()
+      if (held) set(() => ({ opening: id }))
+      else set((s) => ({ openId: id, turns: [], view: s.view + 1, lifted: null }))
       const { view } = now.current
       void window.tearsheet
         .getChat(id)
         .catch(() => null)
         .then((r) => {
-          if (now.current.view !== view) return
+          const stale = () => now.current.view !== view || (held && now.current.opening !== id)
+          if (stale()) return
           if (!r?.ok || !r.result) {
             notify('The chat didn’t open', r?.error?.message || NO_ANSWER, 'stop')
             fresh()
@@ -138,7 +149,7 @@ export function useAsk({ notify, ready }: { notify: Notify; ready: boolean }): A
             return
           }
           const { messages } = r.result
-          set((s) => {
+          const show = () => set((s) => {
             let live = s.live
             const turns = messages.map((m) => {
               const saved = savedTurn(m, id, Date.now())
@@ -148,8 +159,10 @@ export function useAsk({ notify, ready }: { notify: Notify; ready: boolean }): A
               live = { ...mine, id: saved.id, shown: saved.shown, asked: saved.asked }
               return live
             })
-            return { turns, live, landed: s.landed + 1 }
+            return { turns, live, landed: s.landed + 1, ...(held ? { openId: id, opening: null, view: s.view + 1, lifted: null } : {}) }
           })
+          if (held && showing.current) swapNow(() => void (stale() || show()))
+          else show()
         })
     },
     [fresh, loadChats, notify, set]
@@ -161,7 +174,7 @@ export function useAsk({ notify, ready }: { notify: Notify; ready: boolean }): A
       if (live) return
       const turn = startTurn(`q${++keys.current}`, shown, asked, openId, Date.now())
       // One the engine refused was never saved, so asking again takes its place.
-      set((s) => ({ live: turn, turns: [...s.turns.filter((t) => t.id !== null), turn], lifted: turn.key }))
+      set((s) => ({ live: turn, turns: [...s.turns.filter((t) => t.id !== null), turn], lifted: turn.key, opening: null }))
       void window.tearsheet
         .ask({ ...asked, ...(openId ? { chat_id: openId } : {}) })
         .catch(() => null)
@@ -224,7 +237,7 @@ export function useAsk({ notify, ready }: { notify: Notify; ready: boolean }): A
     (id: string) => {
       settle()
       set((s) => ({ hidden: [...s.hidden, id] }))
-      if (now.current.openId === id) fresh()
+      if (now.current.openId === id || now.current.opening === id) fresh()
       pending.current = { id, timer: window.setTimeout(settle, UNDO_MS) }
       const undo = () => {
         if (pending.current?.id !== id) return
@@ -240,5 +253,5 @@ export function useAsk({ notify, ready }: { notify: Notify; ready: boolean }): A
   const { chats: all, hidden, openId } = state
   const chats = useMemo(() => (all ?? []).filter((c) => !hidden.includes(c.chat_id)), [all, hidden])
   const title = openId === null ? null : (chats.find((c) => c.chat_id === openId)?.title ?? state.turns[0]?.shown ?? null)
-  return { chats, openId, title, turns: state.turns, live: state.live, view: state.view, landed: state.landed, lifted: state.lifted, draft, onNote, fresh, open, send, stop, rename, pin, remove }
+  return { chats, openId, opening: state.opening, title, turns: state.turns, live: state.live, view: state.view, landed: state.landed, lifted: state.lifted, draft, onNote, fresh, open, send, stop, rename, pin, remove }
 }

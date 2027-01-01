@@ -2,7 +2,7 @@
 // order the engine sent them, then what to ask next. Above it, how it was made: Fast or In depth,
 // how long it took, whether the second check ran, and (opened) what was looked through.
 
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 
 import type { AskLine } from '../../shared/protocol'
 import { colourOf, labelText, partsOf, richParts, say } from './reading'
@@ -95,6 +95,8 @@ function Lines({ turn, onOpenReport }: { turn: Turn; onOpenReport: (reportId: st
   const { lines, blocks, sources } = turn
   const parts = useMemo(() => partsOf(lines, blocks), [lines, blocks])
   const colour = useMemo(() => colourOf(parts.flatMap((p) => (p.kind === 'block' ? [p.block] : []))), [parts])
+  // Whether it was still being written when it came on show.
+  const [arrived] = useState(turn.running)
   if (parts.length === 0) return null
   const words = (l: AskLine): ReactNode => (
     <>
@@ -110,7 +112,7 @@ function Lines({ turn, onOpenReport }: { turn: Turn; onOpenReport: (reportId: st
     </>
   )
   return (
-    <div className="aans">
+    <div className={arrived ? 'aans arrived' : 'aans'}>
       {parts.map((p, i) => {
         if (p.kind === 'head') return <h3 key={i}>{p.line.text}</h3>
         if (p.kind === 'block') return <Block key={i} block={p.block} colour={colour} />

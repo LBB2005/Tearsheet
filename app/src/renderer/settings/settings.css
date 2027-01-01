@@ -4,7 +4,7 @@
    styles.css's (.panels, on each card); the paste-and-check card is setup's KeyCard, styled under
    .keyform.
    Motion: under Animations Full, each card settles in part by part (A. Settle), the picked
-   topic's icon draws itself, and the storage bar grows; under Subtle a card just fades in
+   topic's icon draws itself, and the storage bar grows; under Subtle a card is simply there
    (motion.ts). Under Reduce motion or Off nothing moves (styles.css). Everything is
    scoped under .setv. */
 
@@ -14,11 +14,10 @@
 .setv { position: absolute; inset: 0; display: flex; }
 
 /* ---------- the topic list ---------- */
-.setv .topics { box-sizing: border-box; width: 236px; flex: none; overflow-y: auto; padding: 16px 0 16px 16px; display: flex; flex-direction: column; gap: 1px; }
+.setv .topics { box-sizing: border-box; width: 236px; flex: none; overflow-y: auto; padding: 18px 0 16px 16px; display: flex; flex-direction: column; gap: 1px; }
 .setv .topic { all: unset; box-sizing: border-box; flex: none; display: flex; align-items: center; gap: 10px; width: 100%; height: 30px; padding: 0 10px; border-radius: var(--r-sm); color: var(--text); font-size: var(--fs-md); white-space: nowrap; cursor: pointer; transition: background var(--dur-1), color var(--dur-1); }
 .setv .topic:hover { background: rgb(var(--ink) / .06); }
-.setv .topic.on { background: rgb(var(--accent-rgb) / .10); color: var(--accent-fg); font-weight: calc(600 + var(--wt)); }
-:root[data-shade="dark"] .setv .topic.on { background: rgb(var(--accent-rgb) / .14); }
+.setv .topic.on { background: rgb(var(--accent-rgb) / .12); color: var(--accent-fg); font-weight: calc(600 + var(--wt)); }
 .setv .topic:focus-visible { outline: var(--focus); outline-offset: -2px; }
 .setv .topic svg { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: stroke var(--dur-2); }
 .setv .topic.on svg { stroke: var(--accent); }
@@ -30,17 +29,18 @@
 .setv .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---------- a topic's card: its parts settle in 70 ms apart ---------- */
-.setv .tpage { flex: 1; min-width: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 16px 8px 48px 14px; }
+.setv .tpage { flex: 1; min-width: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 18px 8px 48px 14px; }
 .setv .tpin.panels { display: block; box-sizing: border-box; max-width: 760px; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: inset 0 1px 0 var(--sheen), var(--shadow-0); }
 .setv .tpin > * { animation: settle-in var(--dur-4) var(--ease-out) backwards; animation-delay: 60ms; }
 .setv .tpin > :nth-child(2) { animation-delay: 130ms; }
 .setv .tpin > :nth-child(3) { animation-delay: 200ms; }
 .setv .tpin > :nth-child(4) { animation-delay: 270ms; }
 .setv .tpin > :nth-child(n+5) { animation-delay: 340ms; }
-/* Under Animations Subtle (motion.ts), a topic's page is a page like any other: it comes in with
-   one quick fade, with no build-up, icon drawing or growing bar. Full keeps those. */
-:root:not([data-motion="full"]) .setv .tpage { animation: fade var(--dur-2) var(--ease-out) both; }
+/* Under Animations Subtle (motion.ts), a topic's page is a page like any other: it takes the
+   last one's place whole, with no build-up, icon drawing or growing bar. Full keeps those. */
 :root:not([data-motion="full"]) .setv .tpin > *, :root:not([data-motion="full"]) .setv .topic.on svg *, :root:not([data-motion="full"]) .setv .stor i { animation: none; }
+/* Put together out of sight: the entrance waits until the page is on show. */
+.coming .setv .tpin > * { animation: none; }
 :root:not([data-motion="full"]) .setv .keyform .card.mv { animation: fade var(--dur-2) var(--ease-out) both; }
 .setv .sh2 { margin: 0 0 8px; font: var(--fs-xl)/1.3 var(--ui); font-weight: calc(600 + var(--wt)); }
 .setv .slead { margin: -4px 0 12px; max-width: 70ch; color: var(--muted); font-size: var(--fs-md); }
@@ -92,7 +92,7 @@
 .setv .pb { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border-radius: var(--r-sm); color: var(--text); font-size: var(--fs-sm); font-weight: calc(500 + var(--wt)); white-space: nowrap; cursor: pointer; transition: background var(--dur-1), color var(--dur-1); }
 .setv .pb:hover { background: rgb(var(--ink) / .06); }
 .setv .pb:active { background: rgb(var(--ink) / .10); }
-.setv .pb.go { background: rgb(var(--accent-rgb) / .10); color: var(--accent-fg); }
+.setv .pb.go { padding: 0 10px; border: 1px solid var(--chipline); background: rgb(var(--accent-rgb) / .10); color: var(--accent-fg); }
 .setv .pb.go:hover { background: rgb(var(--accent-rgb) / .18); }
 .setv .pb:focus-visible { outline: var(--focus); outline-offset: 1px; }
 .setv .pb:disabled, .setv .pb:disabled:hover { opacity: .45; cursor: default; background: none; }

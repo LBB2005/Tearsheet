@@ -9,7 +9,7 @@ import { runStep, stageOf, TOTAL, type RunState } from './run'
 export type Scene =
   // The whole S&P 500, turning. Companies with a report have their rating's colour.
   | { kind: 'rest' }
-  // Some of the companies, raised and lit: a list pointed at, or the companies in the box.
+  // Some of the companies, lit where they are: a list pointed at, or the companies in the box.
   | { kind: 'some'; tickers: string[]; sector?: string }
   // The sectors are being picked from, `on` the one pointed at.
   | { kind: 'sectors'; on: string | null }
@@ -41,10 +41,11 @@ export function listScene(groups: LineGroups | null, ask: Pick<PlanAsk, 'group' 
   return { kind: 'some', tickers, ...(ask.group === 'sector' ? { sector: ask.sector } : {}) }
 }
 
-// The companies in the box: one is shown up close, several are raised.
-export function boxScene(tickers: string[], sector?: string): Scene {
+// The companies in the box: one that was typed or picked is shown up close, several are lit. A list
+// of one is still a list, so the globe stays as it is.
+export function boxScene(tickers: string[], sector?: string, typed = true): Scene {
   if (tickers.length === 0) return REST
-  return tickers.length === 1 ? { kind: 'one', ticker: tickers[0] } : { kind: 'some', tickers, ...(sector ? { sector } : {}) }
+  return tickers.length === 1 && typed ? { kind: 'one', ticker: tickers[0] } : { kind: 'some', tickers, ...(sector ? { sector } : {}) }
 }
 
 // A run, from what the engine has counted: nothing is shown as done that it hasn't said is done.

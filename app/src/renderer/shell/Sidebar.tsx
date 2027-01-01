@@ -132,6 +132,8 @@ export function Sidebar(props: SidebarProps) {
   const { page, companies, openReport, writing, status, hidden, onNew, onWriting, onLookUp, onCompany, onPage, onDelete, onRefresh, onPin, onOpenHidden, onBringBack, onDeleteHidden, watchCount } = props
   const { list: which, onList, chats, onAsk } = props
   const row = (on: boolean) => (on ? 'row4 on' : 'row4')
+  // Dig deeper belongs to its company's report.
+  const onReport = page === 'report' || page === 'dig'
   const newOn = page === 'home' && !writing?.on
 
   const [prefs, setPrefsState] = useState<ListPrefs>(loadPrefs)
@@ -168,7 +170,7 @@ export function Sidebar(props: SidebarProps) {
   const visible = useMemo(() => groups.flatMap((g) => g.rows), [groups])
   const hiddenRows = prefs.showHidden ? (hidden ?? []).filter((r) => matches(r, query)) : []
   const order = [...(writing ? ['w'] : []), ...visible.map((c) => cikKey(c.cik)), ...hiddenRows.map((r) => hiddenKey(r.report_id))]
-  const openKey = visible.find((c) => page === 'report' && c.report_id === openReport)
+  const openKey = visible.find((c) => onReport && c.report_id === openReport)
   const tabKey = focusKey && order.includes(focusKey) ? focusKey : openKey ? cikKey(openKey.cik) : order[0]
 
   const selectedRows = visible.filter((c) => selected.includes(c.cik))
@@ -369,7 +371,7 @@ export function Sidebar(props: SidebarProps) {
 
   const companyRow = (c: CompanyRow) => {
     const key = cikKey(c.cik)
-    const on = page === 'report' && c.report_id === openReport
+    const on = onReport && c.report_id === openReport
     const picked = selected.includes(c.cik)
     const shown = menu?.key === key
     const figure = prefs.sort === 'move' ? moveText(c.since_report) : c.price === null ? null : money.format(c.price)
@@ -404,7 +406,7 @@ export function Sidebar(props: SidebarProps) {
 
   const hiddenRow = (r: ReportSummary) => {
     const key = hiddenKey(r.report_id)
-    const on = page === 'report' && r.report_id === openReport
+    const on = onReport && r.report_id === openReport
     const shown = menu?.key === key
     return (
       <div role="listitem" key={key} className={shown ? 'ri4 hid4 menu' : 'ri4 hid4'}>
@@ -616,7 +618,7 @@ export function Sidebar(props: SidebarProps) {
           <button className="row4" onClick={onLookUp}>
             {ICONS.search}Type a ticker<kbd>⌘K</kbd>
           </button>
-          <AskRow on={page === 'ask' && (which === 'reports' || chats.openId === null)} answering={which === 'reports' && chats.answering !== null} onClick={onAsk} />
+          <AskRow current={page === 'ask' && onChats && chats.openId === null} answering={which === 'reports' && chats.answering !== null} onClick={onAsk} />
         </div>
         {heading}
         {onChats ? <ChatList search={chatSearch} onSearch={setChatSearch} {...chats} openId={page === 'ask' ? chats.openId : null} /> : reports}

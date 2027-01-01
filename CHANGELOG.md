@@ -6,6 +6,16 @@ All notable changes to Tearsheet are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- New report: the globe keeps its size and place whichever list or sector you point at or pick. The
+  list's companies light up where they are, and a short list has its tickers on.
+- The sidebar lights Reports or Chats, never the Ask row as well, and follows whatever you open. Dig
+  deeper lights its company's row.
+- Going from one report or page to another: the one on show stays until the next is ready, then the
+  title, toolbar and page change together, with no empty page in between.
+- Headings, margins, hover and picked looks, switches and ratings look the same on every page.
+
 ## [0.4.0-beta] - 2026-12-31
 
 ### Added

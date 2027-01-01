@@ -30,11 +30,12 @@ const AskIcon = (
   </svg>
 )
 
-// The row that starts a new chat. While the list shows reports it also stands for the chat on
-// show and the answer under way, which have no row of their own there.
-export function AskRow({ on, answering, onClick }: { on: boolean; answering: boolean; onClick: () => void }) {
+// The row that starts a new chat. It is never lit: Chats, in the switch under it, says you are in
+// Ask. A new chat has no row of its own yet, so for a screen reader this one is the page you are on
+// (`current`). While the list shows reports it says an answer is under way, which has no row there.
+export function AskRow({ current, answering, onClick }: { current: boolean; answering: boolean; onClick: () => void }) {
   return (
-    <button className={on ? 'row4 on' : 'row4'} aria-current={on ? 'page' : undefined} onClick={onClick}>
+    <button className="row4" aria-current={current ? 'page' : undefined} onClick={onClick}>
       {AskIcon}Ask{answering ? <span className="px">answering…</span> : <kbd>⌘E</kbd>}
     </button>
   )

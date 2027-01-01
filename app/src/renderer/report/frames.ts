@@ -41,5 +41,12 @@ export function useTextFrames(current: FrameDoc | null, error: boolean) {
     }, KEEP_MS)
   }, [])
 
-  return { frames: textFrames(current, shown, error), shown: shown?.key ?? null, ready, loaded }
+  // This frame is on show from now on, with nothing under it.
+  const take = useCallback((doc: FrameDoc) => {
+    window.clearTimeout(timer.current)
+    setReady(doc.key)
+    setShown(doc)
+  }, [])
+
+  return { frames: textFrames(current, shown, error), shown: shown?.key ?? null, ready, loaded, take }
 }

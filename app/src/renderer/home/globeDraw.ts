@@ -23,8 +23,10 @@ const RATING: Record<string, number> = { buy: BUY, hold: HOLD, sell: SELL }
 const TURN = 2 * Math.PI
 // Peers drawn round a company up close: more would cover each other.
 const NEAR = 9
-// A list this short gathers in front of the globe with its tickers on.
+// A list this short has every ticker on, wherever its companies are on the globe.
 const FEW = 14
+// The disc a ticker stands on.
+const DISC = 19
 // The gauge's ticks round the globe, with a gap at the foot for its words.
 const TICKS = 150
 const GAP = 0.5
@@ -69,10 +71,18 @@ export class GlobeDrawing {
   // The disc with a ticker on it, as it grows and shrinks.
   private disc = new Float32Array(0)
   private discGoal = new Float32Array(0)
+  // A short list's companies, and how far each one's ticker stands from its dot, so that none
+  // covers another (place, below).
+  private few: number[] = []
+  private ox = new Float32Array(0)
+  private oy = new Float32Array(0)
+  private oxGoal = new Float32Array(0)
+  private oyGoal = new Float32Array(0)
   private tone = new Uint8Array(0)
   private tag: string[] = []
   private byWeight: number[] = []
 
+  private density = 0
   private w = 0
   private h = 0
   // Where the page's own column ends: nothing is drawn under it.
@@ -122,7 +132,7 @@ export class GlobeDrawing {
       this.at = new Float32Array(n * 3)
       this.speed = new Float32Array(n * 3)
       this.goal = new Float32Array(n * 3)
-      for (const k of ['size', 'sizeGoal', 'wait', 'sx', 'sy', 'sz', 'disc', 'discGoal'] as const) this[k] = new Float32Array(n)
+      for (const k of ['size', 'sizeGoal', 'wait', 'sx', 'sy', 'sz', 'disc', 'discGoal', 'ox', 'oy', 'oxGoal', 'oyGoal'] as const) this[k] = new Float32Array(n)
       this.tone = new Uint8Array(n)
       this.tag = new Array<string>(n).fill('')
       this.byWeight = companies.map((_, i) => i).sort((a, b) => companies[b].weight - companies[a].weight)
@@ -150,11 +160,15 @@ export class GlobeDrawing {
   }
 
   resize(w: number, h: number, left: number): void {
+    const d = Math.min(2, globalThis.devicePixelRatio || 1)
+    // Told again though nothing changed here: the page's own column grew, as when the plan opens.
+    // What is on its way goes on.
+    if (w === this.w && h === this.h && left === this.left && d === this.density) return
+    this.density = d
     this.w = w
     this.h = h
     this.left = left
     if (w <= 0 || h <= 0) return this.stop()
-    const d = Math.min(2, globalThis.devicePixelRatio || 1)
     this.canvas.width = Math.round(w * d)
     this.canvas.height = Math.round(h * d)
     this.g?.setTransform(d, 0, 0, d, 0, 0)
@@ -215,6 +229,11 @@ export class GlobeDrawing {
   up(): GroupCompany | null {
     const { drag } = this
     this.drag = null
+    if (drag?.far && this.few.length) {
+      // Turned: the tickers find room where their companies are now.
+      this.place()
+      this.go()
+    }
     if (!drag || drag.far || drag.i < 0) return null
     this.leave()
     return this.layout.companies[drag.i]
@@ -245,12 +264,12 @@ export class GlobeDrawing {
     const below = lens.y + reach + 72 <= this.h
     this.onNear({
       company: this.layout.companies[near],
-      x: magnified ? lens.x : this.sx[near],
-      y: magnified ? (below ? lens.y + reach + 42 : lens.y - reach - 42) : this.sy[near] - this.size[near] - 34
+      x: magnified ? lens.x : this.sx[near] + this.ox[near],
+      y: magnified ? (below ? lens.y + reach + 42 : lens.y - reach - 42) : this.sy[near] + this.oy[near] - Math.max(this.size[near], this.disc[near]) - 34
     })
   }
 
-  // The magnifier is for looking round the globe: not while a few companies stand in front of it.
+  // The magnifier is for looking round the globe: not while a list is lit on it.
   private lensable(): boolean {
     return this.shape === 'globe' && (this.scene.kind === 'rest' || this.scene.kind === 'found' || this.scene.kind === 'none')
   }
@@ -264,7 +283,8 @@ export class GlobeDrawing {
     const { lens } = this
     if (!this.lensable() || Math.hypot(x - this.cx, y - this.cy) > this.r * this.cam.m * 1.06) {
       lens.goal = 0
-      return this.closest(x, y, 15)
+      const named = this.ticker(x, y)
+      return named < 0 ? this.closest(x, y, 15) : named
     }
     // The magnifier holds still while the pointer moves inside it, so you can go from one company
     // to the next, and follows past that.
@@ -284,6 +304,17 @@ export class GlobeDrawing {
     if (near < 0 || best === near || best < 0 || this.sz[near] <= 0.03) return best
     const from = (i: number) => Math.hypot(this.sx[i] - x, this.sy[i] - y)
     return from(near) < from(best) + 7 ? near : best
+  }
+
+  // The company of a short list whose ticker is at a point, the one drawn last first.
+  private ticker(x: number, y: number): number {
+    const at = this.stacked().reverse()
+    return at.find((i) => Math.hypot(this.sx[i] + this.ox[i] - x, this.sy[i] + this.oy[i] - y) <= this.disc[i] + 1) ?? -1
+  }
+
+  // A short list's companies, the farthest first.
+  private stacked(): number[] {
+    return [...this.few].sort((a, b) => this.sz[a] - this.sz[b])
   }
 
   private closest(x: number, y: number, within: number, centre = false): number {
@@ -324,6 +355,9 @@ export class GlobeDrawing {
     const sceneSector = scene.kind === 'some' ? scene.sector : scene.kind === 'sectors' ? scene.on : null
     this.links = null
     this.free = false
+    this.few = []
+    this.oxGoal.fill(0)
+    this.oyGoal.fill(0)
     const find = (tickers: string[]) => tickers.map((t) => layout.index.get(t)).filter((i): i is number => i !== undefined)
     const company = scene.kind === 'found' || scene.kind === 'one' || scene.kind === 'run' || scene.kind === 'done' ? layout.index.get(scene.ticker) : undefined
 
@@ -362,12 +396,15 @@ export class GlobeDrawing {
             : scene.kind === 'sectors' && scene.on
               ? new Set(layout.companies.map((c, i) => (c.sector === scene.on ? i : -1)).filter((i) => i >= 0))
               : null
-      // The whole index lit is no list at all to look at: every dot stands where it is, in blue.
+      // A list leaves every dot where it is and only lights its own, so the globe is the same
+      // globe whichever is tried. The matches for what is typed stand out from it.
+      const typing = scene.kind === 'found'
       const few = lit !== null && lit.size <= FEW
       for (let i = 0; i < this.n; i++) {
         const { ticker } = layout.companies[i]
         if (i === company) this.put(i, layout.home[i], 1.14, 27, LIT, ticker)
-        else if (lit?.has(i)) this.put(i, layout.home[i], lit.size === this.n ? 1 : 1.07, few ? 17 : lit.size === this.n ? this.dotSize(i) : this.r * 0.0125, LIT, few ? ticker : '')
+        else if (lit?.has(i) && typing) this.put(i, layout.home[i], 1.07, few ? 17 : this.r * 0.0125, LIT, few ? ticker : '')
+        else if (lit?.has(i)) this.put(i, layout.home[i], 1, lit.size === this.n ? this.dotSize(i) : Math.max(this.dotSize(i), this.r * 0.0125), LIT)
         else this.put(i, layout.home[i], 1, this.dotSize(i), lit || scene.kind === 'none' ? FAINT : (this.ratings.get(ticker) ?? PLAIN))
       }
       const core = sceneSector ? layout.core.get(sceneSector) : undefined
@@ -378,6 +415,10 @@ export class GlobeDrawing {
         this.free = true
         cam.tm = 1
         if (Math.abs(cam.tb) > 0.35) cam.tb = -0.3
+      }
+      if (few && !typing) {
+        this.few = [...lit]
+        this.place()
       }
     }
     const said = caption(scene, layout.companies, this.ratings.size)
@@ -419,8 +460,7 @@ export class GlobeDrawing {
     this.look(Math.atan2(-d[0], d[2]), Math.atan2(d[1], Math.hypot(d[0], d[2])), m)
   }
 
-  // Turns so that as many of a short list as possible face you. A very short one leaves the ground
-  // and gathers in front, so every company in it can be read.
+  // Turns so that as many of a short list as possible face you.
   private showAll(who: number[]): void {
     const { home } = this.layout
     let best = 0
@@ -438,16 +478,29 @@ export class GlobeDrawing {
       }
     }
     this.look(best, -0.15, 1)
-    if (who.length > FEW) return
-    const [ca, sa, cb, sb] = [Math.cos(this.cam.ta), Math.sin(this.cam.ta), Math.cos(this.cam.tb), Math.sin(this.cam.tb)]
-    who.forEach((i, k) => {
-      const q = who.length === 1 ? 0 : 0.66 * Math.sqrt((k + 0.5) / who.length)
-      const turn = k * 2.39996 + 0.6
-      const [x, y, d] = [Math.cos(turn) * q, Math.sin(turn) * q, 0.98]
-      const z = -y * sb + d * cb
-      this.goal.set([x * ca - z * sa, y * cb + d * sb, x * sa + z * ca], i * 3)
-      this.sizeGoal[i] = clamp(this.r * 0.09, 16.5, 21)
-    })
+  }
+
+  // Where a short list's tickers go: on their own dots, or, where two would touch, as near to
+  // them as there is room, inside the gauge. The ones facing you choose first.
+  private place(): void {
+    const { cam, layout, few } = this
+    const there = { a: cam.ta, b: cam.tb, m: cam.tm }
+    const set: [number, number][] = []
+    const inside = this.ring - DISC - 4
+    for (const { i, x, y } of few.map((i) => ({ i, p: this.on(layout.home[i], 1, there) })).sort((a, b) => b.p[2] - a.p[2]).map(({ i, p }) => ({ i, x: p[0], y: p[1] }))) {
+      let best: [number, number] = [x, y]
+      search: for (let away = 0; away <= this.ring * 2; away += 9)
+        for (let k = 0; k < (away ? 16 : 1); k++) {
+          const turn = (k / 16) * TURN
+          const [lx, ly] = [x + Math.cos(turn) * away, y + Math.sin(turn) * away]
+          if (Math.hypot(lx - this.cx, ly - this.cy) > inside || set.some(([u, v]) => Math.hypot(u - lx, v - ly) < DISC * 2 + 4)) continue
+          best = [lx, ly]
+          break search
+        }
+      set.push(best)
+      this.oxGoal[i] = best[0] - x
+      this.oyGoal[i] = best[1] - y
+    }
   }
 
   // The flat pictures: each dot goes to the point nearest its own side of the page, and the ones
@@ -545,6 +598,8 @@ export class GlobeDrawing {
     this.project()
     this.chooseNames()
     this.disc.set(this.discGoal)
+    this.ox.set(this.oxGoal)
+    this.oy.set(this.oyGoal)
   }
 
   // The globe turns by itself at rest, while the window is in front and nobody is pointing at it.
@@ -566,7 +621,7 @@ export class GlobeDrawing {
 
   // One frame on: whether anything but the slow turn still moves.
   private advance(dt: number): boolean {
-    const { cam, gauge, lens, lead, at, speed, goal, size, sizeGoal, disc, discGoal } = this
+    const { cam, gauge, lens, lead, at, speed, goal, size, sizeGoal, disc, discGoal, ox, oy, oxGoal, oyGoal } = this
     const h = dt / 2
     let on = this.drag !== null
     this.clock += dt * 1000
@@ -618,6 +673,13 @@ export class GlobeDrawing {
       disc[i] += (discGoal[i] - disc[i]) * Math.min(1, dt * 16)
       if (Math.abs(discGoal[i] - disc[i]) > 0.15) on = true
       else disc[i] = discGoal[i]
+      ox[i] += (oxGoal[i] - ox[i]) * Math.min(1, dt * 10)
+      oy[i] += (oyGoal[i] - oy[i]) * Math.min(1, dt * 10)
+      if (Math.abs(oxGoal[i] - ox[i]) + Math.abs(oyGoal[i] - oy[i]) > 0.15) on = true
+      else {
+        ox[i] = oxGoal[i]
+        oy[i] = oyGoal[i]
+      }
     }
     // What is being fetched runs along the lines.
     if (this.links?.tone === LIT && this.links.lit > 0) on = true
@@ -627,8 +689,8 @@ export class GlobeDrawing {
   // ---------- on the screen ----------
 
   // A point of the globe's own space: its x and y on the canvas, and how far toward you (−1 to 1).
-  private on(p: Vec, lift = 1): Vec {
-    const { cam } = this
+  // `cam` is how it is turned: as it is now, unless told where it is going.
+  private on(p: Vec, lift = 1, cam: { a: number; b: number; m: number } = this.cam): Vec {
     const [ca, sa, cb, sb] = [Math.cos(cam.a), Math.sin(cam.a), Math.cos(cam.b), Math.sin(cam.b)]
     const x = p[0] * ca + p[2] * sa
     const z = -p[0] * sa + p[2] * ca
@@ -670,6 +732,10 @@ export class GlobeDrawing {
     const { discGoal, sx, sy, sz, lens, near, tag, tone } = this
     discGoal.fill(0)
     if (this.shape !== 'globe') return
+    if (this.few.length) {
+      for (const i of this.few) discGoal[i] = DISC
+      return
+    }
     const reach = this.reach()
     const set: [number, number, number][] = []
     let lit = 0
@@ -688,7 +754,7 @@ export class GlobeDrawing {
       if (i === near || tag[i] || sz[i] < 0.06) continue
       const inside = lens.goal > 0 && Math.hypot(sx[i] - lens.x, sy[i] - lens.y) < reach * 0.97
       if (!inside && !(listed && tone[i] === LIT && sz[i] > 0.25)) continue
-      const q = inside ? 22 : 19
+      const q = inside ? 22 : DISC
       if (sx[i] - q <= this.left + 4 || sx[i] + q >= this.w - 4) continue
       if (set.every(([x, y, p]) => Math.hypot(sx[i] - x, sy[i] - y) > p + q + 3)) add(i, q)
     }
@@ -851,14 +917,14 @@ export class GlobeDrawing {
   }
 
   private drawDots(g: CanvasRenderingContext2D): void {
-    const { sx, sy, sz, size, tone, tag, disc, lens, ink, at, cx, cy } = this
+    const { sx, sy, sz, size, tone, tag, disc, ox, oy, lens, ink, at, cx, cy } = this
     const ball = this.shape !== 'flat'
     const reach = this.reach()
     const r = this.r * this.cam.m
     // The far side first, then the near one, then the companies with a ticker on.
     for (const pass of [0, 1, 2])
       for (let i = 0; i < this.n; i++) {
-        if ((sz[i] < 0 && ball ? 0 : tag[i] ? 2 : 1) !== pass || size[i] < 0.15 || disc[i] > size[i]) continue
+        if ((sz[i] < 0 && ball ? 0 : tag[i] ? 2 : 1) !== pass || size[i] < 0.15 || (disc[i] > size[i] && !ox[i] && !oy[i])) continue
         const lit = tone[i] >= LIT
         const inside = lens.on > 0.003 && Math.hypot(sx[i] - lens.x, sy[i] - lens.y) < reach
         let a = this.edge(sx[i]) * (lit ? 1 : tag[i] ? 0.22 : ball ? 0.58 : 0.26)
@@ -940,15 +1006,28 @@ export class GlobeDrawing {
 
   // Named companies: a plain disc with the ticker, filled for the one pointed at, which goes last.
   private drawDiscs(g: CanvasRenderingContext2D): void {
-    const { sx, sy, disc, near, lens, ink, tone } = this
+    const { sx, sy, sz, ox, oy, disc, near, lens, ink, tone, few } = this
     const one = (i: number) => {
       const q = disc[i]
       if (q <= 5) return
       const hot = i === near && lens.goal > 0
-      const a = clamp((q - 5) / 9, 0, 1)
+      const [x, y] = [sx[i] + ox[i], sy[i] + oy[i]]
+      // A short list's companies on the far side are named too, fainter.
+      const a = clamp((q - 5) / 9, 0, 1) * (few.length && i !== near ? clamp(0.85 + sz[i], 0.55, 1) : 1)
       const { ticker } = this.layout.companies[i]
+      const away = Math.hypot(ox[i], oy[i])
+      if (away > q) {
+        // Its ticker stands beside it: a thin line joins them.
+        g.globalAlpha = a * 0.6
+        g.strokeStyle = ink.dots[tone[i]]
+        g.lineWidth = 1
+        g.beginPath()
+        g.moveTo(sx[i], sy[i])
+        g.lineTo(x - (ox[i] / away) * q, y - (oy[i] / away) * q)
+        g.stroke()
+      }
       g.globalAlpha = a
-      this.circle(sx[i], sy[i], q)
+      this.circle(x, y, q)
       g.fillStyle = hot ? ink.dots[LIT] : `rgb(${ink.surface})`
       g.fill()
       if (!hot) {
@@ -961,9 +1040,10 @@ export class GlobeDrawing {
       }
       this.font(g, q * (ticker.length > 4 ? 0.52 : ticker.length > 3 ? 0.6 : 0.64))
       g.fillStyle = hot ? ink.on : ink.text
-      g.fillText(ticker, sx[i], sy[i] + 0.5)
+      g.fillText(ticker, x, y + 0.5)
     }
-    for (let i = 0; i < this.n; i++) if (i !== near) one(i)
+    if (few.length) for (const i of this.stacked()) if (i !== near) one(i)
+    for (let i = 0; i < this.n; i++) if (i !== near && !few.includes(i)) one(i)
     if (near >= 0) one(near)
   }
 

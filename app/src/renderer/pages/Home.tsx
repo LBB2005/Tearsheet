@@ -113,7 +113,8 @@ export function Home({ companies, tool, fieldRef, buttonOn, refresh, line, busy,
   const since = companies && predictions && settings ? lines.filter((l) => l.tone !== 'down' && l.tone !== 'muted') : []
 
   return (
-    <div className="homev">
+    // Opened from another page, it is waited for until it has all it shows (shell/hold.ts).
+    <div className="homev" data-wait={settings === null || predictions === null || groups === null || undefined}>
       <Globe
         companies={groups?.companies}
         reports={companies ?? NONE}
@@ -249,22 +250,22 @@ function Problem({ line, kind, buttonOn, onRecheck, onKeys }: { line: SinceLine;
         {failed && <span className="bad">{failed}</span>}
       </div>
       {line.action === 'signIn' && !fix.active && (
-        <button className="btn2" onClick={fix.start}>
+        <button className="btn2 sm" onClick={fix.start}>
           Sign in again
         </button>
       )}
       {line.action === 'recheck' && (
-        <button className="btn2" disabled={busy} onClick={() => void recheck()}>
+        <button className="btn2 sm" disabled={busy} onClick={() => void recheck()}>
           {busy ? 'Checking…' : 'Run the check again'}
         </button>
       )}
       {line.action === 'addMassive' && (
-        <button className="btn2" onClick={onKeys}>
+        <button className="btn2 sm" onClick={onKeys}>
           Add key
         </button>
       )}
       {line.action === 'replaceMassive' && (
-        <button className="btn2" onClick={onKeys}>
+        <button className="btn2 sm" onClick={onKeys}>
           Replace the key
         </button>
       )}

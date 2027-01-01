@@ -135,7 +135,7 @@ describe('the list', () => {
     await waitFor(() => expect(row('Apple and tariffs')).toHaveTextContent('answering…'))
     await user.click(side().getByRole('button', { name: 'Reports' }))
     expect(side().getByRole('button', { name: /^Ask/ })).toHaveTextContent('answering…')
-    expect(side().getByRole('button', { name: /^Ask/ })).toHaveAttribute('aria-current', 'page')
+    expect(side().getByRole('button', { name: /^Ask/ })).not.toHaveAttribute('aria-current')
   })
 })
 

@@ -229,7 +229,7 @@ export function Composer({ fieldRef, line, busy, perReport, onStart, onStartLine
       : { kind: lookFailed ? 'rest' : 'none' }
     : filled
       ? items.length > 0
-        ? boxScene(items.map((item) => item.ticker), asked?.group === 'sector' ? asked.sector : undefined)
+        ? boxScene(items.map((item) => item.ticker), asked?.group === 'sector' ? asked.sector : undefined, list.typed)
         : checking && asked?.group
           ? listScene(globe?.groups ?? null, asked)
           : { kind: 'rest' }
